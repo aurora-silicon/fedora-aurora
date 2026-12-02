@@ -692,7 +692,7 @@ class EdgeBaseProvenanceTests(unittest.TestCase):
         attempt = api_fixture(f'{route}/attempts/1')
         attempt.update(status='completed', head_branch='main', workflow_id=388336729)
         live_run = dict(attempt)
-        jobs = api_fixture(f'{route}/attempts/1/jobs?per_page=100')[0]['jobs']
+        jobs = api_fixture(f'{route}/attempts/1/jobs?per_page=50')[0]['jobs']
         if gcp:
             # Testing publishes the run ID and SHA. A later rerun can change
             # the latest attempt while the signed receipt still points to 1.
@@ -719,7 +719,7 @@ class EdgeBaseProvenanceTests(unittest.TestCase):
                 return live_run
             if endpoint == f'{route}/attempts/1':
                 return attempt
-            if endpoint == f'{route}/attempts/1/jobs?per_page=100':
+            if endpoint == f'{route}/attempts/1/jobs?per_page=50':
                 self.assertTrue(paginate)
                 return [{'jobs': []}, {'jobs': jobs}]
             self.assertEqual(endpoint, f'{route}/artifacts?per_page=100')
@@ -802,7 +802,7 @@ class EdgeBaseProvenanceTests(unittest.TestCase):
             for field, obj, change in (
                 ('branch', f.run, {'head_branch': 'wip/qualification'}),
                 ('live workflow', f.run, {'workflow_id': 18}),
-                ('attempt conclusion', f.attempt, {'conclusion': 'failure'}),
+                ('attempt conclusion', f.attempt, {'conclusion': 'cancelled'}),
                 ('attempt status', f.attempt, {'status': 'in_progress'}),
                 ('attempt branch', f.attempt, {'head_branch': 'wip/qualification'}),
                 ('attempt identity', f.attempt, {'run_attempt': 2}),
@@ -845,6 +845,26 @@ class EdgeBaseProvenanceTests(unittest.TestCase):
             del f.payloads[last]
             with self.assertRaisesRegex(ValueError, 'original RPM inventory differs'):
                 f.check()
+
+    def test_failed_attempt_qualifies_only_when_a_later_attempt_succeeded(self):
+        _, _, _, direct, _, _, _ = self.build_fixture(44)
+        hosted = next(row for row in direct['receipts'] if row['package'] == 'aurora-flatpak-gl')
+        with self.unsigned_producer(direct, 'mesa-aurora', gcp=True) as f:
+            f.jobs.append({'name': 'rpm (44, aurora-flatpak-gl)', 'conclusion': 'success',
+                           'runner_group_name': 'GitHub Actions', 'labels': ['ubuntu-24.04-arm']})
+            # Attempt 1 failed elsewhere; re-running its failed jobs made attempt 2 succeed.
+            with patch.dict(f.attempt, conclusion='failure'):
+                f.check(f.receipt, hosted)
+                for change in ({'conclusion': 'failure'}, {'conclusion': 'cancelled'},
+                               {'status': 'in_progress', 'conclusion': None}, {'run_attempt': 1},
+                               {'head_sha': '0' * 40}, {'id': 34}):
+                    with self.subTest(live=change), patch.dict(f.run, change):
+                        with self.assertRaisesRegex(ValueError, 'failed (exact-attempt|live producer)|lack verified'):
+                            f.check(f.receipt, hosted)
+            for change in ({'conclusion': 'cancelled'}, {'status': 'in_progress', 'conclusion': None}):
+                with self.subTest(attempt=change), patch.dict(f.attempt, change):
+                    with self.assertRaisesRegex(ValueError, 'failed exact-attempt|lack verified'):
+                        f.check(f.receipt, hosted)
 
     def test_hosted_and_gcp_packages_share_the_exact_attempt_job_listing(self):
         _, _, _, direct, _, _, _ = self.build_fixture(44)

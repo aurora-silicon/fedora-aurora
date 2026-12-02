@@ -306,18 +306,39 @@ def receipt_producer_attempts(receipt, repository, run, fedora, fetch, cache):
         yield from attested_attempts(proof, receipt, repository, run)
 
 
-def attempt_jobs(repository, run, attempt, fetch, cache):
+def completed_by_rerun(meta, run, attempt, live_run):
+    """Whether a failed attempt's successful jobs belong to a run that later succeeded.
+
+    Re-running failed jobs leaves the earlier attempt's conclusion at failure
+    while its successful jobs carry over. Such an attempt qualifies only when a
+    later attempt of the same run and commit concluded success. The exact job,
+    attempt and attestation checks still apply to the producing attempt.
+    """
+    return (live_run is not None and meta.get('status') == 'completed'
+            and meta.get('conclusion') == 'failure'
+            and live_run.get('id') == run['id'] and live_run.get('head_sha') == run['head_sha']
+            and live_run.get('status') == 'completed' and live_run.get('conclusion') == 'success'
+            and type(live_run.get('run_attempt')) is int and live_run['run_attempt'] > attempt)
+
+
+def attempt_jobs(repository, run, attempt, fetch, cache, live_run=None):
     run_id = run['id']
     key = ('jobs', run_id, attempt)
     if key not in cache:
         route = f'repos/{repository}/actions/runs/{run_id}/attempts/{attempt}'
         meta = fetch(route)
+        rerun = completed_by_rerun(meta, run, attempt, live_run)
         if (meta.get('id') != run_id or meta.get('head_sha') != run['head_sha']
-                or meta.get('run_attempt') != attempt or meta.get('conclusion') != 'success'
+                or meta.get('run_attempt') != attempt
+                or (meta.get('conclusion') != 'success' and not rerun)
                 or meta.get('path') != '.github/workflows/rpms.yml'
                 or (meta.get('head_repository') or {}).get('full_name') != repository):
             raise ValueError(f'build run {run_id}/{attempt} failed exact-attempt verification')
-        pages = fetch(f'{route}/jobs?per_page=100', paginate=True)
+        if rerun:
+            # The run succeeded in a later attempt (completed_by_rerun).
+            meta = {**meta, 'conclusion': 'success'}
+        # Pages of 100 jobs from re-run attempts can fail with HTTP 502.
+        pages = fetch(f'{route}/jobs?per_page=50', paginate=True)
         cache[key] = meta, [job for page in pages for job in page['jobs']]
     return cache[key]
 
@@ -402,7 +423,7 @@ def verify_snapshot_producer(builds, used_receipts, current_commit, scratch, fed
                         or fedoralib.sources(run_dir, fedora).get(name) != source_pin):
                     continue
             for attempt in receipt_producer_attempts(receipt, repository, run, fedora, fetch, cache):
-                meta, jobs = attempt_jobs(repository, run, attempt, fetch, cache)
+                meta, jobs = attempt_jobs(repository, run, attempt, fetch, cache, live_run)
                 if gcp:
                     if any(meta.get(key) != live_run.get(key) for key in ('head_branch', 'workflow_id', 'event')):
                         continue
