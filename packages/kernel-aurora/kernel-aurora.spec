@@ -1,4 +1,4 @@
-%global commit f53f2fe9dd86268ebd07b3f493bc6a95fb894a76
+%global commit 1675a62307d2a1033e06be35d8b2a97b06600701
 %global krel %{version}-%{release}.aarch64
 %global debug_package %{nil}
 # modules_install signs every module (CONFIG_MODULE_SIG_ALL) after
@@ -14,7 +14,7 @@
 %global ctxr_execmem 1
 Name: kernel-aurora
 Version: 7.3.0
-Release: 49%{?dist}.aurora
+Release: 53%{?dist}.aurora
 Summary: Aurora kernel for Apple Silicon Macs
 License: GPL-2.0-only
 URL: https://github.com/aurora-silicon/linux
@@ -47,6 +47,10 @@ Requires: update-m1n1 >= 20261107
 # sep-key interfaces 3 and 4 (linux#1506, #1544): aurora-fido before 0.2.0-2
 # speaks only 1 and 2 and crash-loops against this kernel.
 Conflicts: aurora-fido < 0.2.0-2
+# linux#3212 refuses the first speaker grant after another file wrote the mux.
+# The self-check of speakerguardd-v2 before 0.69 (without speakerguardd#269)
+# writes it that way and fails, and the speakers stay at the kernel's floor.
+Conflicts: speakerguardd-v2 < 1.0.0~alpha.2-0.69
 # SN012776 amp settings come from the DT that aura 1.0.0b5 fills in
 # (https://github.com/aurora-silicon/linux/pull/981,
 # https://github.com/aurora-silicon/aura/pull/75); under an older Stage 2
@@ -186,6 +190,31 @@ fi
 %{_docdir}/aurora-userpages/
 
 %changelog
+* Sat Dec 05 2026 Ryan Murray <ryan@aurorasilicon.org> - 7.3.0-53
+- Pin aurora-silicon/linux main at 1675a623 (merge of linux#3652), the
+  Aurora Nightly 2026-12-05 kernel. It stops one merge before linux#3685,
+  which lowers G17 GPU throughput on the A18 Pro (about 22% in glmark2).
+  config and fedora.config are unchanged; olddefconfig resolves the new
+  options and validate-config.py passes.
+
+* Wed Dec 02 2026 Aurora Silicon <hey@djdev.me> - 7.3.0-52
+- Enable CONFIG_TYPEC_TPS6598X_DEBUG_COMMANDS in kernel-aurora/config, the
+  root-only debugfs interface tuxvdmtool uses to reboot a Mac on a USB-C
+  cable from this one.
+- Conflict with speakerguardd-v2 before 1.0.0~alpha.2-0.69, whose silent
+  self-check fails on this kernel (linux#3212, speakerguardd#269).
+
+* Wed Dec 02 2026 Ryan Murray <ryan@aurorasilicon.org> - 7.3.0-51
+- Pin aurora-silicon/linux main at 9177b2d4 (merge of linux#3916), the
+  nightly freeze kernel. It carries linux#3886, which reverts linux#3668 and
+  eb64ee5f (they reset the M1 Pro/Max at s2idle), and linux#3907 (the M3
+  G16 GPU binds again).
+  config and fedora.config are unchanged; olddefconfig leaves the new
+  CONFIG_CPU_IDLE_GOV_TEO_DEFAULT unset.
+
+* Wed Dec 02 2026 Aurora Silicon <hey@djdev.me> - 7.3.0-50
+- Pin aurora-silicon/linux main at 6c83a2a6 for Edge qualification.
+
 * Wed Dec 02 2026 Aurora Silicon <hey@djdev.me> - 7.3.0-49
 - Track aurora-silicon/linux main at f53f2fe.
 

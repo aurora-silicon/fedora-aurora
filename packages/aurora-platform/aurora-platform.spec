@@ -3,7 +3,7 @@
 
 Name: aurora-platform
 Version: 44
-Release: 57%{?dist}
+Release: 59%{?dist}
 Summary: Aurora Apple Silicon hardware stack
 License: MIT
 URL: https://github.com/aurora-silicon/fedora-aurora
@@ -56,11 +56,11 @@ Source128: aurora-irq-steerable
 Source129: 60_aurora-apple-keys.gschema.override
 Source130: 70-aurora-accel.rules
 Source131: aurora-accel.sysusers
-Source132: force-click-preview-extension.js
-Source133: force-click-preview-metadata.json
-Source134: org.gnome.shell.extensions.force-click-preview.gschema.xml
-Source135: 60_aurora-force-click.gschema.override
 Source136: 60-aurora-gpu-switcheroo.hwdb
+Source137: 50-aurora-oomd.conf
+Source138: 50-aurora-user-slice-protect.conf
+Source139: 50-aurora-session-protect-user-service.conf
+Source140: 50-aurora-session-protect.conf
 
 %description
 Aurora Apple Silicon hardware stack.
@@ -95,6 +95,9 @@ Requires: aurora-wifi-firmware
 # that update with dnf).
 Requires: avd-fw libva-v4l2-request-avd
 Requires: aurora-kbd-light
+# Files previews the item under a force click (XF86Info from the trackpad's
+# Force Click device) only in the Aurora build; pull it in where Files is.
+Requires: (nautilus(force-click-preview) if nautilus)
 # One built-in panel brightness, shared with the boot loader and macOS
 # through NVRAM backlight-nits.
 Requires: aurora-panel-nits
@@ -198,13 +201,6 @@ install -Dm644 %{SOURCE130} %{buildroot}%{_udevrulesdir}/70-aurora-accel.rules
 install -Dm644 %{SOURCE131} %{buildroot}%{_sysusersdir}/aurora-accel.conf
 install -Dm644 %{SOURCE126} %{buildroot}%{_datadir}/libinput/60-aurora-t6041-trackpad.quirks
 install -Dm644 %{SOURCE129} %{buildroot}%{_datadir}/glib-2.0/schemas/60_aurora-apple-keys.gschema.override
-# Force click in Files opens the preview: the GNOME Shell extension that turns
-# hid-magicmouse's force-click key (XF86Info) into Files' preview, its schema,
-# and the default that enables it.
-install -Dm644 %{SOURCE132} %{buildroot}%{_datadir}/gnome-shell/extensions/force-click-preview@aurorasilicon.org/extension.js
-install -Dm644 %{SOURCE133} %{buildroot}%{_datadir}/gnome-shell/extensions/force-click-preview@aurorasilicon.org/metadata.json
-install -Dm644 %{SOURCE134} %{buildroot}%{_datadir}/glib-2.0/schemas/org.gnome.shell.extensions.force-click-preview.gschema.xml
-install -Dm644 %{SOURCE135} %{buildroot}%{_datadir}/glib-2.0/schemas/60_aurora-force-click.gschema.override
 install -Dm644 %{SOURCE127} %{buildroot}%{_unitdir}/aurora-power-defaults.service
 # Wanted by sysinit.target itself: a preset would not reach Macs that
 # already have aurora-platform-core. ConditionFirmware skips machines that
@@ -212,6 +208,11 @@ install -Dm644 %{SOURCE127} %{buildroot}%{_unitdir}/aurora-power-defaults.servic
 install -d %{buildroot}%{_unitdir}/sysinit.target.wants
 ln -s ../aurora-power-defaults.service %{buildroot}%{_unitdir}/sysinit.target.wants/aurora-power-defaults.service
 install -Dm644 %{SOURCE118} %{buildroot}%{_prefix}/lib/systemd/system.conf.d/90-aurora-reboot-watchdog.conf
+install -Dm644 %{SOURCE137} %{buildroot}%{_prefix}/lib/systemd/user/app.slice.d/50-aurora-oomd.conf
+install -Dm644 %{SOURCE138} %{buildroot}%{_unitdir}/user.slice.d/50-aurora-session-protect.conf
+install -Dm644 %{SOURCE138} %{buildroot}%{_unitdir}/user-.slice.d/50-aurora-session-protect.conf
+install -Dm644 %{SOURCE139} %{buildroot}%{_unitdir}/user@.service.d/50-aurora-session-protect.conf
+install -Dm644 %{SOURCE140} %{buildroot}%{_prefix}/lib/systemd/user/session.slice.d/50-aurora-session-protect.conf
 install -Dm644 %{SOURCE121} %{buildroot}%{_prefix}/lib/kdump/dracut.conf.d/99-zz-aurora.conf
 install -Dm644 %{SOURCE122} %{buildroot}%{_unitdir}/kdump.service.d/50-aurora-kdump.conf
 install -Dm755 %{SOURCE123} %{buildroot}%{_libexecdir}/aurora/aurora-kdump-setup
@@ -298,12 +299,14 @@ fi
 %{_sysusersdir}/aurora-accel.conf
 %{_datadir}/libinput/60-aurora-t6041-trackpad.quirks
 %{_datadir}/glib-2.0/schemas/60_aurora-apple-keys.gschema.override
-%{_datadir}/gnome-shell/extensions/force-click-preview@aurorasilicon.org/
-%{_datadir}/glib-2.0/schemas/org.gnome.shell.extensions.force-click-preview.gschema.xml
-%{_datadir}/glib-2.0/schemas/60_aurora-force-click.gschema.override
 %{_udevhwdbdir}/60-aurora-dmi-vendor.hwdb
 %{_udevhwdbdir}/60-aurora-gpu-switcheroo.hwdb
 %{_prefix}/lib/systemd/system.conf.d/90-aurora-reboot-watchdog.conf
+%{_prefix}/lib/systemd/user/app.slice.d/50-aurora-oomd.conf
+%{_unitdir}/user.slice.d/50-aurora-session-protect.conf
+%{_unitdir}/user-.slice.d/50-aurora-session-protect.conf
+%{_unitdir}/user@.service.d/50-aurora-session-protect.conf
+%{_prefix}/lib/systemd/user/session.slice.d/50-aurora-session-protect.conf
 %{_prefix}/lib/dracut/modules.d/91aurora-usb4/
 %{_prefix}/lib/dracut/modules.d/91aurora-early-kms/
 %{_prefix}/lib/dracut/dracut.conf.d/90-aurora-ane.conf
@@ -328,6 +331,25 @@ fi
 %files -n aurora-extra-hardware-firmware
 
 %changelog
+* Fri Dec 04 2026 Ryan Murray <ryan@aurorasilicon.org> - 44-59
+- Drop the force-click-preview GNOME Shell extension: Files previews the
+  item under a force click itself now (nautilus 1.aurora1). GNOME turns
+  every extension off after a shell crash at login
+  (org.gnome.Shell-disable-extensions.service), which left force click
+  doing nothing until the user found the Extensions switch.
+- aurora-platform-core requires the Files build that previews on a force
+  click wherever Files is installed.
+
+* Thu Dec 03 2026 Ryan Murray <ryan@aurorasilicon.org> - 44-58
+- Add user app.slice.d/50-aurora-oomd.conf (ManagedOOMMemoryPressure=kill,
+  ManagedOOMSwap=kill, without MemoryHigh=) and session.slice MemoryMin=256M
+  / MemoryLow=512M protection propagated from user.slice through
+  user-.slice and user@.service so systemd-oomd kills memory hogs in
+  app.slice without throttling normal apps or starving the compositor.
+- SELinux (aurora-platform-selinux): allow systemd_oomd_t capability
+  dac_override and cgroup_t:file write so systemd-oomd can write
+  user.oomd_ooms and cgroup.kill on user.slice cgroups on Fedora 44/45.
+
 * Sun Nov 29 2026 Ryan Murray <ryan@aurorasilicon.org> - 44-57
 - speakerguardd v2 is the only speaker protection: stop requiring
   speakersafetyd and speakerguardd 0.1, and require aurora-audio 4.1-18,

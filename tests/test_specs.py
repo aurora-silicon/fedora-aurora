@@ -260,6 +260,45 @@ class SpecTests(unittest.TestCase):
         self.assertIn('%{buildroot}%{_prefix}/lib/systemd/system.conf.d/90-aurora-reboot-watchdog.conf', install)
         core_files = text.split('%files core', 1)[1].split('%files selinux', 1)[0]
         self.assertIn('%{_prefix}/lib/systemd/system.conf.d/90-aurora-reboot-watchdog.conf\n', core_files)
+
+    def test_oomd_protects_compositor_from_app_slice_memory_hogs(self):
+        d = ROOT / 'packages' / 'aurora-platform'
+        conf = (d / '50-aurora-oomd.conf').read_text()
+        self.assertIn('[Slice]', conf.splitlines())
+        self.assertNotRegex(conf, r'(?m)^\s*MemoryHigh=')
+        self.assertIn('ManagedOOMMemoryPressure=kill', conf.splitlines())
+        self.assertIn('ManagedOOMSwap=kill', conf.splitlines())
+        user_protect = (d / '50-aurora-user-slice-protect.conf').read_text()
+        self.assertIn('[Slice]', user_protect.splitlines())
+        self.assertIn('MemoryMin=256M', user_protect.splitlines())
+        self.assertIn('MemoryLow=512M', user_protect.splitlines())
+        svc_protect = (d / '50-aurora-session-protect-user-service.conf').read_text()
+        self.assertIn('[Service]', svc_protect.splitlines())
+        self.assertIn('MemoryMin=256M', svc_protect.splitlines())
+        self.assertIn('MemoryLow=512M', svc_protect.splitlines())
+        sess_protect = (d / '50-aurora-session-protect.conf').read_text()
+        self.assertIn('[Slice]', sess_protect.splitlines())
+        self.assertIn('MemoryMin=256M', sess_protect.splitlines())
+        self.assertIn('MemoryLow=512M', sess_protect.splitlines())
+        self.assertIn('ManagedOOMMemoryPressure=auto', sess_protect.splitlines())
+        self.assertIn('ManagedOOMSwap=auto', sess_protect.splitlines())
+        text = (d / 'aurora-platform.spec').read_text()
+        for src in ('50-aurora-oomd.conf', '50-aurora-user-slice-protect.conf',
+                    '50-aurora-session-protect-user-service.conf',
+                    '50-aurora-session-protect.conf'):
+            self.assertRegex(text, rf'(?m)^Source\d+: {re.escape(src)}$')
+        install = text.split('%install', 1)[1].split('%posttrans core', 1)[0]
+        core_files = text.split('%files core', 1)[1].split('%files selinux', 1)[0]
+        for path in (
+            '%{_prefix}/lib/systemd/user/app.slice.d/50-aurora-oomd.conf',
+            '%{_unitdir}/user.slice.d/50-aurora-session-protect.conf',
+            '%{_unitdir}/user-.slice.d/50-aurora-session-protect.conf',
+            '%{_unitdir}/user@.service.d/50-aurora-session-protect.conf',
+            '%{_prefix}/lib/systemd/user/session.slice.d/50-aurora-session-protect.conf',
+        ):
+            self.assertIn('%{buildroot}' + path, install)
+            self.assertIn(path + '\n', core_files)
+
     def test_initramfs_carries_the_usb4_router_with_the_type_c_controllers(self):
         # dracut-asahi brings tps6598x and sn201202x; their router must come too.
         d = ROOT / 'packages' / 'aurora-platform'
@@ -616,7 +655,9 @@ class SpecTests(unittest.TestCase):
         self.assertIn('allow init_t kernel_t:netlink_kobject_uevent_socket getattr;', te)
         self.assertEqual(re.findall(r'(?m)^allow .*$', te),
                          ['allow init_t kernel_t:netlink_kobject_uevent_socket getattr;',
-                          'allow kernel_t xserver_misc_device_t:chr_file map;'])
+                          'allow kernel_t xserver_misc_device_t:chr_file map;',
+                          'allow systemd_oomd_t systemd_oomd_t:capability dac_override;',
+                          'allow systemd_oomd_t cgroup_t:file write;'])
         text = (d / 'aurora-platform.spec').read_text()
         self.assertRegex(text, r'(?m)^Source\d+: aurora_platform\.te$')
         core = text.split('%package core', 1)[1].split('%description core', 1)[0]
@@ -624,6 +665,18 @@ class SpecTests(unittest.TestCase):
                       'if selinux-policy-%{selinuxtype})', core)
         files = text.split('%files selinux', 1)[1].split('%changelog', 1)[0]
         self.assertIn('%{_datadir}/selinux/packages/%{selinuxtype}/%{modulename}.pp.bz2', files)
+    def test_platform_selinux_lets_oomd_kill_user_cgroups(self):
+        # Fedora 44/45 targeted policy omits dac_override and cgroup_t:file write
+        # for systemd_oomd_t (dontauditing both), blocking cgroup.kill on user.slice.
+        te = (ROOT / 'packages' / 'aurora-platform' / 'aurora_platform.te').read_text()
+        rules = [r for r in re.findall(r'(?m)^allow .*$', te) if 'systemd_oomd_t' in r]
+        self.assertEqual(rules, [
+            'allow systemd_oomd_t systemd_oomd_t:capability dac_override;',
+            'allow systemd_oomd_t cgroup_t:file write;',
+        ])
+        self.assertRegex(te, r'(?m)^\ttype systemd_oomd_t, cgroup_t;$')
+        self.assertRegex(te, r'(?m)^\tclass capability dac_override;$')
+        self.assertRegex(te, r'(?m)^\tclass file write;$')
     def test_platform_selinux_silences_the_gdm_keyring_scan_only(self):
         # pam_gdm reads /proc/keys looking for the cryptsetup passphrase; the
         # regulatory certificate keys it may not view are skipped. Nothing is
@@ -839,11 +892,16 @@ class SpecTests(unittest.TestCase):
             self.assertNotIn(name, pins)
         audio = (ROOT / 'packages/aurora-audio/aurora-audio.spec').read_text()
         self.assertRegex(audio, r'(?m)^Requires: speakerguardd-v2 >= 1\.0\.0~alpha\.2-0\.63 aurora-speaker-upgrade$')
-        # Versioned: only the builds this repository shipped, so a speakersafetyd
-        # a user installs and selects later is not removed by the next upgrade.
+        # Targeted: only the Aurora builds this repository shipped (never stock
+        # Fedora 2.0.1-1.fc*), so a speakersafetyd a user installs and selects
+        # later installs cleanly and is not removed by the next upgrade.
         self.assertNotRegex(audio, r'(?m)^(Obsoletes|Conflicts): speakersafetyd(-aurora-profiles)?$')
         self.assertNotRegex(audio, r'(?m)^Conflicts: speakersafetyd')
-        for line in ('Obsoletes: speakersafetyd < 2.0.1-2', 'Obsoletes: speakersafetyd-aurora-profiles < 1-2',
+        self.assertNotRegex(audio, r'(?m)^Obsoletes: speakersafetyd < 2\.0\.1-2$')
+        for line in ('Obsoletes: speakersafetyd = 2.0.1-1.fc44.aurora1',
+                     'Obsoletes: speakersafetyd = 2.0.1-1.fc45.aurora1',
+                     'Obsoletes: speakersafetyd < 2.0.1-1',
+                     'Obsoletes: speakersafetyd-aurora-profiles < 1-2',
                      'Obsoletes: speakerguardd < 0.2', 'Conflicts: speakerguardd < 0.2',
                      'Provides: asahi-audio = %{version}-%{release}', 'Obsoletes: asahi-audio < %{version}-%{release}',
                      'Conflicts: asahi-audio',
@@ -857,9 +915,27 @@ class SpecTests(unittest.TestCase):
         patch = (ROOT / 'packages/aurora-audio/0001-install-no-speaker-graphs.patch').read_text()
         self.assertIn('-\tinstall -pm0644 conf/asahi-lock-volume.lua', patch)
         self.assertNotRegex(patch, r'(?m)^\+.*filter-path = .*/graph')
+        # The Asahi speaker DSP of the speakersafetyd user opt-out is an
+        # opt-in subpackage: aurora-audio's own files exclude it, nothing
+        # requires it, and %check keeps it out of wireplumber.conf.d
+        # (aurora-speaker-stack links its fragment in).
+        self.assertRegex(audio, r'(?m)^%package legacy-speakers$')
+        self.assertRegex(audio, r'(?m)^Requires: %\{name\} = %\{version\}-%\{release\}$')
+        self.assertRegex(audio, r'(?m)^%exclude %\{_datadir\}/asahi-audio/\*/graph\*\.json$')
+        self.assertRegex(audio, r'(?m)^%exclude %\{_datadir\}/wireplumber/scripts/device/asahi-lock-volume\.lua$')
+        self.assertIn("-path '*/wireplumber.conf.d/*'", audio)
+        for spec in (ROOT / 'packages').glob('*/*.spec'):
+            self.assertNotRegex(spec.read_text(), r'(?m)^(Requires|Recommends|Supplements):.*aurora-audio-legacy-speakers', spec)
         # Kept: the period-interrupt rule and the dracut module.
         self.assertIn('99-aurora-speaker-irq.conf', audio)
         self.assertIn('90aurora-audio/module-setup.sh', audio)
+        # User opt-out tool, docs, and upgrade migration hook.
+        self.assertIn('Source4: aurora-speaker-stack', audio)
+        self.assertIn('Source5: aurora-speaker-stack.8', audio)
+        self.assertIn('Source6: README.md', audio)
+        self.assertIn('%{_bindir}/aurora-speaker-stack', audio)
+        self.assertIn('%{_mandir}/man8/aurora-speaker-stack.8*', audio)
+        self.assertIn('aurora-speaker-stack migrate --on-upgrade', audio)
         upgrade = (ROOT / 'packages/aurora-speaker-upgrade/aurora-speaker-upgrade.spec').read_text()
         self.assertRegex(upgrade, r'(?m)^Requires: speakerguardd-v2$')
         self.assertIn('%{_presetdir}/50-aurora-speaker-upgrade.preset', upgrade)
