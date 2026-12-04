@@ -742,5 +742,14 @@
         "sha256": "d018b914014c06605e367a3b929670511e6f6de2f225c405a8b5e2d912408b76"
       }
     }
+  },
+  "nautilus": {
+    "repository": "https://gitlab.gnome.org/GNOME/nautilus",
+    "commit": "80d05a61a3a04c19c61de9cc1e07ab03f7922e32",
+    "version": "50.5",
+    "source_url": "https://download.gnome.org/sources/nautilus/50/nautilus-50.5.tar.xz",
+    "archive_root": "nautilus-50.5",
+    "archive_file": "nautilus-50.5.tar.xz",
+    "sha256": "8512ff619c6405462be7c6700af95a51e30860ab2f273a9f978c681937c472d1"
   }
 }
