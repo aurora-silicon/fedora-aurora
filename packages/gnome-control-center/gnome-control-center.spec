@@ -232,7 +232,8 @@ rm -rf $RPM_BUILD_ROOT%{_datadir}/gnome/cursor-fonts
 %changelog
 * Wed Dec 02 2026 Ryan Murray <ryan@aurorasilicon.org> - 50.4-1.aurora2
 - Add an "Adapt to Ambient Light" switch on the Displays Night Light page,
-  shown when a light sensor reports colour.
+  shown when a light sensor reports colour. The daemon's live
+  AmbientWhitePointAvailable report wins over the sensor seen at page open.
 
 * Wed Nov 25 2026 Ryan Murray <ryan@aurorasilicon.org> - 50.4-1.aurora1
 - Add a Scroll Speed slider to the Touchpad page (touchpad scroll-speed
