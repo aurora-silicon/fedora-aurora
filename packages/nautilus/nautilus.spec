@@ -168,6 +168,7 @@ desktop-file-validate $RPM_BUILD_ROOT%{_datadir}/applications/*.desktop
   XF86Info (hid-magicmouse's Force Click device holds KEY_INFO for the deep
   stage of a click). Files selects the item under the pressed button (list
   items are otherwise selected on release, after the deep stage) and opens
-  the previewer for it, once per force click. Replaces aurora-platform's
+  the previewer for that item, also within a larger selection, once per
+  force click. Replaces aurora-platform's
   force-click-preview GNOME Shell extension, which GNOME turns off with
   every other extension after a shell crash at login.

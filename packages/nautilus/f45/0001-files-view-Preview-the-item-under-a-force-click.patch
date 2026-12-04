@@ -1,19 +1,20 @@
-From 9f26864fcae46fb5a15a5ebcfaab54589343235a Mon Sep 17 00:00:00 2001
+From fd49b21e2814beb62d6fa9ca33fcadfcf9ba4d4a Mon Sep 17 00:00:00 2001
 From: Ryan Murray <ryan@aurorasilicon.org>
-Date: Fri, 4 Dec 2026 22:58:35 +1100
+Date: Sat, 5 Dec 2026 03:52:42 +1100
 Subject: [PATCH] files-view: Preview the item under a force click
 
 On macOS a force click on a file opens Quick Look. On Linux, Apple
 Force Touch trackpads report the deep stage of a click as KEY_INFO
 (XF86Info), held for as long as the deep stage lasts. Open the previewer
-for the item under the pointer when it comes, as the spacebar does for
-the selection.
+for the item under the pointer when it comes.
 
 The deep stage comes while the button is still down, and list items are
 selected on release, so the item under the pointer is not selected yet:
 the list view remembers the item under a primary button press until its
-release, and a force click selects it first, as the release will, and
-keeps the release from also opening it in single-click mode.
+release, and a force click selects it first, as the release will, keeps
+the release from also opening it in single-click mode, and previews
+that item, also when it is part of a larger selection. Without a click
+the key previews the selection, as the spacebar does.
 
 Clients repeat a held key, so preview once per press of the key: ignore
 it until it is released or the view loses the focus (to the previewer,
@@ -21,13 +22,13 @@ which then receives the release).
 
 Signed-off-by: Ryan Murray <ryan@aurorasilicon.org>
 ---
- src/nautilus-files-view.c | 82 +++++++++++++++++++++++++++++++++++++++
- src/nautilus-list-base.c  | 31 +++++++++++++++
+ src/nautilus-files-view.c | 95 +++++++++++++++++++++++++++++++++++++++
+ src/nautilus-list-base.c  | 44 ++++++++++++++++++
  src/nautilus-list-base.h  |  1 +
- 3 files changed, 114 insertions(+)
+ 3 files changed, 140 insertions(+)
 
 diff --git a/src/nautilus-files-view.c b/src/nautilus-files-view.c
-index 768409b..108410d 100644
+index 768409b..fe23552 100644
 --- a/src/nautilus-files-view.c
 +++ b/src/nautilus-files-view.c
 @@ -227,6 +227,9 @@ struct _NautilusFilesView
@@ -40,7 +41,7 @@ index 768409b..108410d 100644
      /* Empty states */
      GtkWidget *empty_view_page;
  
-@@ -9477,6 +9480,69 @@ nautilus_files_view_class_init (NautilusFilesViewClass *klass)
+@@ -9477,6 +9480,82 @@ nautilus_files_view_class_init (NautilusFilesViewClass *klass)
      gtk_widget_class_add_binding_action (widget_class, GDK_KEY_c, GDK_CONTROL_MASK, "view.copy-network-address", NULL);
  }
  
@@ -52,7 +53,9 @@ index 768409b..108410d 100644
 +                            gpointer               user_data)
 +{
 +    NautilusFilesView *self = NAUTILUS_FILES_VIEW (user_data);
++    g_autoptr (NautilusFile) pressed = NULL;
 +    g_autolist (NautilusFile) selection = NULL;
++    NautilusFile *file;
 +
 +    if (keyval != GDK_KEY_Info)
 +    {
@@ -66,15 +69,26 @@ index 768409b..108410d 100644
 +    }
 +    self->force_click_held = TRUE;
 +
++    /* Preview the item under the pointer, even within a larger selection;
++     * the selection only when the key comes without a click. */
 +    if (self->list_base != NULL)
 +    {
-+        nautilus_list_base_select_pressed_item (self->list_base);
++        pressed = nautilus_list_base_select_pressed_item (self->list_base);
 +    }
 +
-+    selection = nautilus_files_view_get_selection (self);
-+    if (selection != NULL)
++    if (pressed != NULL)
 +    {
-+        g_autofree gchar *uri = nautilus_file_get_uri (selection->data);
++        file = pressed;
++    }
++    else
++    {
++        selection = nautilus_files_view_get_selection (self);
++        file = selection != NULL ? selection->data : NULL;
++    }
++
++    if (file != NULL)
++    {
++        g_autofree gchar *uri = nautilus_file_get_uri (file);
 +
 +        nautilus_previewer_call_show_file (uri, self->slot, TRUE);
 +    }
@@ -110,7 +124,7 @@ index 768409b..108410d 100644
  static void
  nautilus_files_view_init (NautilusFilesView *self)
  {
-@@ -9632,6 +9698,22 @@ nautilus_files_view_init (NautilusFilesView *self)
+@@ -9632,6 +9711,22 @@ nautilus_files_view_init (NautilusFilesView *self)
      gtk_event_controller_set_propagation_phase (controller, GTK_PHASE_CAPTURE);
      gtk_shortcut_controller_add_shortcut (GTK_SHORTCUT_CONTROLLER (controller), shortcut);
  
@@ -134,7 +148,7 @@ index 768409b..108410d 100644
      self->clipboard_cancellable = g_cancellable_new ();
  
 diff --git a/src/nautilus-list-base.c b/src/nautilus-list-base.c
-index aa49bb8..e5b95b5 100644
+index aa49bb8..30c4d8b 100644
 --- a/src/nautilus-list-base.c
 +++ b/src/nautilus-list-base.c
 @@ -54,6 +54,8 @@ struct _NautilusListBasePrivate
@@ -146,32 +160,45 @@ index aa49bb8..e5b95b5 100644
  
      GdkDragAction drag_item_action;
      GdkDragAction drag_view_action;
-@@ -171,6 +173,24 @@ select_single_item_if_not_selected (NautilusListBase *self,
+@@ -171,6 +173,37 @@ select_single_item_if_not_selected (NautilusListBase *self,
      }
  }
  
 +/* A force click: its deep stage comes while the button is still down, before
 + * the release selects the item. Select it now, as the release will, and keep
 + * the release from also opening it.
++ *
++ * Returns: (transfer full) (nullable): the file under the pressed button
 + */
-+void
++NautilusFile *
 +nautilus_list_base_select_pressed_item (NautilusListBase *self)
 +{
 +    NautilusListBasePrivate *priv = nautilus_list_base_get_instance_private (self);
++    g_autoptr (NautilusViewItem) item = NULL;
++    NautilusFile *file;
 +
 +    if (priv->pressed_cell == NULL)
 +    {
-+        return;
++        return NULL;
 +    }
 +
 +    select_single_item_if_not_selected (self, priv->pressed_cell);
 +    priv->activate_on_release = FALSE;
++
++    item = nautilus_view_cell_get_item (priv->pressed_cell);
++    if (item == NULL)
++    {
++        return NULL;
++    }
++
++    file = nautilus_view_item_get_file (item);
++    return file != NULL ? nautilus_file_ref (file) : NULL;
 +}
 +
  void
  nautilus_list_base_activate_selection (NautilusListBase *self,
                                         gboolean          open_in_new_tab)
-@@ -266,6 +286,14 @@ on_item_click_pressed (GtkGestureClick *gesture,
+@@ -266,6 +299,14 @@ on_item_click_pressed (GtkGestureClick *gesture,
                                   button == GDK_BUTTON_PRIMARY &&
                                   n_press == 1 &&
                                   !selection_mode);
@@ -186,7 +213,7 @@ index aa49bb8..e5b95b5 100644
  
      rubberband_set_state (self, FALSE);
  
-@@ -327,6 +355,7 @@ on_item_click_released (GtkGestureClick *gesture,
+@@ -327,6 +368,7 @@ on_item_click_released (GtkGestureClick *gesture,
      rubberband_set_state (self, TRUE);
      priv->activate_on_release = FALSE;
      priv->deny_background_click = FALSE;
@@ -194,7 +221,7 @@ index aa49bb8..e5b95b5 100644
  }
  
  static void
-@@ -347,6 +376,7 @@ on_item_click_stopped (GtkGestureClick *gesture,
+@@ -347,6 +389,7 @@ on_item_click_stopped (GtkGestureClick *gesture,
      rubberband_set_state (self, TRUE);
      priv->activate_on_release = FALSE;
      priv->deny_background_click = FALSE;
@@ -202,7 +229,7 @@ index aa49bb8..e5b95b5 100644
  }
  
  static void
-@@ -1073,6 +1103,7 @@ nautilus_list_base_dispose (GObject *object)
+@@ -1073,6 +1116,7 @@ nautilus_list_base_dispose (GObject *object)
      NautilusListBase *self = NAUTILUS_LIST_BASE (object);
      NautilusListBasePrivate *priv = nautilus_list_base_get_instance_private (self);
  
@@ -211,14 +238,14 @@ index aa49bb8..e5b95b5 100644
      g_clear_object (&priv->model);
      g_clear_handle_id (&priv->hover_timer_id, g_source_remove);
 diff --git a/src/nautilus-list-base.h b/src/nautilus-list-base.h
-index 9a494b9..468a96b 100644
+index 9a494b9..2e9c9ee 100644
 --- a/src/nautilus-list-base.h
 +++ b/src/nautilus-list-base.h
 @@ -57,6 +57,7 @@ GtkWidget *nautilus_list_base_get_selected_item_ui (NautilusListBase  *self);
  GVariant *nautilus_list_base_get_sort_state        (NautilusListBase  *self);
  NautilusViewInfo nautilus_list_base_get_view_info  (NautilusListBase  *self) G_GNUC_PURE;
  int     nautilus_list_base_get_zoom_level          (NautilusListBase  *self);
-+void nautilus_list_base_select_pressed_item (NautilusListBase *self);
++NautilusFile *nautilus_list_base_select_pressed_item (NautilusListBase *self);
  void nautilus_list_base_preview_selection_event (NautilusListBase *self,
                                                   GtkDirectionType  direction);
  void nautilus_list_base_set_cursor (NautilusListBase *self,
