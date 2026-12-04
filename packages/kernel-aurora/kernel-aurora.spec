@@ -1,4 +1,4 @@
-%global commit 9177b2d474f8796f237c7429a0770ff55ca6e1cd
+%global commit 1675a62307d2a1033e06be35d8b2a97b06600701
 %global krel %{version}-%{release}.aarch64
 %global debug_package %{nil}
 # modules_install signs every module (CONFIG_MODULE_SIG_ALL) after
@@ -14,7 +14,7 @@
 %global ctxr_execmem 1
 Name: kernel-aurora
 Version: 7.3.0
-Release: 52%{?dist}.aurora
+Release: 53%{?dist}.aurora
 Summary: Aurora kernel for Apple Silicon Macs
 License: GPL-2.0-only
 URL: https://github.com/aurora-silicon/linux
@@ -190,6 +190,13 @@ fi
 %{_docdir}/aurora-userpages/
 
 %changelog
+* Sat Dec 05 2026 Ryan Murray <ryan@aurorasilicon.org> - 7.3.0-53
+- Pin aurora-silicon/linux main at 1675a623 (merge of linux#3652), the
+  Aurora Nightly 2026-12-05 kernel. It stops one merge before linux#3685,
+  which lowers G17 GPU throughput on the A18 Pro (about 22% in glmark2).
+  config and fedora.config are unchanged; olddefconfig resolves the new
+  options and validate-config.py passes.
+
 * Wed Dec 02 2026 Aurora Silicon <hey@djdev.me> - 7.3.0-52
 - Enable CONFIG_TYPEC_TPS6598X_DEBUG_COMMANDS in kernel-aurora/config, the
   root-only debugfs interface tuxvdmtool uses to reboot a Mac on a USB-C
