@@ -12,7 +12,7 @@
 # version-release, which is what this package requires.
 %{!?commit:%global commit d1c183b2c39e8be2a5ffd3b99c350c241b793725}
 %{!?host_version:%global host_version 26.3.0}
-%{!?host_release:%global host_release 38%{?dist}.aurora}
+%{!?host_release:%global host_release 39%{?dist}.aurora}
 %global debug_package %{nil}
 # Fedora's x86_64 build flags carry -m64 and would turn the i686 build into a
 # second x86_64 one; meson's release buildtype sets the optimisation instead.

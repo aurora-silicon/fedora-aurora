@@ -1,8 +1,9 @@
 %global commit d1c183b2c39e8be2a5ffd3b99c350c241b793725
+%global mesa_libclc_version 22.1.8.3
 %global debug_package %{nil}
 Name: mesa-aurora
 Version: 26.3.0
-Release: 38%{?dist}.aurora
+Release: 39%{?dist}.aurora
 Summary: Aurora OpenGL, Vulkan and VA-API drivers for Apple Silicon and PCIe eGPUs
 License: MIT
 URL: https://github.com/aurora-silicon/mesa
@@ -13,6 +14,10 @@ Source3: proc-macro2-1.0.86.tar.gz
 Source4: unicode-ident-1.0.12.tar.gz
 Source5: paste-1.0.14.tar.gz
 Source6: rustc-hash-2.1.1.tar.gz
+Source7: mesa-libclc-%{mesa_libclc_version}-spirv-mesa3d-.spv
+Source8: mesa-libclc-%{mesa_libclc_version}-spirv64-mesa3d-.spv
+Source9: mesa-libclc-%{mesa_libclc_version}.pc.in
+Source10: mesa-libclc-%{mesa_libclc_version}.LICENSE.TXT
 Patch0: 0001-radv-amdgpu-pad-page-cpu-page-size.patch
 Patch1: 0002-compiler-rust-bindings-no-lto.patch
 Patch2: 0003-intel-lto-test-fixes.patch
@@ -20,9 +25,7 @@ ExclusiveArch: aarch64
 BuildRequires: gcc gcc-c++ clang clang-devel systemd-devel llvm-devel lld rust cargo bindgen-cli cbindgen
 BuildRequires: meson ninja-build python3-mako python3-pyyaml python3-packaging
 BuildRequires: bison flex binutils elfutils-libelf-devel opencl-headers
-# Fedora 45 ships the LLVM 23 libclc without pkg-config data; the LLVM 22
-# libclc22-devel still provides it there, and Rusticl needs the same libclc.
-BuildRequires: pkgconfig(libclc)
+BuildRequires: pkgconf-pkg-config
 BuildRequires: spirv-llvm-translator-devel spirv-tools-devel glslang-devel
 BuildRequires: libdrm-devel libva-devel expat-devel libglvnd-devel libX11-devel libxcb-devel
 BuildRequires: libXext-devel libXfixes-devel libXrandr-devel libxshmfence-devel libXxf86vm-devel
@@ -129,11 +132,8 @@ Summary: Aurora Mesa Rusticl OpenCL driver
 Requires: mesa-aurora-dri-drivers%{?_isa} = %{version}-%{release}
 Requires: (ocl-icd%{?_isa} or OpenCL-ICD-Loader%{?_isa})
 Requires: opencl-filesystem
-%if 0%{?fedora} >= 45
-Requires: libclc22%{?_isa}
-%else
-Requires: libclc%{?_isa}
-%endif
+License: MIT AND (Apache-2.0 WITH LLVM-exception)
+Provides: bundled(mesa-libclc) = %{mesa_libclc_version}
 Provides: mesa-libOpenCL = %{version}-%{release}
 Provides: mesa-libOpenCL%{?_isa} = %{version}-%{release}
 Obsoletes: mesa-libOpenCL < %{version}-%{release}
@@ -157,6 +157,12 @@ Linker interface for the matching Aurora Rusticl OpenCL library.
 mkdir -p subprojects/packagecache
 cp %{SOURCE1} %{SOURCE2} %{SOURCE3} %{SOURCE4} %{SOURCE5} %{SOURCE6} subprojects/packagecache/
 
+# Use the release inputs selected by Mesa CI for this OpenCL compiler.
+install -Dm644 "%{SOURCE7}" mesa-libclc/spirv-mesa3d-.spv
+install -Dm644 "%{SOURCE8}" mesa-libclc/spirv64-mesa3d-.spv
+sed "s|^libexecdir=.*|libexecdir=$PWD/mesa-libclc|" "%{SOURCE9}" > mesa-libclc/mesa-libclc.pc
+install -pm644 "%{SOURCE10}" LICENSE.mesa-libclc
+
 %build
 # Release archives have no .git directory; stamp both Meson builds explicitly.
 export MESA_GIT_SHA1_OVERRIDE=%{commit}
@@ -169,7 +175,9 @@ options=(--prefix=/usr --libdir=lib64 --libexecdir=libexec --buildtype=release -
 tools_options=("${options[@]/#-Dvulkan-drivers=*/-Dvulkan-drivers=asahi,swrast}")
 tools_options=("${tools_options[@]/#-Dgallium-drivers=*/-Dgallium-drivers=asahi,zink,softpipe}")
 tools_options=("${tools_options[@]/#-Dgallium-va=*/-Dgallium-va=disabled}")
-meson setup tools "${tools_options[@]}" -Dllvm=enabled -Ddraw-use-llvm=true -Dgallium-rusticl=true -Dbuild-tests=false
+meson setup tools "${tools_options[@]}" \
+  --pkg-config-path="$PWD/mesa-libclc" -Dstatic-libclc=all \
+  -Dllvm=enabled -Ddraw-use-llvm=true -Dgallium-rusticl=true -Dbuild-tests=false
 ninja -C tools %{?_smp_mflags} src/compiler/clc/mesa_clc src/compiler/spirv/vtn_bindgen2 src/asahi/clc/asahi_clc src/gallium/targets/rusticl/libRusticlOpenCL.so.1.0.0 \
   src/gallium/targets/lavapipe/libvulkan_lvp.so src/gallium/targets/lavapipe/lvp_icd.aarch64.json
 printf "[binaries]\nmesa_clc = '%s'\nvtn_bindgen2 = '%s'\nasahi_clc = '%s'\n" \
@@ -226,12 +234,16 @@ strings %{buildroot}%{_libdir}/libvulkan_asahi.so | grep -F "Mesa " | grep -F "(
 %{_datadir}/vulkan/icd.d/lvp_icd.aarch64.json
 %files -n mesa-aurora-devel -f devel.files
 %files -n mesa-aurora-libOpenCL
+%license LICENSE.mesa-libclc
 %{_libdir}/libRusticlOpenCL.so.1*
 %{_sysconfdir}/OpenCL/vendors/rusticl.icd
 %files -n mesa-aurora-libOpenCL-devel
 %{_libdir}/libRusticlOpenCL.so
 
 %changelog
+* Fri Dec 04 2026 Ryan Murray <ryan@aurorasilicon.org> - 26.3.0-39
+- Build Rusticl with the patched Mesa libclc release to fix OpenCL program linking.
+
 * Wed Dec 02 2026 Aurora Silicon <hey@djdev.me> - 26.3.0-38
 - Pin aurora-silicon/mesa aurora-wip at d1c183b2.
 

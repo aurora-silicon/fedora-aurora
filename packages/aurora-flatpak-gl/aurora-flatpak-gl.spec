@@ -19,7 +19,7 @@
 # runtimes (or consumes AURORA_FLATPAK_GL_REPO_TAR). Never publish settings alone.
 %{!?commit:%global commit d1c183b2c39e8be2a5ffd3b99c350c241b793725}
 %{!?host_version:%global host_version 26.3.0}
-%{!?host_release:%global host_release 38%{?dist}.aurora}
+%{!?host_release:%global host_release 39%{?dist}.aurora}
 %global shortcommit %{sub %{commit} 1 12}
 %global debug_package %{nil}
 %global __requires_exclude_from ^%{_datadir}/aurora-flatpak-gl/
