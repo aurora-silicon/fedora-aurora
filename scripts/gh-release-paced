@@ -1,10 +1,13 @@
 #!/bin/bash
 # gh-release-paced TAG DIR TITLE NOTES: publish DIR/* as the release TAG without one large burst of uploads.
 # GitHub's secondary rate limit refuses a ~500-asset `gh release create` when the organisation is busy, and a
-# failed create used to start again from nothing. This creates a draft, uploads the files in batches with a
-# pause between them (each batch skips files the draft already holds, so a rerun resumes), then publishes it.
-# Uses gh-retry for every call; needs GH_TOKEN, GITHUB_REPOSITORY and GITHUB_SHA. BATCH (default 40) and
-# PAUSE seconds (default 45) tune the pacing.
+# failed create used to start again from nothing. This creates a draft (or resumes the draft an interrupted run
+# left), uploads the files in batches with a pause between them, and publishes the draft only when every asset
+# is uploaded with the SHA-256 of the local file and no other asset is attached. An asset is skipped only when
+# GitHub reports it uploaded with that digest; anything else is uploaded again (--clobber), and assets that are
+# not in DIR are deleted from the draft. A published tag is refused.
+# Uses gh-retry for every call; needs GH_TOKEN, GITHUB_REPOSITORY and GITHUB_SHA. BATCH (default 40) and PAUSE
+# seconds (default 45) tune the pacing.
 set -euo pipefail
 tag=$1 dir=$2 title=$3 notes=$4
 here=$(cd "$(dirname "$0")" && pwd); r="$here/gh-retry"; repo=(--repo "$GITHUB_REPOSITORY")
@@ -15,19 +18,35 @@ case $state in
   false) echo "gh-release-paced: $tag is already published" >&2; exit 1 ;;
   *) "$r" release create "$tag" "${repo[@]}" --draft --prerelease --target "$GITHUB_SHA" --title "$title" --notes "$notes" > /dev/null ;;
 esac
+id=$("$r" release view "$tag" "${repo[@]}" --json databaseId --jq .databaseId)
+# remote assets as "name state digest asset-id" lines
+remote() { "$r" api --paginate "repos/$GITHUB_REPOSITORY/releases/$id/assets" --jq '.[] | "\(.name) \(.state) \(.digest // "-") \(.id)"'; }
 mapfile -t files < <(cd "$dir" && ls -1)
+# GitHub stores a file name's other characters as '.' (aura-1.0.0~b19 becomes aura-1.0.0.b19), as
+# asset_name in sign-repository.py does: compare assets under that name.
+declare -A want gname
+for f in "${files[@]}"; do g=${f//[^A-Za-z0-9._-]/.}; gname[$f]=$g; want[$g]=sha256:$(sha256sum "$dir/$f" | cut -d' ' -f1); done
+while read -r name _ _ aid; do
+  [[ -n $name && -z ${want[$name]+x} ]] || continue
+  echo "gh-release-paced: deleting $name, which is not in $dir"; "$r" api -X DELETE "repos/$GITHUB_REPOSITORY/releases/assets/$aid" > /dev/null
+done < <(remote)
 for ((i = 0; i < ${#files[@]}; i += batch)); do
-  have=$("$r" release view "$tag" "${repo[@]}" --json assets --jq '.assets[].name')
+  declare -A ok=()
+  while read -r name st dg _; do [[ $st == uploaded && $dg == "${want[$name]:-}" ]] && ok[$name]=1; done < <(remote)
   todo=()
-  for f in "${files[@]:i:batch}"; do grep -qxF -- "$f" <<< "$have" || todo+=("$dir/$f"); done
-  if ((${#todo[@]})); then
-    GH_RETRY_DELAY=${GH_RETRY_DELAY:-60} "$r" release upload "$tag" "${todo[@]}" "${repo[@]}" --clobber
-    echo "gh-release-paced: batch $((i / batch + 1)): uploaded ${#todo[@]} files"
-    ((i + batch < ${#files[@]})) && sleep "$pause"
-  fi
+  for f in "${files[@]:i:batch}"; do [[ -n ${ok[${gname[$f]}]:-} ]] || todo+=("$dir/$f"); done
+  unset ok
+  ((${#todo[@]})) || continue
+  GH_RETRY_DELAY=${GH_RETRY_DELAY:-60} "$r" release upload "$tag" "${todo[@]}" "${repo[@]}" --clobber
+  echo "gh-release-paced: batch $((i / batch + 1)): uploaded ${#todo[@]} files"
+  if ((i + batch < ${#files[@]})); then sleep "$pause"; fi
 done
-have=$("$r" release view "$tag" "${repo[@]}" --json assets --jq '.assets[].name' | sort)
-want=$(printf '%s\n' "${files[@]}" | sort)
-[[ $have == "$want" ]] || { echo "gh-release-paced: $tag assets differ from $dir" >&2; diff <(echo "$want") <(echo "$have") >&2; exit 1; }
-"$r" release edit "$tag" "${repo[@]}" --draft=false > /dev/null
+bad=0; n=0
+while read -r name st dg _; do
+  n=$((n + 1))
+  [[ $st == uploaded && $dg == "${want[$name]:-}" ]] || { echo "gh-release-paced: $name is $st with digest $dg, want ${want[$name]:-none}" >&2; bad=1; }
+done < <(remote)
+((n == ${#files[@]})) || { echo "gh-release-paced: $tag has $n assets, want ${#files[@]}" >&2; bad=1; }
+((bad == 0)) || exit 1
+"$r" release edit "$tag" "${repo[@]}" --target "$GITHUB_SHA" --draft=false > /dev/null
 echo "gh-release-paced: published $tag with ${#files[@]} assets"
