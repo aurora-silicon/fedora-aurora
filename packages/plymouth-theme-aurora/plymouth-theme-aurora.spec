@@ -1,6 +1,6 @@
 Name: plymouth-theme-aurora
 Version: 1
-Release: 10%{?dist}
+Release: 11%{?dist}
 Summary: Aurora boot splash: the bootloader's logo, kept in place, with the distribution's branding
 # The spinner, password entry and watermark images come from the distribution's
 # spinner theme (ImageDir); this package adds the script and aura's logos.
@@ -92,9 +92,11 @@ fi
 # plymouth.ignore-serial-consoles. Earlier releases added that argument to
 # every boot entry; take it out once, so a later owner's choice stays.
 # The boot loader that started this system decides, not a package: the
-# argument goes only when the running device tree names no stdout-path, or
-# one that is the display. Under an older aura, or on a debug boot, it stays
-# and a later update of this package tries again.
+# argument goes only when the running device tree names no serial console
+# (no stdout-path, or one that is the display). That says nothing about the
+# aura version: U-Boot points stdout-path at the framebuffer whenever it
+# finds a keyboard. While a serial console is named (a debug boot, a
+# debugusb tether) the argument stays and a later update tries again.
 removed=%{_localstatedir}/lib/aurora/plymouth-serial-arg-removed
 cmdline=%{_sysconfdir}/kernel/cmdline
 dt=/sys/firmware/devicetree/base
@@ -171,13 +173,17 @@ fi
 %{_prefix}/lib/dracut/modules.d/96aurora-plymouth
 
 %changelog
-* Mon Nov 23 2026 Ryan Murray <ryan@aurorasilicon.org> - 1-10
+* Sat Dec 05 2026 Ryan Murray <ryan@aurorasilicon.org> - 1-11
 - Stop adding plymouth.ignore-serial-consoles: aura (1.0.0b5 and later)
   keeps a debug UART out of stdout-path on normal boots, so there is no
   serial console for Plymouth to give way to. The argument is removed once
   from installed boot entries and /etc/kernel/cmdline, and only when the
-  running device tree names no serial port as stdout-path; under an older
-  aura or on a debug boot it stays until a later update.
+  running device tree names no serial console as stdout-path; while it
+  names one (a debug boot, a debugusb tether) the argument stays and a
+  later update tries again.
+
+* Mon Nov 30 2026 Ryan Murray <ryan@aurorasilicon.org> - 1-10
+- Clear password bullets when Plymouth returns to the normal splash.
 
 * Fri Nov 20 2026 Ryan Murray <ryan@aurorasilicon.org> - 1-9
 - Report a failed initramfs rebuild instead of discarding its output and
