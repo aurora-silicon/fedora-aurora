@@ -923,11 +923,12 @@ class Update:
             return
         try:
             paths = self.trial_paths()
+            _, candidate, receipt, marker, relative = paths
+            current = self.marker(marker)
         except Refused as error:
             print(f'update-aura: not checking the armed trial: {error}', file=sys.stderr)
             return
-        _, candidate, receipt, marker, relative = paths
-        if self.marker(marker) != ('armed', relative):
+        if current != ('armed', relative):
             return
         armed = self.armed_trial(candidate, receipt, relative)
         if armed is None:
@@ -1114,14 +1115,26 @@ class Update:
     def guard(self):
         # Keep the one-shot fallback even if Linux feeds the hardware watchdog
         # but never reaches the commit service or fails its DT checks.
-        _, _, _, marker, relative = self.trial_paths()
-        if self.chosen('aurora,trial') == relative and self.marker(marker) == ('spent', relative):
+        _, _, receipt, marker, relative = self.trial_paths()
+        try:
+            current = self.marker(marker)
+        except Refused:
+            return
+        if self.chosen('aurora,trial') == relative and current == ('spent', relative) and receipt.exists():
             print(f'aurora-stage2-guard: trial {relative} was not committed; rebooting to the configured Stage 2', flush=True)
             subprocess.run(['systemctl', '--no-block', 'reboot'], check=True)
 
     def commit(self):
         target, candidate, receipt, marker, relative = self.trial_paths()
-        current = self.marker(marker)
+        try:
+            current = self.marker(marker)
+        except Refused:
+            # Stage 1 accepts markers with trailing lines or comments that this
+            # updater never writes. Leave a hand-written or foreign marker alone
+            # instead of failing aurora-stage2-commit on every boot.
+            print('aurora-stage2-commit: unrecognized aura-try marker; '
+                  'that trial is not managed here, leaving it untouched')
+            return
         trial = self.chosen('aurora,trial')
         if not current:
             return
@@ -1135,6 +1148,12 @@ class Update:
             print(f'aurora-stage2-commit: trial {relative} fell back; live Stage 2 kept, candidate left for inspection')
             return
         if current != ('spent', relative) or trial != relative:
+            return
+        if not receipt.exists():
+            # A trial armed by hand naming the updater's own .next path has no
+            # updater receipt or recorded attempt and cannot be committed here.
+            print(f'aurora-stage2-commit: trial {relative} has no updater receipt; '
+                  'that trial is not managed here, leaving it untouched')
             return
         details = json.loads(receipt.read_text())
         self.validate_version(details['kernel'])

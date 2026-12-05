@@ -978,6 +978,64 @@ soc@200000000 {{ {first_soc} }}; soc@2308000000 {{}}; soc {{ {plain_soc} }}; }};
         self.assertFalse(self.candidate.exists())
         bootchain.Update(self.root, self.env).guard()  # not this updater's trial: no reboot
 
+    def test_handwritten_marker_with_trailing_lines_does_not_fail_commit_or_guard(self):
+        # Stage 1's trial.rs accepts trailing lines/bytes after line 2 and spends
+        # armed->spent; commit() and guard() must not fail on every subsequent boot,
+        # while apply() still refuses to overwrite the unrecognized marker.
+        self.trial_setup()
+        marker_bytes = b'spent\nm1n1/boot.bin.next\n\n'
+        self.marker.write_bytes(marker_bytes)
+        self.put('/proc/device-tree/chosen/aurora,trial', b'm1n1/boot.bin.next\0')
+        for boot_kind in ('trial', 'ordinary'):
+            with self.subTest(boot_kind=boot_kind):
+                if boot_kind == 'ordinary':
+                    (self.root / 'proc/device-tree/chosen/aurora,trial').unlink()
+                with patch('builtins.print') as log:
+                    self.commit()
+                self.assertEqual(log.call_count, 1)
+                self.assertIn('unrecognized aura-try marker', log.call_args[0][0])
+                self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
+                self.assertEqual(self.marker.read_bytes(), marker_bytes)
+                with patch.object(bootchain.subprocess, 'run') as command:
+                    bootchain.Update(self.root, self.env).guard()
+                command.assert_not_called()
+        with self.assertRaisesRegex(bootchain.Refused, 'unrecognized aura-try marker'):
+            self.apply()
+        self.assertEqual(self.marker.read_bytes(), marker_bytes)
+
+    def test_handwritten_marker_for_next_without_receipt_does_not_fail_commit_or_guard(self):
+        # A hand-written marker naming the updater's own .next path has no receipt:
+        # commit() must leave it untouched without crashing and guard() must not reboot.
+        self.trial_setup()
+        self.candidate.write_bytes(b'MANUAL-STAGE2')
+        self.marker.write_bytes(b'spent\nm1n1/boot.bin.next\n')
+        self.put('/proc/device-tree/chosen/aurora,trial', b'm1n1/boot.bin.next\0')
+        with patch('builtins.print') as log:
+            self.commit()
+        self.assertEqual(log.call_count, 1)
+        self.assertIn('has no updater receipt', log.call_args[0][0])
+        self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
+        self.assertEqual(self.candidate.read_bytes(), b'MANUAL-STAGE2')
+        self.assertEqual(self.marker.read_bytes(), b'spent\nm1n1/boot.bin.next\n')
+        with patch.object(bootchain.subprocess, 'run') as command:
+            bootchain.Update(self.root, self.env).guard()
+        command.assert_not_called()
+
+    def test_unrecognized_marker_does_not_fail_noop_apply(self):
+        # When Stage 2 already matches the planned payload, withdraw_stale_trial()
+        # must leave an unrecognized marker alone instead of failing apply().
+        self.trial_setup()
+        payload = bootchain.Update(self.root, self.env).plan()[3]
+        self.target.write_bytes(payload)
+        marker_bytes = b'spent\nm1n1/boot.bin.next\n# note\n'
+        self.marker.write_bytes(marker_bytes)
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.apply()
+        self.assertIn('not checking the armed trial', err.getvalue())
+        self.assertEqual(self.marker.read_bytes(), marker_bytes)
+        self.assertEqual(self.target.read_bytes(), payload)
+
     def test_new_kernel_preserves_previous_trial_evidence(self):
         self.trial_setup()
         self.apply()
