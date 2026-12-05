@@ -182,6 +182,12 @@ fi
 %{_datadir}/plymouth/themes/aurora/aurora.script
 %{_datadir}/plymouth/themes/aurora/aurora-logo-128.png
 %{_datadir}/plymouth/themes/aurora/aurora-logo-256.png
+%{_datadir}/plymouth/themes/aurora/aurora-entry-1x.png
+%{_datadir}/plymouth/themes/aurora/aurora-entry-2x.png
+%{_datadir}/plymouth/themes/aurora/aurora-lock-1x.png
+%{_datadir}/plymouth/themes/aurora/aurora-lock-2x.png
+%{_datadir}/plymouth/themes/aurora/aurora-bullet-1x.png
+%{_datadir}/plymouth/themes/aurora/aurora-bullet-2x.png
 
 %{_libexecdir}/aurora-plymouth
 %{_unitdir}/plymouth-start.service.d/aurora-plymouth.conf
