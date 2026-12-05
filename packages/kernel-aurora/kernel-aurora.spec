@@ -1,4 +1,4 @@
-%global commit 43600d85f38649ddb648d8b4163da0f4d629f173
+%global commit f5f6446c02653b0458d25d8f89b6d3977944c492
 %global krel %{version}-%{release}.aarch64
 %global debug_package %{nil}
 # modules_install signs every module (CONFIG_MODULE_SIG_ALL) after
@@ -14,7 +14,7 @@
 %global ctxr_execmem 1
 Name: kernel-aurora
 Version: 7.3.0
-Release: 54%{?dist}.aurora
+Release: 55%{?dist}.aurora
 Summary: Aurora kernel for Apple Silicon Macs
 License: GPL-2.0-only
 URL: https://github.com/aurora-silicon/linux
@@ -190,6 +190,13 @@ fi
 %{_docdir}/aurora-userpages/
 
 %changelog
+* Sun Dec 06 2026 Ryan Murray <ryan@aurorasilicon.org> - 7.3.0-55
+- Pin aurora-silicon/linux main at f5f6446c for the Aurora Nightly
+  2026-12-06.2. It adds linux#2989: Apple NVMe sends every flush to the
+  drive and treats FUA as not durable, so fsync() survives a hard reset
+  (linux#4469, data loss). config and fedora.config are unchanged;
+  olddefconfig resolves the new options and validate-config.py passes.
+
 * Sat Dec 05 2026 Ryan Murray <ryan@aurorasilicon.org> - 7.3.0-54
 - Pin aurora-silicon/linux main at 43600d85 (merge of linux#4457), the
   Aurora Nightly 2026-12-06 kernel. It includes linux#4256 (M5 boot panic
