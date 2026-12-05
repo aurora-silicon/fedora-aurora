@@ -5,11 +5,12 @@ Subject: [PATCH] firstboot: hold kmsconvt@tty1.service until first-boot setup
  completes
 
 Fedora 45 minimal images use kmsconvt@tty1.service instead of getty@tty1.service
-on tty1. Without a kmsconvt@.service.d drop-in and Before= ordering on
+on tty1. Without a kmsconvt@tty1.service.d drop-in and Before= ordering on
 aurora-firstboot.service, kmsconvt@tty1.service starts a login prompt on tty1
 before aurora-firstboot runs, preventing first-boot account creation.
 
-Install the existing aurora-getty.conf drop-in for kmsconvt@.service, order
+Install the existing aurora-getty.conf drop-in for kmsconvt@tty1.service
+(keeping other kmsconvt instances such as tty2 available), order
 aurora-firstboot.service before kmsconvt@tty1.service, and hand tty1 off to
 kmsconvt@tty1.service in aurora-firstboot-handoff when it is active on tty1.
 
@@ -28,7 +29,7 @@ index 13ca624..f708198 100644
  	install -Dm644 systemd/aurora-initrd-keymap.service $(DESTDIR)$(LIBDIR)/systemd/system/aurora-initrd-keymap.service
  	install -Dm644 systemd/aurora-display-manager.conf $(DESTDIR)$(LIBDIR)/systemd/system/display-manager.service.d/aurora-firstboot.conf
  	install -Dm644 systemd/aurora-getty.conf $(DESTDIR)$(LIBDIR)/systemd/system/getty@.service.d/aurora-firstboot.conf
-+	install -Dm644 systemd/aurora-getty.conf $(DESTDIR)$(LIBDIR)/systemd/system/kmsconvt@.service.d/aurora-firstboot.conf
++	install -Dm644 systemd/aurora-getty.conf $(DESTDIR)$(LIBDIR)/systemd/system/kmsconvt@tty1.service.d/aurora-firstboot.conf
  	install -Dm644 systemd/aurora-plasma-setup.conf $(DESTDIR)$(LIBDIR)/systemd/system/plasma-setup.service.d/aurora-firstboot.conf
  	install -Dm644 systemd/aurora-plymouth-quit.conf $(DESTDIR)$(LIBDIR)/systemd/system/plymouth-quit.service.d/aurora-firstboot.conf
  	install -Dm644 systemd/aurora-getty.conf $(DESTDIR)$(LIBDIR)/systemd/system/serial-getty@.service.d/aurora-firstboot.conf

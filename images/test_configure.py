@@ -436,7 +436,7 @@ class ConfigureTests(unittest.TestCase):
         self.assertTrue(accepted())
         (units / "kmsconvt@.service").touch()
         self.assertFalse(accepted())
-        kmscon_dropin = units / "kmsconvt@.service.d/aurora-firstboot.conf"
+        kmscon_dropin = units / "kmsconvt@tty1.service.d/aurora-firstboot.conf"
         kmscon_dropin.parent.mkdir()
         kmscon_dropin.touch()
         self.assertTrue(accepted())

@@ -167,7 +167,7 @@ fi
 %{_unitdir}/aurora-initrd-keymap.service
 %{_unitdir}/display-manager.service.d/aurora-firstboot.conf
 %{_unitdir}/getty@.service.d/aurora-firstboot.conf
-%{_unitdir}/kmsconvt@.service.d/aurora-firstboot.conf
+%{_unitdir}/kmsconvt@tty1.service.d/aurora-firstboot.conf
 %{_unitdir}/serial-getty@.service.d/aurora-firstboot.conf
 %{_unitdir}/plasma-setup.service.d/aurora-firstboot.conf
 %{_unitdir}/plymouth-quit.service.d/aurora-firstboot.conf
@@ -210,7 +210,7 @@ fi
 * Sat Dec 05 2026 Ryan Murray <ryan@aurorasilicon.org> - 0.1.13-11
 - aurora-firstboot: hold kmsconvt@tty1.service until first-boot setup completes
   (fedora-aurora#622). Fedora 45 minimal images launch kmsconvt@tty1.service on
-  tty1; install the aurora-firstboot.conf drop-in under kmsconvt@.service.d,
+  tty1; install the aurora-firstboot.conf drop-in under kmsconvt@tty1.service.d,
   order aurora-firstboot.service before kmsconvt@tty1.service, and hand tty1
   off to kmsconvt@tty1.service in aurora-firstboot-handoff when active.
 
