@@ -2,13 +2,15 @@
 %global selinuxtype targeted
 Name: aurora-firstboot
 Version: 0.1.13
-Release: 10%{?dist}
+Release: 11%{?dist}
 Summary: Aurora per-install root encryption and Linux account setup
 License: MIT
 URL: https://github.com/aurora-silicon/aurora-platform
 Source0: aurora-firstboot-%{commit}.tar.gz
 # aurora-platform#39 (merged e9003b2c): power-budget/-modes after multi-user.target
 Patch0: aurora-platform-power-boot-order.patch
+# fedora-aurora#622: hold kmsconvt@tty1.service until aurora-firstboot completes
+Patch1: aurora-platform-firstboot-kmscon.patch
 BuildArch: noarch
 BuildRequires: make systemd-rpm-macros
 Requires: bash cryptsetup >= 2.8 btrfs-progs util-linux coreutils systemd python3 shadow-utils sudo kbd procps-ng
@@ -165,6 +167,7 @@ fi
 %{_unitdir}/aurora-initrd-keymap.service
 %{_unitdir}/display-manager.service.d/aurora-firstboot.conf
 %{_unitdir}/getty@.service.d/aurora-firstboot.conf
+%{_unitdir}/kmsconvt@tty1.service.d/aurora-firstboot.conf
 %{_unitdir}/serial-getty@.service.d/aurora-firstboot.conf
 %{_unitdir}/plasma-setup.service.d/aurora-firstboot.conf
 %{_unitdir}/plymouth-quit.service.d/aurora-firstboot.conf
@@ -204,6 +207,13 @@ fi
 %{_datadir}/selinux/packages/%{selinuxtype}/aurora_secboot.pp
 
 %changelog
+* Sat Dec 05 2026 Ryan Murray <ryan@aurorasilicon.org> - 0.1.13-11
+- aurora-firstboot: hold kmsconvt@tty1.service until first-boot setup completes
+  (fedora-aurora#622). Fedora 45 minimal images launch kmsconvt@tty1.service on
+  tty1; install the aurora-firstboot.conf drop-in under kmsconvt@tty1.service.d,
+  order aurora-firstboot.service before kmsconvt@tty1.service, and hand tty1
+  off to kmsconvt@tty1.service in aurora-firstboot-handoff when active.
+
 * Wed Dec 02 2026 Ryan Murray <ryan@aurorasilicon.org> - 0.1.13-10
 - aurora-power-budget: order aurora-power-budget and aurora-power-modes after
   multi-user.target (aurora-platform#39). With power-profiles-daemon 0.30, whose
