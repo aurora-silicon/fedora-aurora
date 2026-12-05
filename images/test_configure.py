@@ -164,8 +164,7 @@ class ConfigureTests(unittest.TestCase):
         types = {path.stem: ET.parse(path).getroot().find("preferences/type")
                  for path in (out / "platforms").glob("*.xml")}
         self.assertEqual(types["workstation"].get("kernelcmdline"),
-                         "rhgb quiet loglevel=3 rd.udev.log_level=3 systemd.show_status=auto "
-                         "plymouth.ignore-serial-consoles")
+                         "rhgb quiet loglevel=3 rd.udev.log_level=3 systemd.show_status=auto")
         self.assertEqual(types["minimal"].get("kernelcmdline"),
                          "quiet loglevel=3 rd.udev.log_level=3 systemd.show_status=auto")
         self.assertEqual(types["minimal"].get("rootfs_label"), "AURORA_ROOT")
@@ -227,6 +226,8 @@ class ConfigureTests(unittest.TestCase):
                 names = {n.get("name") for p in out.rglob("*.xml")
                          for n in ET.parse(p).getroot().iter("package")}
                 self.assertIn("openssh-server", names)
+                # USB4 and Thunderbolt PCIe tunnels need bolt on every profile.
+                self.assertIn("bolt", names)
         # Run the image's SSH check against stand-in rpm and systemctl.
         script = (self.root / "sshd-fedora-kde/config.sh").read_text()
         check = script[script.index("# Every profile ships the SSH server"):script.rindex("\nexit 0\n")]
@@ -432,6 +433,12 @@ class ConfigureTests(unittest.TestCase):
         dropin = units / "plymouth-quit.service.d/aurora-firstboot.conf"
         dropin.parent.mkdir()
         dropin.touch()
+        self.assertTrue(accepted())
+        (units / "kmsconvt@.service").touch()
+        self.assertFalse(accepted())
+        kmscon_dropin = units / "kmsconvt@tty1.service.d/aurora-firstboot.conf"
+        kmscon_dropin.parent.mkdir()
+        kmscon_dropin.touch()
         self.assertTrue(accepted())
         # Desktop images boot to the Aurora splash, never to the Fedora default.
         config.write_text(config.read_text().replace("/usr/share/plymouth/themes",
