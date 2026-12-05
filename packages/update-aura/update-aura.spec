@@ -169,6 +169,10 @@ AURORA_RPM_TRANSACTION_PID=$PPID %{_sbindir}/update-aura --transaction-begin || 
   with no refresh after it (#369). The pid and start-time check stays.
 - Ships the wait for deferred device-tree devices to bind before the trial
   commit (#625), which landed on main without a release of its own.
+- kernel-install-repair finds a kernel's boot entry whatever whitespace
+  separates "version" from its value. Fedora's stock entries use several
+  spaces, so the repair took such a kernel for one without an entry and ran
+  kernel-install add for it again after every update.
 
 * Tue Dec 01 2026 Satya Benson <satya@benson.earth> - 20261124-3
 - Order post-tag aura Stage 2 builds of the same release by their commit
