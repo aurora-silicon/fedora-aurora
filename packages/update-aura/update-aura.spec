@@ -166,6 +166,8 @@ AURORA_RPM_TRANSACTION_PID=$PPID %{_sbindir}/update-aura --transaction-begin || 
   triggers never ran, such as packagekitd, kept its record live, so a
   kernel-install remove of the default kernel run by hand left Stage 2 alone
   with no refresh after it (#369). The pid and start-time check stays.
+- Ships the wait for deferred device-tree devices to bind before the trial
+  commit (#625), which landed on main without a release of its own.
 
 * Tue Dec 01 2026 Satya Benson <satya@benson.earth> - 20261124-3
 - Order post-tag aura Stage 2 builds of the same release by their commit
