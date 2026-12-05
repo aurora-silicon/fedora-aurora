@@ -159,7 +159,9 @@ def handler(touch, report, token, page):
             return False
 
         def do_GET(self):
-            if self.path == "/":
+            # The entry page, as the launcher opens it for either mode. The
+            # browser's first request carries no token; the API routes do.
+            if self.path in ("/", "/?sleep"):
                 if self.localhost():
                     self.reply(page, "text/html; charset=utf-8")
                 return

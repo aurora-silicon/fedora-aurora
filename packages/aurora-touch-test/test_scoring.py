@@ -1,5 +1,8 @@
 # SPDX-License-Identifier: GPL-2.0-only
+import http.client
+import importlib.util
 from pathlib import Path
+import threading
 import unittest
 
 from scoring import Frames, Gesture, SECOND
@@ -71,3 +74,40 @@ class RecordedK114s(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Launcher(unittest.TestCase):
+    """The loopback server the launcher points Firefox at."""
+
+    def setUp(self):
+        path = Path(__file__).with_name("aurora-touch-test.py")
+        spec = importlib.util.spec_from_file_location("aurora_touch_test", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        self.server = module.ThreadingHTTPServer(
+            ("127.0.0.1", 0), module.handler(None, None, "secret", b"<html></html>"))
+        self.thread = threading.Thread(target=self.server.serve_forever)
+        self.thread.start()
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.thread.join()
+        self.server.server_close()
+
+    def get(self, path, headers=None):
+        connection = http.client.HTTPConnection("127.0.0.1", self.server.server_port)
+        try:
+            connection.request("GET", path, headers=headers or {})
+            return connection.getresponse().status
+        finally:
+            connection.close()
+
+    def test_entry_page_serves_both_modes_without_a_token(self):
+        # Firefox's first navigation has no X-Touch-Test header.
+        self.assertEqual(self.get("/"), 200)
+        self.assertEqual(self.get("/?sleep"), 200)
+
+    def test_api_routes_still_need_the_token(self):
+        self.assertEqual(self.get("/status/0"), 403)
+        self.assertEqual(self.get("/?other"), 403)
+        self.assertEqual(self.get("/", {"Host": "example.com"}), 403)
