@@ -3,7 +3,7 @@
 
 Name: aurora-sep
 Version: 1
-Release: 32%{?dist}
+Release: 36%{?dist}
 Summary: SEP trusted-key and fingerprint integration for Aurora
 License: GPL-2.0-only
 URL: https://github.com/aurora-silicon/linux
@@ -45,6 +45,9 @@ Requires: fprintd(aurora-sep) = 1
 Requires: aurora-touchid-rearm
 # aurora-xart reset-touchid starts Touch ID over when its keybag is stuck.
 Requires: aurora-xart
+# Recovers a host-state store that a power cut left short, before the loader
+# starts apple_sep; the driver refuses such a file and Touch ID stays dead.
+Requires: aurora-sep-host-state
 # Holds the packaged kernel to one with the module-based SEP driver, and
 # leaves a kernel installed outside RPM alone; the units skip a kernel
 # without a loadable apple_sep.
@@ -193,6 +196,11 @@ fi
 if selinuxenabled 2>/dev/null && [ -f %{_libexecdir}/aurora-sep-load ]; then
     restorecon %{_libexecdir}/aurora-sep-load || :
 fi
+# Copies that aurora-sep-host-state's repair kept hold the same secrets as the
+# store: give an existing quarantine directory and its files the state type.
+if selinuxenabled 2>/dev/null && [ -d /var/lib/aurora-sep-quarantine ]; then
+    restorecon -RF /var/lib/aurora-sep-quarantine || :
+fi
 # Move the driver's state files from var_lib_t to their own type. Only the
 # labels change: the files are never moved, rewritten or removed.
 if selinuxenabled 2>/dev/null; then
@@ -249,6 +257,37 @@ fi
 %ghost %verify(not md5 size mode mtime) %{_sharedstatedir}/selinux/%{selinuxtype}/active/modules/200/%{modulename}
 
 %changelog
+* Mon Nov 23 2026 Ryan Murray <ryan@aurorasilicon.org> - 1-36
+- aurora-touchid-setup and extract-mesa-calibration (without an input)
+  read the iBootSystemContainer partition of the disk that holds the
+  system ESP (the device tree's ESP PARTUUID, else the vfat file system at
+  /boot/efi or /boot), found by its GPT name with lsblk, instead of
+  /dev/disk/by-partlabel/iBootSystemContainer, which can name a partition
+  on a disk plugged in later. They refuse cleanly when that disk is not
+  known, is removable or external, or does not hold exactly one.
+
+* Mon Nov 23 2026 Ryan Murray <ryan@aurorasilicon.org> - 1-35
+- aurora-touchid-setup: read only the factory records it uses (FSC2-,
+  MSRk-, seal-, trustobject-), each only up to its logical size instead of
+  its whole extent, and at most 64 MiB of them in all; refuse a container
+  that claims more blocks than its partition holds. Tree records too short
+  for their fields, a tree block reached twice and more than 65536
+  file-system records (16 MiB) are refused, so the carved record is used
+  instead of the tool stopping with a traceback.
+
+* Sun Nov 22 2026 Ryan Murray <ryan@aurorasilicon.org> - 1-34
+- aurora-sep-selinux: /var/lib/aurora-sep-quarantine and the store copies in
+  it get aurora_sep_state_t, like the store itself, instead of var_lib_t. A
+  new directory gets it from a named type transition for the repair helper
+  (aurora-sep-host-state); an existing one is relabelled on upgrade. Module
+  aurora_sep 1.6.0.
+
+* Sat Nov 21 2026 Ryan Murray <ryan@aurorasilicon.org> - 1-33
+- Require aurora-sep-host-state: its repair unit runs before aurora-sep.service
+  and recovers /var/lib/aurora-sep-host-state.bin when a power cut left a
+  prefix of it (aurora-sep-userspace#36). Without it the driver refuses the
+  short file and Touch ID stays dead until it is recovered by hand.
+
 * Fri Nov 20 2026 Diljit Singh <hey@djdev.me> - 1-32
 - SEP writes are always on: drop /usr/lib/modprobe.d/aurora-sep.conf
   (options apple_sep xart_writes=1 provision_keybag=1). It existed only so

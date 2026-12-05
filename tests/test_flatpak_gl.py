@@ -79,6 +79,25 @@ class FlatpakGlHelperTests(unittest.TestCase):
         self.assertEqual(self.run_helper('enable').returncode, 0)
         self.assertEqual(self.installed(), [f'{ID}/aarch64/26.08'])
 
+    def test_overrides_cover_both_sandbox_architectures_and_disable_cleanly(self):
+        self.package_repo('26.08')
+        result = self.run_helper('enable')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        values = dict(line.split('=', 1) for line in self.overrides.read_text().splitlines()
+                      if '=' in line)
+        gl = '/usr/lib/{arch}-linux-gnu/GL'
+        self.assertEqual(values['VK_DRIVER_FILES'].split(':'), [
+            f'{gl.format(arch=arch)}/vulkan/icd.d/{driver}_icd.{arch}.json'
+            for arch in ('aarch64', 'x86_64') for driver in ('asahi', 'lvp')])
+        self.assertEqual(values['__EGL_VENDOR_LIBRARY_FILENAMES'].split(':'), [
+            f'{gl.format(arch=arch)}/glvnd/egl_vendor.d/50_mesa.json'
+            for arch in ('aarch64', 'x86_64')])
+        self.assertEqual(values['LIBGL_DRIVERS_PATH'].split(':'), [
+            f'{gl.format(arch=arch)}/lib/dri' for arch in ('aarch64', 'x86_64')])
+        result = self.run_helper('disable')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(self.overrides.exists())
+
     def test_a_package_without_the_repository_restores_gl_default(self):
         # An upgrade to a build without --with repo removes the older package's
         # repository; its GL.aurora (an older Mesa) must not stay active.
@@ -101,6 +120,26 @@ class FlatpakGlHelperTests(unittest.TestCase):
         self.assertNotEqual(self.run_helper('enable').returncode, 0)
         self.assertIn(f'{ID}/aarch64/25.08', self.installed())
         self.assertNotEqual(self.run_helper('disable').returncode, 0)
+
+    def test_disable_query_failure_changes_nothing_and_retries(self):
+        # A failed query is not an empty installation: disable must stop before
+        # it touches the overrides, the runtimes or the remote, and a retry works.
+        self.package_repo('25.08')
+        self.assertEqual(self.run_helper('enable').returncode, 0)
+        before = (self.overrides.read_text(), self.installed(), (self.state / 'remotes').read_text())
+        for query in ('list', 'remotes'):
+            with self.subTest(query=query):
+                self.env['FAKE_FLATPAK_FAIL'] = query
+                result = self.run_helper('disable')
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(f'error: {query} failed', result.stderr)
+                self.assertEqual((self.overrides.read_text(), self.installed(),
+                                  (self.state / 'remotes').read_text()), before)
+        del self.env['FAKE_FLATPAK_FAIL']
+        self.assertEqual(self.run_helper('disable').returncode, 0)
+        self.assertEqual(self.installed(), [])
+        self.assertNotIn('aurora-gl', (self.state / 'remotes').read_text().split())
+        self.assertNotIn('LIBGL_DRIVERS_PATH=', self.overrides.read_text() if self.overrides.exists() else '')
 
     def test_a_failed_pin_is_reported(self):
         # An unpinned GL.aurora is removed by "flatpak uninstall --unused".

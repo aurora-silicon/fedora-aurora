@@ -1,0 +1,11 @@
+{
+  "nautilus": {
+    "repository": "https://gitlab.gnome.org/GNOME/nautilus",
+    "commit": "e77b8eed669fa68aad6dc50d86e2f971fe591b67",
+    "version": "51.2",
+    "source_url": "https://download.gnome.org/sources/nautilus/51/nautilus-51.2.tar.xz",
+    "archive_root": "nautilus-51.2",
+    "archive_file": "nautilus-51.2.tar.xz",
+    "sha256": "11e3784441cd59a4696b47ed458dddaacf5b1b616f71686d6738fdbaa4809db1"
+  }
+}
