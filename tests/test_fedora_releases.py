@@ -28,12 +28,37 @@ def module(name):
     return result
 
 
+def for_fedora(text, fedora):
+    """TEXT's lines with its %if 0%{?fedora} OP N blocks resolved for FEDORA.
+
+    Other conditionals are left unresolved: both of their branches are kept.
+    """
+    tests = {'==': int.__eq__, '!=': int.__ne__, '>=': int.__ge__,
+             '<=': int.__le__, '>': int.__gt__, '<': int.__lt__}
+    keep, stack, lines = True, [], []
+    for line in text.splitlines():
+        if line.startswith('%if'):
+            m = re.fullmatch(r'%if\s+0%\{\?fedora\}\s*(==|!=|>=|<=|>|<)\s*(\d+)\s*', line)
+            condition = tests[m.group(1)](fedora, int(m.group(2))) if m else None
+            stack.append((keep, condition))
+            keep = keep and condition is not False
+        elif line.startswith('%else') and stack:
+            outer, condition = stack[-1]
+            keep = outer and condition is not True
+        elif line.startswith('%endif') and stack:
+            keep = stack.pop()[0]
+        elif keep:
+            lines.append(line)
+    return '\n'.join(lines)
+
+
 def plan_fixture(resolver, fedora=44):
     names = ['aurora-repos', 'mesa-aurora']
     artifacts = {fedoralib.artifact(n, f): {'id': i, 'digest': 'sha256:fixture', 'size_in_bytes': 10}
                  for f in (44, 45) for i, n in enumerate(names, start=f)}
     with patch.object(resolver, 'packages', return_value=names), \
          patch.object(resolver, 'eligible_packages', return_value=set(names)), \
+         patch.object(resolver, 'changed_snapshot_recipes', return_value=set()), \
          patch.object(resolver.lib, 'git', return_value='1' * 40):
         args = {} if fedora == 44 else {'fedora': fedora}
         plan = resolver.resolve(ROOT, 'aurora-silicon/fedora-aurora', [{'id': 123, 'head_sha': '2' * 40}],
@@ -52,6 +77,10 @@ def manifest_fixture(signer, fedora=44):
         def check_output(command, **kwargs):
             if command[0] == 'rpm':
                 return f'1.fc{fedora}'
+            if command[0] == 'rpmkeys' and '--list' in command:
+                return f'{fingerprint.lower()} Aurora fixture public key\n'
+            if command[0] == 'rpmkeys' and '--checksig' in command:
+                return f'    Header OpenPGP V4 EdDSA/SHA512 signature, key fingerprint: {fingerprint.lower()}: OK\n'
             return 'fpr:::::::::' + fingerprint + ':\n'
 
         def run(*command, **kwargs):
@@ -140,8 +169,12 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(new['mutter']['version'], '51.1')
         for name in fedoralib.package_names(ROOT):
             spec = fedoralib.recipe_files(ROOT, name, 45)[name + '.spec']
+            record = new.get(name)
+            archives = dict(record.get('extra_sources', {})) if record else {}
+            if record:
+                archives[name] = record
             fetched = {record.get('archive_file', f"{key}-{record['commit']}.tar.gz")
-                       for key, record in new.get(name, {}).get('extra_sources', {}).items()}
+                       for key, record in archives.items()}
             files = fedoralib.recipe_files(ROOT, name, 45)
             if 'distgit.json' in files:
                 fetched |= set(json.loads(files['distgit.json'].read_text()).get('fetch', {}))
@@ -173,10 +206,44 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(old['check-firmware.py'].read_bytes(), new['check-firmware.py'].read_bytes())
         self.assertIn('python3 %{SOURCE1} build', new['avd-fw.spec'].read_text())
 
-    def test_pages_preserve_all_three_channels_when_either_testing_channel_changes(self):
+    def test_platform_core_installs_both_avd_packages_without_the_kernel(self):
+        for fedora in (44, 45):
+            with self.subTest(fedora=fedora):
+                files = fedoralib.recipe_files(ROOT, 'aurora-platform', fedora)
+                spec = files['aurora-platform.spec'].read_text()
+                core = spec.split('\n%package core\n', 1)[1].split('\n%description core\n', 1)[0]
+                requires = {name for value in re.findall(r'(?m)^Requires:\s+(.*)$', for_fedora(core, fedora))
+                            for name in value.split()}
+                self.assertIn('avd-fw', requires)
+                self.assertIn('libva-v4l2-request-avd', requires)
+                self.assertNotIn('kernel-aurora', requires)
+
+    def test_kernel_requires_the_avd_firmware_that_fits_the_t8122_sram_window(self):
+        # linux#2586 maps the T8122 (M3) CM3 SRAM at +0x90000, which only the
+        # 64 KiB v4 image of avd-fw ea8ae7c8 fits; the older 0x12000-byte image
+        # fails the probe (-EINVAL). Fedora 45 numbers that build 0.1-5: its
+        # 0.1-4 is the older image rebuilt with LLVM 22.
+        evr = module('check-published-evr')
+        spec = (ROOT / 'packages/kernel-aurora/kernel-aurora.spec').read_text()
+        core = spec.split('\n%package core\n', 1)[1].split('\n%description core\n', 1)[0]
+        for fedora, required, older in ((44, '0.1-4', '0.1-3'), (45, '0.1-5', '0.1-4')):
+            with self.subTest(fedora=fedora):
+                floors = re.findall(r'(?m)^Requires: avd-fw >= (\S+)$', for_fedora(core, fedora))
+                self.assertEqual(floors, [required])
+                floor = ('0', *required.split('-'))
+                # The build of the older image, dist tag included, stays below it.
+                version, release = older.split('-')
+                self.assertLess(evr.vercmp_evr(('0', version, f'{release}.fc{fedora}.aurora'), floor), 0)
+                # This release's recipe builds a 64 KiB v4 image at or above it.
+                files = fedoralib.recipe_files(ROOT, 'avd-fw', fedora)
+                self.assertIn("('v4-t0', 0x10000, '", files['check-firmware.py'].read_text())
+                self.assertGreaterEqual(evr.vercmp_evr(evr.spec_evr(files['avd-fw.spec'], fedora), floor), 0)
+
+    def test_pages_preserve_every_channel_when_either_testing_channel_changes(self):
         site = module('channel-site')
         state = updatelib.empty_channels('aurora-silicon/fedora-aurora')
-        for key, tag in [('testing', 'testing-old.1'), ('stable', 'testing-old.1'), ('45/testing', 'testing-f45-old.1')]:
+        for key, tag in [('testing', 'testing-old.1'), ('stable', 'testing-old.1'), ('45/testing', 'testing-f45-old.1'),
+                         ('edge', 'edge-20261121.1'), ('45/edge', 'edge-f45-20261121.1')]:
             state = updatelib.record_channel(state, key, {'tag': tag})
         for fedora in (44, 45):
             with self.subTest(fedora=fedora), tempfile.TemporaryDirectory() as temporary:

@@ -17,9 +17,9 @@
 #
 # Source10 is mandatory. scripts/build-rpm builds it for both supported
 # runtimes (or consumes AURORA_FLATPAK_GL_REPO_TAR). Never publish settings alone.
-%{!?commit:%global commit d4ad4a4dce6d1d23ecd897d6d73fadf9ab618614}
+%{!?commit:%global commit d1c183b2c39e8be2a5ffd3b99c350c241b793725}
 %{!?host_version:%global host_version 26.3.0}
-%{!?host_release:%global host_release 30%{?dist}.aurora}
+%{!?host_release:%global host_release 39%{?dist}.aurora}
 %global shortcommit %{sub %{commit} 1 12}
 %global debug_package %{nil}
 %global __requires_exclude_from ^%{_datadir}/aurora-flatpak-gl/
@@ -65,9 +65,14 @@ done
 python3 %{SOURCE3} "$repo" %{commit} 25.08 26.08
 
 %posttrans
-%{_libexecdir}/aurora-flatpak-gl/aurora-flatpak-gl enable >/dev/null || :
+# Report a failed setup with the retry command, but don't fail the transaction:
+# image builds and offline installs may have no usable flatpak yet (as ALARM).
+if ! %{_libexecdir}/aurora-flatpak-gl/aurora-flatpak-gl enable >/dev/null; then
+    echo 'aurora-flatpak-gl: setup failed; run %{_libexecdir}/aurora-flatpak-gl/aurora-flatpak-gl enable to retry' >&2
+fi
 
 %preun
+# A failing %%preun would block the erase; the helper reports what it left.
 if [ $1 -eq 0 ]; then
     %{_libexecdir}/aurora-flatpak-gl/aurora-flatpak-gl disable >/dev/null || :
 fi
