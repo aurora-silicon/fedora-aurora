@@ -30,7 +30,7 @@
 
 Name:           gstreamer1-plugins-bad-free
 Version:        1.28.9
-Release:        1%{?dist}.aurora2
+Release:        1%{?dist}.aurora3
 Summary:        GStreamer streaming media framework "bad" plugins
 
 # main code is LGPL-2.1-or-later AND LGPL-2.0-or-later
@@ -60,7 +60,10 @@ Patch0:          openh264-add-license-file.patch
 
 # Report an unsupported VP9 inter-frame resize to the application.
 Patch900:        0001-codecs-vp9-error-on-unsupported-inter-frame-resize.patch
-Patch901:        0002-v4l2codecs-p210.diff
+# Preserve the stream DPB minimum across H.264 capture pool reconfiguration.
+Patch901:        0002-v4l2codecs-h264-preserve-dpb-minimum-on-reconfigure.patch
+# Capture 10-bit 4:2:2 (P210) from V4L2 stateless decoders.
+Patch902:        0003-v4l2codecs-p210.diff
 
 BuildRequires:  meson >= 0.48.0
 BuildRequires:  gcc-c++
@@ -937,6 +940,14 @@ EOF
 
 
 %changelog
+* Sat Dec 05 2026 Ryan Murray <ryan@aurorasilicon.org> - 1.28.9-1.aurora3
+- v4l2codecs: capture P210 (10-bit 4:2:2) from V4L2 stateless decoders,
+  built against and requiring the Aurora gstreamer1-plugins-base that
+  carries the P210 format (aurora-gstvideo-p210).
+
+* Sat Nov 28 2026 Ryan Murray <ryan@aurorasilicon.org> - 1.28.9-1.aurora2
+- Preserve the stream-derived H.264 DPB minimum across CAPTURE pool reconfiguration and reset it at decoder stop.
+
 * Wed Nov 25 2026 Ryan Murray <ryan@aurorasilicon.org> - 1.28.9-1.aurora1
 - Report unsupported VP9 inter-frame format changes after draining queued output.
 

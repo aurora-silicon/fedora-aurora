@@ -513,6 +513,10 @@ chrpath --delete $RPM_BUILD_ROOT%{_bindir}/gst-play-1.0
 %endif
 
 %changelog
+* Sat Dec 05 2026 Ryan Murray <ryan@aurorasilicon.org> - 1.28.9-1.aurora1
+- Add the P210 (10-bit 4:2:2) video format to libgstvideo, with its DRM
+  mapping, and provide aurora-gstvideo-p210 for the V4L2 request plugin.
+
 * Fri Nov 06 2026 Gwyn Ciesla <gwync@protonmail.com> - 1.28.9-1
 - 1.28.9
 
