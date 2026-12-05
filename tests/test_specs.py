@@ -1646,4 +1646,15 @@ class SpecTests(unittest.TestCase):
         self.assertIn('kmsconvt@tty1.service.d/aurora-firstboot.conf', patch)
         self.assertIn('Before=display-manager.service getty@tty1.service kmsconvt@tty1.service', patch)
         self.assertIn('systemctl start --no-block kmsconvt@tty1.service', patch)
+    def test_aurora_platform_mte_scriptlets_guard_missing_dt(self):
+        spec = (ROOT / 'packages/aurora-platform/aurora-platform.spec').read_text()
+        self.assertNotIn("tr '\\0' '\\n' < /proc/device-tree/compatible 2>/dev/null", spec)
+        self.assertIn("[ -r /proc/device-tree/compatible ] && tr '\\0' '\\n' < /proc/device-tree/compatible | grep -qx 'apple,t8142'", spec)
+        self.assertIn("[ -r /proc/device-tree/compatible ] && tr '\\0' '\\n' < /proc/device-tree/compatible | grep -qx 'apple,t6050'", spec)
+        r = subprocess.run(
+            ['sh', '-c', "if [ -r /nonexistent-dt/compatible ] && tr '\\0' '\\n' < /nonexistent-dt/compatible | grep -qx 'apple,t8142'; then echo hit; fi"],
+            capture_output=True, text=True, check=True,
+        )
+        self.assertEqual(r.stderr, '')
+        self.assertEqual(r.stdout, '')
 if __name__ == '__main__': unittest.main()

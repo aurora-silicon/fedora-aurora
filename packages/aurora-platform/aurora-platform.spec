@@ -3,7 +3,7 @@
 
 Name: aurora-platform
 Version: 44
-Release: 61%{?dist}
+Release: 62%{?dist}
 Summary: Aurora Apple Silicon hardware stack
 License: MIT
 URL: https://github.com/aurora-silicon/fedora-aurora
@@ -247,7 +247,7 @@ fi
 # MTE stays off on the M5 (T8142) until it is qualified there. The M5 Pro
 # and Max (T6050) run with MTE: aura reserves the tag storage, and without
 # that reservation the kernel keeps MTE off by itself.
-if tr '\0' '\n' < /proc/device-tree/compatible 2>/dev/null | grep -qx 'apple,t8142' &&
+if [ -r /proc/device-tree/compatible ] && tr '\0' '\n' < /proc/device-tree/compatible | grep -qx 'apple,t8142' &&
     ! grep -qE '(^|[[:space:]])arm64\.nomte([[:space:]]|$)' /etc/kernel/cmdline 2>/dev/null; then
   grubby --update-kernel=ALL --args=arm64.nomte || :
 fi
@@ -256,7 +256,7 @@ fi
 # writes it to every boot entry, /etc/default/grub and /etc/kernel/cmdline.
 # Take it back out once, on the update from one of those releases.
 %triggerpostun core -- aurora-platform-core < 44-45
-if tr '\0' '\n' < /proc/device-tree/compatible 2>/dev/null | grep -qx 'apple,t6050' &&
+if [ -r /proc/device-tree/compatible ] && tr '\0' '\n' < /proc/device-tree/compatible | grep -qx 'apple,t6050' &&
     grep -qsE '(^|[[:space:]"])arm64\.nomte([[:space:]"]|$)' /etc/kernel/cmdline /etc/default/grub /boot/loader/entries/*.conf; then
   grubby --update-kernel=ALL --remove-args=arm64.nomte || :
 fi
@@ -341,6 +341,11 @@ fi
 %files -n aurora-extra-hardware-firmware
 
 %changelog
+* Sat Dec 05 2026 Ryan Murray <ryan@aurorasilicon.org> - 44-62
+- Guard /proc/device-tree/compatible with [ -r /proc/device-tree/compatible ]
+  in %posttrans core and %triggerpostun core so installs and upgrades in
+  containers or image builds without device-tree emit no redirection error.
+
 * Sat Dec 05 2026 Ryan Murray <ryan@aurorasilicon.org> - 44-61
 - Require mesa-aurora-libOpenCL in aurora-platform-core. Images have
   installed it since #509, but Macs that update with dnf never got it, so
