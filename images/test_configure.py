@@ -138,6 +138,7 @@ class ConfigureTests(unittest.TestCase):
                 self.assertIn("update-aura", names)
                 self.assertIn("kernel-aurora", names)
                 self.assertIn("mesa-aurora-vulkan-drivers", names)
+                self.assertIn("mesa-aurora-libOpenCL", names)
                 self.assertIn("aurora-flatpak-gl", names)
                 self.assertIn("libva-v4l2-request-avd", names)
                 self.assertIn("libavcodec-freeworld", names)
@@ -146,6 +147,9 @@ class ConfigureTests(unittest.TestCase):
                 self.assertTrue(set(configure.STOCK_FIRMWARE) <= exclusions)
                 self.assertFalse({"aurora-firmware", "aurora-wifi-firmware", "avd-fw"} & exclusions)
                 self.assertIn("dracut-config-rescue", exclusions)
+                # dnf5 fails on a requested package that matches only excluded ones.
+                self.assertFalse(names & exclusions, names & exclusions)
+                self.assertTrue({"amd-gpu-firmware", "intel-gpu-firmware", "nvidia-gpu-firmware"} <= names)
                 self.assertFalse((out / "repositories/asahi.xml").exists())
                 self.assertEqual((out / "root/etc/yum.repos.d/aurora.repo").read_text(), re.sub(
                     r"(?m)^baseurl=.*$", "baseurl=https://packages.example.org/fedora/$releasever/aarch64",
@@ -279,7 +283,12 @@ class ConfigureTests(unittest.TestCase):
         self.prepare(out)
         repositories = {node.get("alias"): node for path in (out / "repositories").glob("*.xml")
                         for node in ET.parse(path).getroot().iter("repository")}
-        self.assertEqual(set(repositories), {"fedora", "updates", "aurora"})
+        self.assertEqual(set(repositories), {"fedora", "updates", configure.BUILD_REPOSITORY_ALIAS})
+        # No dnf5 override from aurora-repos may apply to a build repository:
+        # KIWI writes no gpgkey= line, so repo_gpgcheck=1 empties it.
+        overridden = set(re.findall(r"(?m)^\[([^\]]+)\]", configure.OVERRIDE_FILE.read_text()))
+        self.assertTrue(overridden)
+        self.assertFalse(overridden & set(repositories), overridden & set(repositories))
         for alias, node in repositories.items():
             with self.subTest(alias=alias):
                 self.assertEqual(node.get("package_gpgcheck"), "true")
