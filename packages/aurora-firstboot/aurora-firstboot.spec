@@ -1,14 +1,12 @@
-%global commit 0d07f1ba78b15a54afa0aa9fbb616609fa7f3db7
+%global commit dad73dbe4d8d3155fded7a94f61de39f998ac6fb
 %global selinuxtype targeted
 Name: aurora-firstboot
 Version: 0.1.13
-Release: 11%{?dist}
+Release: 12%{?dist}
 Summary: Aurora per-install root encryption and Linux account setup
 License: MIT
 URL: https://github.com/aurora-silicon/aurora-platform
 Source0: aurora-firstboot-%{commit}.tar.gz
-# aurora-platform#39 (merged e9003b2c): power-budget/-modes after multi-user.target
-Patch0: aurora-platform-power-boot-order.patch
 # fedora-aurora#622: hold kmsconvt@tty1.service until aurora-firstboot completes
 Patch1: aurora-platform-firstboot-kmscon.patch
 BuildArch: noarch
@@ -163,6 +161,13 @@ fi
 /usr/lib/dracut/modules.d/97aurora-root/
 %{_unitdir}/aurora-firstboot.service
 %{_unitdir}/aurora-disk-rekey.service
+%{_unitdir}/aurora-recovery-key.service
+%{_unitdir}/aurora-recovery-key-done.path
+%{_unitdir}/aurora-recovery-key-done.service
+%{_userunitdir}/aurora-recovery-key-show.path
+%{_userunitdir}/aurora-recovery-key-show.service
+%dir %{_userunitdir}/graphical-session.target.wants
+%{_userunitdir}/graphical-session.target.wants/aurora-recovery-key-show.path
 %{_unitdir}/aurora-initrd-keymap.path
 %{_unitdir}/aurora-initrd-keymap.service
 %{_unitdir}/display-manager.service.d/aurora-firstboot.conf
@@ -207,6 +212,22 @@ fi
 %{_datadir}/selinux/packages/%{selinuxtype}/aurora_secboot.pp
 
 %changelog
+* Sat Dec 05 2026 Ryan Murray <ryan@aurorasilicon.org> - 0.1.13-12
+- Pin aurora-platform dad73dbe (aurora-platform#55, not merged yet): first
+  boot can seal the encrypted root to the owner's password in the Secure
+  Enclave (with aurora-sep-luks) and shows the disk's recovery key once.
+  The new aurora-recovery-key.service hands the key to the owner's session
+  and aurora-recovery-key-done.path deletes every stored copy once the owner
+  confirms. In the session, the aurora-recovery-key-show user path unit,
+  enabled for every graphical session, starts aurora-recovery-key-show.service
+  when the key appears in /run/aurora-recovery-key; no XDG autostart entry
+  is shipped.
+- The pin also carries aurora-platform#52 (first boot accepts a
+  pre-provisioned wheel owner and installs its authorized_key) and #39
+  (power-budget/-modes start after multi-user.target), whose patch is
+  dropped. #25 (Charge to Full Now) and #51 (finalize-image) are not
+  installed by this package.
+
 * Sat Dec 05 2026 Ryan Murray <ryan@aurorasilicon.org> - 0.1.13-11
 - aurora-firstboot: hold kmsconvt@tty1.service until first-boot setup completes
   (fedora-aurora#622). Fedora 45 minimal images launch kmsconvt@tty1.service on
