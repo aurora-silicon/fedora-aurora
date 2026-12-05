@@ -1,4 +1,4 @@
-%global commit 1675a62307d2a1033e06be35d8b2a97b06600701
+%global commit 43600d85f38649ddb648d8b4163da0f4d629f173
 %global krel %{version}-%{release}.aarch64
 %global debug_package %{nil}
 # modules_install signs every module (CONFIG_MODULE_SIG_ALL) after
@@ -14,7 +14,7 @@
 %global ctxr_execmem 1
 Name: kernel-aurora
 Version: 7.3.0
-Release: 53%{?dist}.aurora
+Release: 54%{?dist}.aurora
 Summary: Aurora kernel for Apple Silicon Macs
 License: GPL-2.0-only
 URL: https://github.com/aurora-silicon/linux
@@ -190,6 +190,13 @@ fi
 %{_docdir}/aurora-userpages/
 
 %changelog
+* Sat Dec 05 2026 Ryan Murray <ryan@aurorasilicon.org> - 7.3.0-54
+- Pin aurora-silicon/linux main at 43600d85 (merge of linux#4457), the
+  Aurora Nightly 2026-12-06 kernel. It includes linux#4256 (M5 boot panic
+  in apple_admac: hold the fw27 DCP idle-off until the DP audio DMA has
+  suspended). config and fedora.config are unchanged; olddefconfig
+  resolves the new options and validate-config.py passes.
+
 * Sat Dec 05 2026 Ryan Murray <ryan@aurorasilicon.org> - 7.3.0-53
 - Pin aurora-silicon/linux main at 1675a623 (merge of linux#3652), the
   Aurora Nightly 2026-12-05 kernel. It stops one merge before linux#3685,
