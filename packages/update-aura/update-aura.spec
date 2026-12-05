@@ -1,6 +1,6 @@
 Name: update-aura
 Version: 20261124
-Release: 3%{?dist}.aurora
+Release: 4%{?dist}.aurora
 Summary: Transactional Aurora Stage 2 updates with retained-kernel DTB checks
 License: MIT
 URL: https://github.com/aurora-silicon/fedora-aurora
@@ -97,7 +97,7 @@ fi
 %postun
 %systemd_postun aurora-stage2-commit.service aurora-stage2-guard.timer aurora-kernel-install-repair.service
 
-%triggerpostun -- update-aura < 20261124-3
+%triggerpostun -- update-aura < 20261124-4
 /usr/bin/systemctl --no-reload preset aurora-kernel-install-repair.service || :
 
 # A kernel added while an older updater refused it has no boot entry yet. The
@@ -159,6 +159,14 @@ AURORA_RPM_TRANSACTION_PID=$PPID %{_sbindir}/update-aura --transaction-begin || 
 %config(noreplace) %{_sysconfdir}/sysconfig/update-m1n1
 
 %changelog
+* Sat Dec 05 2026 Ryan Murray <ryan@aurorasilicon.org> - 20261124-4
+- A kernel removal defers to a recorded package transaction only when it
+  runs under that transaction's process (its parent chain in /proc reaches
+  the recorded pid). A process that outlived a transaction whose closing
+  triggers never ran, such as packagekitd, kept its record live, so a
+  kernel-install remove of the default kernel run by hand left Stage 2 alone
+  with no refresh after it (#369). The pid and start-time check stays.
+
 * Tue Dec 01 2026 Satya Benson <satya@benson.earth> - 20261124-3
 - Order post-tag aura Stage 2 builds of the same release by their commit
   count since the release tag (<VERSION>-<N>-g<commit>) so older builds of
