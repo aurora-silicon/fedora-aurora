@@ -19,20 +19,28 @@ case $state in
   *) "$r" release create "$tag" "${repo[@]}" --draft --prerelease --target "$GITHUB_SHA" --title "$title" --notes "$notes" > /dev/null ;;
 esac
 id=$("$r" release view "$tag" "${repo[@]}" --json databaseId --jq .databaseId)
-# remote assets as "name state digest asset-id" lines
-remote() { "$r" api --paginate "repos/$GITHUB_REPOSITORY/releases/$id/assets" --jq '.[] | "\(.name) \(.state) \(.digest // "-") \(.id)"'; }
+# remote assets as "name state digest asset-id" lines; a failed listing (even after partial pages) stops
+# the script, so nothing is pruned or published from an incomplete inventory
+remote() {
+  local out
+  out=$("$r" api --paginate "repos/$GITHUB_REPOSITORY/releases/$id/assets" --jq '.[] | "\(.name) \(.state) \(.digest // "-") \(.id)"') ||
+    { echo "gh-release-paced: listing the assets of $tag failed" >&2; exit 1; }
+  inventory=$out
+}
 mapfile -t files < <(cd "$dir" && ls -1)
 # GitHub stores a file name's other characters as '.' (aura-1.0.0~b19 becomes aura-1.0.0.b19), as
 # asset_name in sign-repository.py does: compare assets under that name.
 declare -A want gname
 for f in "${files[@]}"; do g=${f//[^A-Za-z0-9._-]/.}; gname[$f]=$g; want[$g]=sha256:$(sha256sum "$dir/$f" | cut -d' ' -f1); done
+remote
 while read -r name _ _ aid; do
   [[ -n $name && -z ${want[$name]+x} ]] || continue
   echo "gh-release-paced: deleting $name, which is not in $dir"; "$r" api -X DELETE "repos/$GITHUB_REPOSITORY/releases/assets/$aid" > /dev/null
-done < <(remote)
+done <<< "$inventory"
 for ((i = 0; i < ${#files[@]}; i += batch)); do
   declare -A ok=()
-  while read -r name st dg _; do [[ $st == uploaded && $dg == "${want[$name]:-}" ]] && ok[$name]=1; done < <(remote)
+  remote
+  while read -r name st dg _; do [[ $st == uploaded && $dg == "${want[$name]:-}" ]] && ok[$name]=1; done <<< "$inventory"
   todo=()
   for f in "${files[@]:i:batch}"; do [[ -n ${ok[${gname[$f]}]:-} ]] || todo+=("$dir/$f"); done
   unset ok
@@ -42,10 +50,12 @@ for ((i = 0; i < ${#files[@]}; i += batch)); do
   if ((i + batch < ${#files[@]})); then sleep "$pause"; fi
 done
 bad=0; n=0
+remote
 while read -r name st dg _; do
+  [[ -n $name ]] || continue
   n=$((n + 1))
   [[ $st == uploaded && $dg == "${want[$name]:-}" ]] || { echo "gh-release-paced: $name is $st with digest $dg, want ${want[$name]:-none}" >&2; bad=1; }
-done < <(remote)
+done <<< "$inventory"
 ((n == ${#files[@]})) || { echo "gh-release-paced: $tag has $n assets, want ${#files[@]}" >&2; bad=1; }
 ((bad == 0)) || exit 1
 "$r" release edit "$tag" "${repo[@]}" --target "$GITHUB_SHA" --draft=false > /dev/null

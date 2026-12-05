@@ -28,9 +28,11 @@ case "$1 $2" in
     if [ "$n" = "${FAIL_UPLOAD:-0}" ] && [ ! -e "$S/failed" ]; then
       touch "$S/failed"; echo "HTTP 403: You have exceeded a secondary rate limit" >&2; exit 1; fi; done; exit 0 ;;
 "release edit") echo false > "$S/draft" ;;
-"api --paginate") for f in "$S"/assets/*; do [ -e "$f" ] || continue; b=${f##*/}
+"api --paginate") k=$(cat "$S/lists" 2>/dev/null || echo 0); k=$((k + 1)); echo $k > "$S/lists"
+  for f in "$S"/assets/*; do [ -e "$f" ] || continue; b=${f##*/}
     st=uploaded; [ -e "$S/starter/$b" ] && st=starter
-    echo "$b $st sha256:$(sha256sum "$f" | cut -d' ' -f1) $b"; done ;;
+    echo "$b $st sha256:$(sha256sum "$f" | cut -d' ' -f1) $b"; [ -n "${FAIL_LIST_FROM:-}" ] && [ $k -ge $FAIL_LIST_FROM ] && break; done
+  if [ -n "${FAIL_LIST_FROM:-}" ] && [ $k -ge $FAIL_LIST_FROM ]; then echo "HTTP 503: Service Unavailable" >&2; exit 1; fi ;;
 "api -X") id=${4##*/}; rm -f "$S/assets/$id"; echo "$id" >> "$S/deleted" ;;
 *) echo "unexpected $*" >&2; exit 2 ;;
 esac
@@ -127,6 +129,28 @@ class GhReleasePaced(unittest.TestCase):
         self.assertTrue((self.state / "assets" / "aura-1.0.0.b19-1.fc44.aarch64.rpm").exists())
         r = self.run_it()  # a rerun of a published tag is refused, not re-uploaded
         self.assertNotEqual(r.returncode, 0)
+
+    def test_a_failed_inventory_publishes_nothing(self):
+        self.draft()
+        for p in self.src.iterdir():
+            (self.state / "assets" / p.name).write_bytes(p.read_bytes())
+        (self.state / "assets" / "zz-stray.rpm").write_text("stray\n")
+        # every listing returns one partial page, then HTTP 503 on all retries
+        r = self.run_it(FAIL_LIST_FROM="1")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("listing the assets of t1 failed", r.stderr)
+        self.assertEqual((self.state / "draft").read_text().strip(), "true")
+        self.assertTrue((self.state / "assets" / "zz-stray.rpm").exists())
+
+    def test_a_failed_final_check_publishes_nothing(self):
+        self.draft()
+        for p in self.src.iterdir():
+            (self.state / "assets" / p.name).write_bytes(p.read_bytes())
+        # listings 1-6 (prune + 5 batches) succeed; the final check before publishing fails
+        r = self.run_it(FAIL_LIST_FROM="7")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertEqual((self.state / "lists").read_text().strip(), "11")  # 7th listing + 4 retries
+        self.assertEqual((self.state / "draft").read_text().strip(), "true")
 
     def test_a_published_release_is_refused(self):
         (self.state / "exists").touch()
