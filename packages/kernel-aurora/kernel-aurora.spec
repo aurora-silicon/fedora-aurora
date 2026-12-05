@@ -14,7 +14,7 @@
 %global ctxr_execmem 1
 Name: kernel-aurora
 Version: 7.3.0
-Release: 53%{?dist}.aurora
+Release: 54%{?dist}.aurora
 Summary: Aurora kernel for Apple Silicon Macs
 License: GPL-2.0-only
 URL: https://github.com/aurora-silicon/linux
@@ -98,8 +98,8 @@ Requires: grubby
 The userpages launcher runs a program and its descendants with another
 userspace page size, such as 4K pages on the 16K Aurora kernel:
 userpages 4k COMMAND. It is built from the kernel source, whose private
-prctl interface it uses. Installing it adds user4k=on to the kernel command
-line; an owner's user4k=off is kept.
+prctl interface it uses. The kernel offers 4K userspace pages by default;
+user4k=off on the kernel command line turns them off.
 
 %prep
 %autosetup -p1 -n linux-%{commit}
@@ -164,10 +164,20 @@ if [ -x /usr/bin/kernel-install ]; then
 fi
 
 %posttrans -n aurora-userpages
-# Images are built with user4k=on; add it to an installed system's boot
-# entries and future kernels. Any user4k= the owner has set stays.
-if [ -f /etc/kernel/cmdline ] && ! grep -qE '(^|[[:space:]])user4k=' /etc/kernel/cmdline; then
-  grubby --update-kernel=ALL --args=user4k=on || :
+# The kernel offers 4K userspace pages without an argument now. Earlier
+# packages added user4k=on to every boot entry; take it out once. An owner's
+# user4k=off stays. The state file is written only once no entry carries the
+# argument, so a failed removal is tried again by the next update.
+removed=/var/lib/aurora/user4k-arg-removed
+if [ ! -e $removed ]; then
+  settled=1
+  if { [ -f /etc/kernel/cmdline ] && grep -qE '(^|[[:space:]])user4k=on([[:space:]]|$)' /etc/kernel/cmdline; } ||
+     grubby --info=ALL 2>/dev/null | grep -E '^args=' | grep -qE '[[:space:]"]user4k=on([[:space:]"]|$)'; then
+    grubby --update-kernel=ALL --remove-args=user4k=on || settled=0
+  fi
+  if [ $settled = 1 ]; then
+    mkdir -p "$(dirname $removed)" && touch $removed || :
+  fi
 fi
 
 %files
@@ -190,6 +200,16 @@ fi
 %{_docdir}/aurora-userpages/
 
 %changelog
+* Sat Dec 05 2026 Ryan Murray <ryan@aurorasilicon.org> - 7.3.0-54
+- aurora-userpages no longer adds user4k=on: the pinned kernel carries
+  linux#2731 (ffe545f4) and offers 4K userspace pages without it; user4k=off
+  still turns them off. %%posttrans takes the user4k=on that earlier
+  packages added out of the boot entries and /etc/kernel/cmdline once, and
+  writes /var/lib/aurora/user4k-arg-removed only after that removal worked
+  (or found nothing), so a failed one is retried by the next update. An
+  older kernel still installed (before 7.3.0-42) and booted as a fallback
+  then runs without 4K userspace pages until it is removed.
+
 * Sat Dec 05 2026 Ryan Murray <ryan@aurorasilicon.org> - 7.3.0-53
 - Pin aurora-silicon/linux main at 1675a623 (merge of linux#3652), the
   Aurora Nightly 2026-12-05 kernel. It stops one merge before linux#3685,
