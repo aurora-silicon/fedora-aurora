@@ -3,7 +3,7 @@
 
 Name: aurora-platform
 Version: 44
-Release: 63%{?dist}
+Release: 64%{?dist}
 Summary: Aurora Apple Silicon hardware stack
 License: MIT
 URL: https://github.com/aurora-silicon/fedora-aurora
@@ -344,12 +344,26 @@ fi
 %files -n aurora-extra-hardware-firmware
 
 %changelog
-* Sat Dec 05 2026 Ryan Murray <ryan@aurorasilicon.org> - 44-63
+* Sat Dec 05 2026 Ryan Murray <ryan@aurorasilicon.org> - 44-64
 - The initramfs carries the CPU frequency driver (apple-soc-cpufreq), so the
   cores leave the boot loader's clock in the initramfs instead of after the
   switch to the real root. MacBook Neo: frequency scaling from 3.4-3.7 s
   instead of 7.0-7.6 s, gdm 1.2 s earlier (9.12 s instead of 10.40 s, median
   of 3 boots each).
+
+* Sat Dec 05 2026 Ryan Murray <ryan@aurorasilicon.org> - 44-63
+- 91aurora-early-kms: the pre-pivot hook waits for appledrm's card with one
+  "udevadm wait" on /dev/dri/by-path/platform-<display subsystem>-card
+  (2 s at most) instead of a 50 ms sleep loop, and the module installs
+  60-drm.rules so the link exists in the initramfs. With no driver bound
+  yet, it waits when one can bind: a module of the initramfs matches the
+  subsystem's modalias and is not blacklisted (modprobe.d,
+  modprobe.blacklist=, rd.driver.blacklist=, module_blacklist=). The loop
+  gave that case 1 s; without the display subsystem or a driver for it
+  there is no wait.
+- The initramfs carries every Apple PHY driver (drivers/phy/apple) instead
+  of phy-apple-atc by name: T6041's external display processors also need
+  phy-apple-t6040-usb2 and phy-apple-dptx.
 
 * Sat Dec 05 2026 Ryan Murray <ryan@aurorasilicon.org> - 44-62
 - Guard /proc/device-tree/compatible with [ -r /proc/device-tree/compatible ]
