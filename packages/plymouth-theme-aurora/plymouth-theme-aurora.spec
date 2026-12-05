@@ -124,18 +124,20 @@ serial_stdout() {
   done
   return 0
 }
-if [ ! -e $removed ]; then
-  settled=1
-  if { [ -f $cmdline ] && carries < $cmdline; } ||
-     %{_sbindir}/grubby --info=ALL 2>/dev/null | grep -E '^args=' | carries; then
-    if serial_stdout ||
-       ! %{_sbindir}/grubby --update-kernel=ALL --remove-args=plymouth.ignore-serial-consoles; then
-      settled=
-    fi
+# The marker is written only after a successful read of every boot entry
+# shows the argument gone from them and from /etc/kernel/cmdline. A failed
+# read or update leaves it unwritten, so a later update tries again.
+if [ ! -e $removed ] && entries=$(%{_sbindir}/grubby --info=ALL 2>/dev/null); then
+  present() {
+    { [ -f $cmdline ] && carries < $cmdline; } ||
+      echo "$entries" | grep -E '^args=' | carries
+  }
+  if present && ! serial_stdout; then
+    %{_sbindir}/grubby --update-kernel=ALL --remove-args=plymouth.ignore-serial-consoles || :
+    entries=$(%{_sbindir}/grubby --info=ALL 2>/dev/null) ||
+      entries='args="plymouth.ignore-serial-consoles"'
   fi
-  # Record it only when no entry carries the argument any more, so that a
-  # removal that was put off or failed is tried again.
-  if [ -n "$settled" ]; then
+  if ! present; then
     mkdir -p "$(dirname $removed)" && touch $removed || :
   fi
 fi

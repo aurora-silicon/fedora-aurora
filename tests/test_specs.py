@@ -1024,7 +1024,7 @@ class SpecTests(unittest.TestCase):
         self.assertIn('DeviceScale=1$/d}', spec.split('%postun', 1)[1])
 
     def run_theme_post(self, current, cmdline=None, entries=None, dracut_status=0, dt=None, grubby_status=0,
-                       removed=False):
+                       removed=False, info_status=0, update_edits=True):
         """Run the theme's %post and %posttrans against a fake Plymouth with CURRENT set."""
         spec = (ROOT / 'packages' / 'plymouth-theme-aurora' / 'plymouth-theme-aurora.spec').read_text()
         post = spec.split('\n%post\n', 1)[1].split('\n%posttrans\n', 1)[0]
@@ -1044,8 +1044,17 @@ class SpecTests(unittest.TestCase):
             dracut.write_text(f'#!/bin/bash\necho "$@" >> {log}\nexit {dracut_status}\n')
             dracut.chmod(0o755)
             grubby = tmp / 'bin/grubby'
-            grubby.write_text(f'#!/bin/bash\nif [[ $1 == --info=ALL ]]; then cat {tmp / "entries"} 2>/dev/null; exit 0; fi\n'
-                              f'echo "$@" >> {tmp / "grubby.log"}\nexit {grubby_status}\n')
+            # A successful update edits the entries and /etc/kernel/cmdline, as
+            # grubby --update-kernel=ALL does, unless UPDATE_EDITS is false (an
+            # updater that reports success and changes nothing).
+            edit = ''
+            if update_edits and not grubby_status:
+                edit = (f"sed -i -E 's/[[:space:]]?plymouth\\.ignore-serial-consoles//' "
+                        f"{tmp / 'entries'} {tmp / 'etc/kernel/cmdline'} 2>/dev/null\n")
+            grubby.write_text(f'#!/bin/bash\nif [[ $1 == --info=ALL ]]; then cat {tmp / "entries"} 2>/dev/null; '
+                              f'exit {info_status}; fi\n'
+                              f'echo "$@" >> {tmp / "grubby.log"}\n[[ $1 == --update-kernel=ALL ]] && {{ {edit}:; }}\n'
+                              f'exit {grubby_status}\n')
             # The running device tree: {relative path: property bytes}. None is a
             # system without one (an image build's chroot).
             for name, value in (dt or {}).items():
@@ -1147,6 +1156,22 @@ class SpecTests(unittest.TestCase):
                             dt=self.DISPLAY_CONSOLE[0], grubby_status=1)
         self.assertEqual(self.grubby.strip(), '--update-kernel=ALL --remove-args=plymouth.ignore-serial-consoles')
         self.assertEqual(self.posttrans.returncode, 0, self.posttrans.stderr)
+        self.assertFalse(self.serial_arg_settled)
+
+    def test_theme_settles_the_serial_console_argument_only_after_reading_every_entry(self):
+        # A failed inventory proves nothing about the boot entries: nothing is
+        # changed or recorded, whatever /etc/kernel/cmdline says.
+        for cmdline in ('ro rhgb', 'ro rhgb plymouth.ignore-serial-consoles'):
+            with self.subTest(cmdline=cmdline):
+                self.run_theme_post('aurora', cmdline, 'args="ro rhgb plymouth.ignore-serial-consoles"\n',
+                                    dt=self.DISPLAY_CONSOLE[0], info_status=1)
+                self.assertEqual(self.grubby, '')
+                self.assertFalse(self.serial_arg_settled)
+        # An update that reports success but leaves an entry carrying the
+        # argument is not recorded either, so the next update tries again.
+        self.run_theme_post('aurora', 'ro rhgb', 'args="ro rhgb plymouth.ignore-serial-consoles"\n',
+                            dt=self.DISPLAY_CONSOLE[0], update_edits=False)
+        self.assertEqual(self.grubby.strip(), '--update-kernel=ALL --remove-args=plymouth.ignore-serial-consoles')
         self.assertFalse(self.serial_arg_settled)
 
     def test_theme_replaces_only_a_stock_default_and_rebuilds_the_initramfs(self):
