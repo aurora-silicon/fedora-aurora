@@ -3,7 +3,7 @@
 
 Name: aurora-platform
 Version: 44
-Release: 60%{?dist}
+Release: 61%{?dist}
 Summary: Aurora Apple Silicon hardware stack
 License: MIT
 URL: https://github.com/aurora-silicon/fedora-aurora
@@ -94,6 +94,9 @@ Requires: aurora-wifi-firmware
 # use VA-API decode in hardware (images install it; this brings it to Macs
 # that update with dnf).
 Requires: avd-fw libva-v4l2-request-avd
+# Rusticl OpenCL for the Apple GPU (images install it; this brings it to
+# Macs that update with dnf, which otherwise keep running without an ICD).
+Requires: mesa-aurora-libOpenCL
 Requires: aurora-kbd-light
 # Files previews the item under a force click (XF86Info from the trackpad's
 # Force Click device) only in the Aurora build; pull it in where Files is.
@@ -338,6 +341,11 @@ fi
 %files -n aurora-extra-hardware-firmware
 
 %changelog
+* Sat Dec 05 2026 Ryan Murray <ryan@aurorasilicon.org> - 44-61
+- Require mesa-aurora-libOpenCL in aurora-platform-core. Images have
+  installed it since #509, but Macs that update with dnf never got it, so
+  OpenCL found no ICD on the Apple GPU (#636).
+
 * Sat Dec 05 2026 Diljit Singh <hey@djdev.me> - 44-60
 - Require bolt in aurora-platform-core. A USB4 or Thunderbolt device gets
   its PCIe tunnel only once userspace authorizes it (the domain's security
