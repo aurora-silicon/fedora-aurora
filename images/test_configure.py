@@ -434,6 +434,12 @@ class ConfigureTests(unittest.TestCase):
         dropin.parent.mkdir()
         dropin.touch()
         self.assertTrue(accepted())
+        (units / "kmsconvt@.service").touch()
+        self.assertFalse(accepted())
+        kmscon_dropin = units / "kmsconvt@tty1.service.d/aurora-firstboot.conf"
+        kmscon_dropin.parent.mkdir()
+        kmscon_dropin.touch()
+        self.assertTrue(accepted())
         # Desktop images boot to the Aurora splash, never to the Fedora default.
         config.write_text(config.read_text().replace("/usr/share/plymouth/themes",
                                                      str(image / "usr/share/plymouth/themes")))

@@ -340,6 +340,11 @@ if [[ -f /usr/lib/systemd/system/plymouth-quit.service &&
     echo 'The boot splash must stay up for the first-boot disk-password prompt' >&2
     exit 1
 fi
+if [[ -f /usr/lib/systemd/system/kmsconvt@.service &&
+      ! -f /usr/lib/systemd/system/kmsconvt@tty1.service.d/aurora-firstboot.conf ]]; then
+    echo 'kmsconvt@tty1.service must wait for Aurora first-boot setup in this image' >&2
+    exit 1
+fi
 if [[ -f /usr/share/plymouth/themes/aurora/aurora.plymouth &&
       "$(plymouth-set-default-theme)" != aurora ]]; then
     echo 'Desktop images must boot to the Aurora splash' >&2
