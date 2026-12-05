@@ -3,7 +3,7 @@
 
 Name: aurora-platform
 Version: 44
-Release: 53%{?dist}
+Release: 60%{?dist}
 Summary: Aurora Apple Silicon hardware stack
 License: MIT
 URL: https://github.com/aurora-silicon/fedora-aurora
@@ -12,10 +12,8 @@ BuildRequires: systemd-rpm-macros
 BuildRequires: selinux-policy-devel make bzip2
 Requires: aurora-platform-core = %{version}-%{release}
 Requires: fastfetch >= 2.68.1-2
-Requires: linux-firmware amd-gpu-firmware intel-gpu-firmware nvidia-gpu-firmware
-Requires: iwlwifi-dvm-firmware iwlwifi-mvm-firmware realtek-firmware
 Requires: aurora-sep libfprint(aurora-sep) = 4
-Requires: aurora-firstboot avd-fw upower >= 1.91.4
+Requires: aurora-firstboot upower >= 1.91.4
 # T6050 boots without arm64.nomte: 7.3.0-37 keeps MTE off on an Apple SoC
 # whose device tree reserves no MTE tag storage; aura 1.0.0~b13 reserves it.
 Requires: kernel-aurora >= 7.3.0-37
@@ -58,13 +56,19 @@ Source128: aurora-irq-steerable
 Source129: 60_aurora-apple-keys.gschema.override
 Source130: 70-aurora-accel.rules
 Source131: aurora-accel.sysusers
-Source132: 90-aurora-cpufreq.conf
+Source136: 60-aurora-gpu-switcheroo.hwdb
+Source137: 50-aurora-oomd.conf
+Source138: 50-aurora-user-slice-protect.conf
+Source139: 50-aurora-session-protect-user-service.conf
+Source140: 50-aurora-session-protect.conf
+Source141: 90-aurora-cpufreq.conf
 
 %description
 Aurora Apple Silicon hardware stack.
 
 %package core
 Summary: Aurora hardware services without a kernel or boot chain
+License: MIT AND GPL-2.0-or-later
 # The Fedora Asahi metapackages require the stock kernel-16k. This package
 # keeps the hardware services they bring in and lets the stock kernel go.
 Provides: asahi-platform-metapackage = %{version}-%{release}
@@ -74,12 +78,12 @@ Obsoletes: asahi-platform-metapackage < 1
 Obsoletes: asahi-platform-metapackage-core < 1
 Obsoletes: asahi-platform-metapackage-audio < 1
 Conflicts: asahi-platform-metapackage < 1
-Requires: update-m1n1 asahi-scripts dracut-asahi asahi-fwupdate
-# The established protection daemons stay installed as the fallback;
-# aurora-speaker-upgrade moves a Mac to v2 only when its self-check passes.
-Requires: speakersafetyd speakerguardd
-Requires: speakerguardd-v2 >= 1.0.0~alpha.2-0.51 aurora-speaker-upgrade >= 0.1-0.18
-Requires: aurora-audio >= 4.1-12
+# Keep the virtual name for lab systems with a pinned boot helper.
+Requires: update-m1n1 aurora-vendor-firmware aurora-firmware-refresh
+# speakerguardd v2 is the only speaker protection. aurora-audio 4.1-18
+# retires speakersafetyd, its Aurora profiles and speakerguardd 0.1.
+Requires: speakerguardd-v2 >= 1.0.0~alpha.2-0.63 aurora-speaker-upgrade >= 0.1-0.29
+Requires: aurora-audio >= 4.1-18
 Requires: alsa-ucm-conf-aurora
 # BlueZ 5.86 attempts an empty default-parameter transaction at startup.
 # 5.87 includes the upstream empty-TLV fix; retain real error reporting.
@@ -90,8 +94,11 @@ Requires: aurora-wifi-firmware
 # The VA-API driver for the video decoder, so players and browsers that
 # use VA-API decode in hardware (images install it; this brings it to Macs
 # that update with dnf).
-Requires: libva-v4l2-request-avd
+Requires: avd-fw libva-v4l2-request-avd
 Requires: aurora-kbd-light
+# Files previews the item under a force click (XF86Info from the trackpad's
+# Force Click device) only in the Aurora build; pull it in where Files is.
+Requires: (nautilus(force-click-preview) if nautilus)
 # One built-in panel brightness, shared with the boot loader and macOS
 # through NVRAM backlight-nits.
 Requires: aurora-panel-nits
@@ -110,11 +117,10 @@ Requires: (aurora-platform-selinux = %{version}-%{release} if selinux-policy-%{s
 
 %description core
 The Apple Silicon hardware services that every Aurora system needs: the
-boot.bin assembler (update-m1n1), vendor firmware in the initramfs
-(dracut-asahi), firmware refresh (asahi-fwupdate), speaker protection
-(speakersafetyd and speakerguardd), the Aurora audio graphs and UCM
-profiles, the noise filter for the built-in camera
-(aurora-camera-denoise), and the keyboard backlight that follows the ambient
+boot.bin assembler (update-aura), vendor firmware in the initramfs
+(aurora-vendor-firmware), firmware refresh (aurora-firmware-refresh), speaker protection
+(speakerguardd v2), the Aurora audio and UCM profiles, the noise filter for
+the built-in camera (aurora-camera-denoise), and the keyboard backlight that follows the ambient
 light sensor (aurora-kbd-light). It installs no kernel, bootloader or release
 identity, so it fits a Fedora Asahi Remix install whose kernel and boot
 chain are managed separately. It replaces asahi-platform-metapackage, whose
@@ -148,6 +154,16 @@ initramfs and keeps across the switch to the real root. The socket is made
 before the policy is loaded, so it carries the kernel's label, and every
 boot logged a denial for it.
 
+%package -n aurora-extra-hardware-firmware
+Summary: Firmware for optional network adapters
+Requires: atheros-firmware brcmfmac-firmware iwlbluetooth-firmware
+Requires: iwlegacy-firmware iwlwifi-dvm-firmware iwlwifi-mld-firmware iwlwifi-mvm-firmware
+Requires: mt7xxx-firmware realtek-firmware
+
+%description -n aurora-extra-hardware-firmware
+Firmware for optional wireless network and Bluetooth adapters. Built-in Mac
+Wi-Fi and Bluetooth use firmware provisioned for the target Mac by Aurora.
+
 %prep
 %setup -q -c -T
 cp -p %{SOURCE109} .
@@ -167,12 +183,13 @@ install -Dm755 %{SOURCE128} %{buildroot}%{_libexecdir}/aurora/aurora-irq-steerab
 install -Dm644 %{SOURCE103} %{buildroot}%{_udevrulesdir}/61-aurora-dmi-id.rules
 install -Dm644 %{SOURCE111} %{buildroot}%{_udevrulesdir}/62-aurora-gpu-render-only.rules
 install -Dm644 %{SOURCE104} %{buildroot}%{_udevhwdbdir}/60-aurora-dmi-vendor.hwdb
+install -Dm644 %{SOURCE136} %{buildroot}%{_udevhwdbdir}/60-aurora-gpu-switcheroo.hwdb
 install -Dm755 %{SOURCE105} %{buildroot}%{_prefix}/lib/dracut/modules.d/91aurora-usb4/module-setup.sh
 install -Dm755 %{SOURCE106} %{buildroot}%{_prefix}/lib/dracut/modules.d/91aurora-early-kms/module-setup.sh
 install -Dm755 %{SOURCE107} %{buildroot}%{_prefix}/lib/dracut/modules.d/91aurora-early-kms/aurora-early-kms.sh
 install -Dm755 %{SOURCE119} %{buildroot}%{_prefix}/lib/dracut/modules.d/91aurora-early-kms/aurora-early-kms-wait.sh
 install -Dpm0644 %{SOURCE114} %{buildroot}%{_prefix}/lib/dracut/dracut.conf.d/90-aurora-ane.conf
-install -Dpm0644 %{SOURCE132} %{buildroot}%{_prefix}/lib/dracut/dracut.conf.d/90-aurora-cpufreq.conf
+install -Dpm0644 %{SOURCE141} %{buildroot}%{_prefix}/lib/dracut/dracut.conf.d/90-aurora-cpufreq.conf
 install -Dm755 %{SOURCE108} %{buildroot}%{_libexecdir}/aurora/aurora-grub-console
 install -Dm755 %{SOURCE117} %{buildroot}%{_libexecdir}/aurora/aurora-grub-uuid
 install -Dm644 %{SOURCE112} %{buildroot}%{_prefix}/lib/tuned/profiles/aurora-performance/tuned.conf
@@ -193,6 +210,11 @@ install -Dm644 %{SOURCE127} %{buildroot}%{_unitdir}/aurora-power-defaults.servic
 install -d %{buildroot}%{_unitdir}/sysinit.target.wants
 ln -s ../aurora-power-defaults.service %{buildroot}%{_unitdir}/sysinit.target.wants/aurora-power-defaults.service
 install -Dm644 %{SOURCE118} %{buildroot}%{_prefix}/lib/systemd/system.conf.d/90-aurora-reboot-watchdog.conf
+install -Dm644 %{SOURCE137} %{buildroot}%{_prefix}/lib/systemd/user/app.slice.d/50-aurora-oomd.conf
+install -Dm644 %{SOURCE138} %{buildroot}%{_unitdir}/user.slice.d/50-aurora-session-protect.conf
+install -Dm644 %{SOURCE138} %{buildroot}%{_unitdir}/user-.slice.d/50-aurora-session-protect.conf
+install -Dm644 %{SOURCE139} %{buildroot}%{_unitdir}/user@.service.d/50-aurora-session-protect.conf
+install -Dm644 %{SOURCE140} %{buildroot}%{_prefix}/lib/systemd/user/session.slice.d/50-aurora-session-protect.conf
 install -Dm644 %{SOURCE121} %{buildroot}%{_prefix}/lib/kdump/dracut.conf.d/99-zz-aurora.conf
 install -Dm644 %{SOURCE122} %{buildroot}%{_unitdir}/kdump.service.d/50-aurora-kdump.conf
 install -Dm755 %{SOURCE123} %{buildroot}%{_libexecdir}/aurora/aurora-kdump-setup
@@ -280,7 +302,13 @@ fi
 %{_datadir}/libinput/60-aurora-t6041-trackpad.quirks
 %{_datadir}/glib-2.0/schemas/60_aurora-apple-keys.gschema.override
 %{_udevhwdbdir}/60-aurora-dmi-vendor.hwdb
+%{_udevhwdbdir}/60-aurora-gpu-switcheroo.hwdb
 %{_prefix}/lib/systemd/system.conf.d/90-aurora-reboot-watchdog.conf
+%{_prefix}/lib/systemd/user/app.slice.d/50-aurora-oomd.conf
+%{_unitdir}/user.slice.d/50-aurora-session-protect.conf
+%{_unitdir}/user-.slice.d/50-aurora-session-protect.conf
+%{_unitdir}/user@.service.d/50-aurora-session-protect.conf
+%{_prefix}/lib/systemd/user/session.slice.d/50-aurora-session-protect.conf
 %{_prefix}/lib/dracut/modules.d/91aurora-usb4/
 %{_prefix}/lib/dracut/modules.d/91aurora-early-kms/
 %{_prefix}/lib/dracut/dracut.conf.d/90-aurora-ane.conf
@@ -303,13 +331,61 @@ fi
 %{_datadir}/selinux/packages/%{selinuxtype}/%{modulename}.pp.bz2
 %ghost %verify(not md5 size mode mtime) %{_sharedstatedir}/selinux/%{selinuxtype}/active/modules/200/%{modulename}
 
+%files -n aurora-extra-hardware-firmware
+
 %changelog
-* Mon Nov 23 2026 Ryan Murray <ryan@aurorasilicon.org> - 44-53
+* Sat Dec 05 2026 Ryan Murray <ryan@aurorasilicon.org> - 44-60
 - The initramfs carries the CPU frequency driver (apple-soc-cpufreq), so the
   cores leave the boot loader's clock in the initramfs instead of after the
   switch to the real root. MacBook Neo: frequency scaling from 3.4-3.7 s
   instead of 7.0-7.6 s, gdm 1.2 s earlier (9.12 s instead of 10.40 s, median
   of 3 boots each).
+
+* Fri Dec 04 2026 Ryan Murray <ryan@aurorasilicon.org> - 44-59
+- Drop the force-click-preview GNOME Shell extension: Files previews the
+  item under a force click itself now (nautilus 1.aurora1). GNOME turns
+  every extension off after a shell crash at login
+  (org.gnome.Shell-disable-extensions.service), which left force click
+  doing nothing until the user found the Extensions switch.
+- aurora-platform-core requires the Files build that previews on a force
+  click wherever Files is installed.
+
+* Thu Dec 03 2026 Ryan Murray <ryan@aurorasilicon.org> - 44-58
+- Add user app.slice.d/50-aurora-oomd.conf (ManagedOOMMemoryPressure=kill,
+  ManagedOOMSwap=kill, without MemoryHigh=) and session.slice MemoryMin=256M
+  / MemoryLow=512M protection propagated from user.slice through
+  user-.slice and user@.service so systemd-oomd kills memory hogs in
+  app.slice without throttling normal apps or starving the compositor.
+- SELinux (aurora-platform-selinux): allow systemd_oomd_t capability
+  dac_override and cgroup_t:file write so systemd-oomd can write
+  user.oomd_ooms and cgroup.kill on user.slice cgroups on Fedora 44/45.
+
+* Sun Nov 29 2026 Ryan Murray <ryan@aurorasilicon.org> - 44-57
+- speakerguardd v2 is the only speaker protection: stop requiring
+  speakersafetyd and speakerguardd 0.1, and require aurora-audio 4.1-18,
+  which retires them, with speakerguardd-v2 0.63 and
+  aurora-speaker-upgrade 0.29.
+
+* Sat Nov 28 2026 Ryan Murray <ryan@aurorasilicon.org> - 44-56
+- Add 60-aurora-gpu-switcheroo.hwdb so switcheroo-control names Apple Silicon
+  platform GPUs instead of falling back to "Unknown Graphics Controller".
+
+* Thu Nov 26 2026 Ryan Murray <ryan@aurorasilicon.org> - 44-55
+- Install the AVD firmware with the platform core and its VA-API driver.
+
+* Tue Nov 24 2026 Ryan Murray <ryan@aurorasilicon.org> - 44-54
+- A force click on an item in Files opens its preview, like Quick Look:
+  force-click-preview@aurorasilicon.org binds XF86Info, the key
+  hid-magicmouse holds during the deep stage of a Force Touch click, and
+  sends Files the Space that opens its previewer. It does nothing in other
+  windows. Enabled by default (60_aurora-force-click.gschema.override).
+
+* Tue Nov 24 2026 Ryan Murray <ryan@aurorasilicon.org> - 44-53
+- Use the Aurora firmware refresh tool.
+
+* Mon Nov 23 2026 Ryan Murray <ryan@aurorasilicon.org> - 44-52
+- Make stock accessory firmware opt-in through aurora-extra-hardware-firmware.
+- Use Aurora's vendor firmware loader without the stock firmware bundle.
 
 * Mon Nov 23 2026 Ryan Murray <ryan@aurorasilicon.org> - 44-51
 - /dev/accel/accel* (the Neural Engine) is mode 0660, group accel, with a
