@@ -1636,4 +1636,14 @@ class SpecTests(unittest.TestCase):
             if spec.parent.name != 'aurora-diag':
                 self.assertNotRegex(spec.read_text(), r'(?m)^(Requires|Recommends|Supplements)(\(\w+\))?:.*\baurora-diag\b', spec.name)
         self.assertNotIn('"aurora-diag"', (ROOT / 'images/configure.py').read_text())
+    def test_firstboot_holds_kmsconvt_on_minimal_images(self):
+        d = ROOT / 'packages/aurora-firstboot'
+        spec = (d / 'aurora-firstboot.spec').read_text()
+        self.assertRegex(spec, r'(?m)^Patch1:\s+aurora-platform-firstboot-kmscon\.patch$')
+        files = spec.split('%files\n', 1)[1].split('%files -n', 1)[0]
+        self.assertIn('%{_unitdir}/kmsconvt@.service.d/aurora-firstboot.conf', files)
+        patch = (d / 'aurora-platform-firstboot-kmscon.patch').read_text()
+        self.assertIn('kmsconvt@.service.d/aurora-firstboot.conf', patch)
+        self.assertIn('Before=display-manager.service getty@tty1.service kmsconvt@tty1.service', patch)
+        self.assertIn('systemctl start --no-block kmsconvt@tty1.service', patch)
 if __name__ == '__main__': unittest.main()
