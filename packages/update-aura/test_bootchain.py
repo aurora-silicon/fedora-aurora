@@ -1023,8 +1023,8 @@ soc@200000000 {{ {first_soc} }}; soc@2308000000 {{}}; soc {{ {plain_soc} }}; }};
 
     def test_managed_trial_missing_receipt_refuses_commit_and_keeps_guard_fallback(self):
         # An updater-managed trial whose ESP receipt went missing still has its
-        # digest-keyed attempt record: commit() must refuse and guard() must keep
-        # the fallback reboot rather than leaving the uncommitted trial running.
+        # pending digest-keyed attempt record: commit() must refuse and guard()
+        # must keep the fallback reboot rather than leaving the uncommitted trial running.
         self.trial_setup()
         self.apply()
         self.trial_boot()
@@ -1033,6 +1033,53 @@ soc@200000000 {{ {first_soc} }}; soc@2308000000 {{}}; soc {{ {plain_soc} }}; }};
             self.commit()
         self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
         self.assertEqual(self.marker.read_bytes(), b'spent\nm1n1/boot.bin.next\n')
+        with patch.object(bootchain.subprocess, 'run') as command:
+            bootchain.Update(self.root, self.env).guard()
+        command.assert_called_once_with(['systemctl', '--no-block', 'reboot'], check=True)
+
+    def test_handwritten_trial_reusing_previously_committed_image_does_not_fail_or_reboot(self):
+        # A completed attempt record (result: "committed") is historical, not a
+        # pending updater trial: reusing that image in a later manual trial with
+        # no ESP receipt must skip commit cleanly and must not trigger guard().
+        self.trial_setup()
+        self.apply()
+        self.trial_boot()
+        self.sane()
+        self.commit()
+        committed_image = self.target.read_bytes()
+        recorded = json.loads(self.attempt(committed_image).read_text())
+        self.assertEqual(recorded.get('result'), 'committed')
+        self.target.with_name(self.target.name + '.next.json').unlink(missing_ok=True)
+        self.target.write_bytes(b'OTHER-LIVE-STAGE2')
+        self.candidate.write_bytes(committed_image)
+        self.marker.write_bytes(b'spent\nm1n1/boot.bin.next\n')
+        self.put('/proc/device-tree/chosen/aurora,trial', b'm1n1/boot.bin.next\0')
+        with patch('builtins.print') as log:
+            self.commit()
+        self.assertEqual(log.call_count, 1)
+        self.assertIn('has no updater receipt', log.call_args[0][0])
+        self.assertEqual(self.target.read_bytes(), b'OTHER-LIVE-STAGE2')
+        self.assertEqual(self.candidate.read_bytes(), committed_image)
+        self.assertEqual(self.marker.read_bytes(), b'spent\nm1n1/boot.bin.next\n')
+        with patch.object(bootchain.subprocess, 'run') as command:
+            bootchain.Update(self.root, self.env).guard()
+        command.assert_not_called()
+
+    def test_rearmed_committed_image_missing_receipt_keeps_guard_fallback(self):
+        # If the updater re-arms a previously committed image (clearing result),
+        # losing its ESP receipt still refuses commit and keeps guard() fallback.
+        self.trial_setup()
+        self.apply()
+        self.trial_boot()
+        self.sane()
+        self.commit()
+        (self.root / 'proc/device-tree/chosen/aurora,trial').unlink()
+        self.target.write_bytes(b'OTHER-LIVE-STAGE2')
+        self.apply()
+        self.trial_boot()
+        self.target.with_name(self.target.name + '.next.json').unlink()
+        with self.assertRaisesRegex(bootchain.Refused, 'missing its updater receipt'):
+            self.commit()
         with patch.object(bootchain.subprocess, 'run') as command:
             bootchain.Update(self.root, self.env).guard()
         command.assert_called_once_with(['systemctl', '--no-block', 'reboot'], check=True)

@@ -1112,13 +1112,16 @@ class Update:
             if not bound or not all((p.parent / 'driver').is_dir() for p in bound):
                 raise Refused(f'DCP is not bound: {node.relative_to(tree)}')
 
-    def has_recorded_attempt(self, candidate, relative):
-        """True if candidate matches an updater-recorded Stage 2 trial attempt."""
-        if not candidate.exists() or candidate.is_symlink():
+    def has_pending_attempt(self, candidate, relative):
+        """True if candidate matches a pending updater-recorded Stage 2 trial attempt."""
+        if candidate.is_symlink() or not candidate.is_file():
             return False
         digest = hashlib.sha256(candidate.read_bytes()).hexdigest()
         _, recorded = self.attempt(digest)
-        return isinstance(recorded, dict) and recorded.get('path') == relative
+        return (isinstance(recorded, dict)
+                and recorded.get('path') == relative
+                and recorded.get('sha256') == digest
+                and recorded.get('result') is None)
 
     def guard(self):
         # Keep the one-shot fallback even if Linux feeds the hardware watchdog
@@ -1130,7 +1133,7 @@ class Update:
             return
         if self.chosen('aurora,trial') != relative or current != ('spent', relative):
             return
-        if not receipt.exists() and not self.has_recorded_attempt(candidate, relative):
+        if not receipt.exists() and not self.has_pending_attempt(candidate, relative):
             return
         print(f'aurora-stage2-guard: trial {relative} was not committed; rebooting to the configured Stage 2', flush=True)
         subprocess.run(['systemctl', '--no-block', 'reboot'], check=True)
@@ -1161,10 +1164,10 @@ class Update:
         if current != ('spent', relative) or trial != relative:
             return
         if not receipt.exists():
-            if self.has_recorded_attempt(candidate, relative):
+            if self.has_pending_attempt(candidate, relative):
                 raise Refused(f'trial {relative} is missing its updater receipt')
             # A trial armed by hand naming the updater's own .next path has no
-            # updater receipt or recorded attempt and cannot be committed here.
+            # updater receipt or pending attempt and cannot be committed here.
             print(f'aurora-stage2-commit: trial {relative} has no updater receipt; '
                   'that trial is not managed here, leaving it untouched')
             return
