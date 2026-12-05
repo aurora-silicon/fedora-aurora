@@ -260,6 +260,12 @@ class SpecTests(unittest.TestCase):
         self.assertIn('%{buildroot}%{_prefix}/lib/systemd/system.conf.d/90-aurora-reboot-watchdog.conf', install)
         core_files = text.split('%files core', 1)[1].split('%files selinux', 1)[0]
         self.assertIn('%{_prefix}/lib/systemd/system.conf.d/90-aurora-reboot-watchdog.conf\n', core_files)
+    def test_core_requires_bolt_for_usb4_pcie_tunnels(self):
+        # The domain's security level is user: bolt authorizes a device's PCIe
+        # tunnel. Minimal installs have no desktop group that brings it.
+        text = (ROOT / 'packages' / 'aurora-platform' / 'aurora-platform.spec').read_text()
+        core = text.split('%package core', 1)[1].split('%description core', 1)[0]
+        self.assertRegex(core, r'(?m)^Requires: bolt$')
 
     def test_oomd_protects_compositor_from_app_slice_memory_hogs(self):
         d = ROOT / 'packages' / 'aurora-platform'
@@ -298,7 +304,6 @@ class SpecTests(unittest.TestCase):
         ):
             self.assertIn('%{buildroot}' + path, install)
             self.assertIn(path + '\n', core_files)
-
     def test_initramfs_carries_the_usb4_router_with_the_type_c_controllers(self):
         # dracut-asahi brings tps6598x and sn201202x; their router must come too.
         d = ROOT / 'packages' / 'aurora-platform'
@@ -1033,7 +1038,8 @@ class SpecTests(unittest.TestCase):
         self.assertIn("! grep -qs '^[[:space:]]*DeviceScale[[:space:]]*=' $conf", post)
         self.assertIn('DeviceScale=1$/d}', spec.split('%postun', 1)[1])
 
-    def run_theme_post(self, current, cmdline=None, entries=None, dracut_status=0):
+    def run_theme_post(self, current, cmdline=None, entries=None, dracut_status=0, dt=None, grubby_status=0,
+                       removed=False, info_status=0, update_edits=True):
         """Run the theme's %post and %posttrans against a fake Plymouth with CURRENT set."""
         spec = (ROOT / 'packages' / 'plymouth-theme-aurora' / 'plymouth-theme-aurora.spec').read_text()
         post = spec.split('\n%post\n', 1)[1].split('\n%posttrans\n', 1)[0]
@@ -1053,8 +1059,25 @@ class SpecTests(unittest.TestCase):
             dracut.write_text(f'#!/bin/bash\necho "$@" >> {log}\nexit {dracut_status}\n')
             dracut.chmod(0o755)
             grubby = tmp / 'bin/grubby'
-            grubby.write_text(f'#!/bin/bash\nif [[ $1 == --info=ALL ]]; then cat {tmp / "entries"} 2>/dev/null; exit 0; fi\n'
-                              f'echo "$@" >> {tmp / "grubby.log"}\n')
+            # A successful update edits the entries and /etc/kernel/cmdline, as
+            # grubby --update-kernel=ALL does, unless UPDATE_EDITS is false (an
+            # updater that reports success and changes nothing).
+            edit = ''
+            if update_edits and not grubby_status:
+                edit = (f"sed -i -E 's/[[:space:]]?plymouth\\.ignore-serial-consoles//' "
+                        f"{tmp / 'entries'} {tmp / 'etc/kernel/cmdline'} 2>/dev/null\n")
+            grubby.write_text(f'#!/bin/bash\nif [[ $1 == --info=ALL ]]; then cat {tmp / "entries"} 2>/dev/null; '
+                              f'exit {info_status}; fi\n'
+                              f'echo "$@" >> {tmp / "grubby.log"}\n[[ $1 == --update-kernel=ALL ]] && {{ {edit}:; }}\n'
+                              f'exit {grubby_status}\n')
+            # The running device tree: {relative path: property bytes}. None is a
+            # system without one (an image build's chroot).
+            for name, value in (dt or {}).items():
+                (tmp / 'dt' / name).parent.mkdir(parents=True, exist_ok=True)
+                (tmp / 'dt' / name).write_bytes(value)
+            if removed:
+                (tmp / 'var/lib/aurora').mkdir(parents=True)
+                (tmp / 'var/lib/aurora/plymouth-serial-arg-removed').touch()
             if entries is not None:
                 (tmp / 'entries').write_text(entries)
             grubby.chmod(0o755)
@@ -1064,7 +1087,8 @@ class SpecTests(unittest.TestCase):
             def render(script):
                 return (script.replace('%{_bindir}', str(tmp / 'bin')).replace('%{_sbindir}', str(tmp / 'bin'))
                         .replace('%{_sysconfdir}', str(tmp / 'etc'))
-                        .replace('%{_localstatedir}', str(tmp / 'var')).replace('/run/systemd/system', str(tmp)))
+                        .replace('%{_localstatedir}', str(tmp / 'var')).replace('/run/systemd/system', str(tmp))
+                        .replace('/sys/firmware/devicetree/base', str(tmp / 'dt')))
             env = dict(os.environ, PATH=f"{tmp / 'bin'}:{os.environ['PATH']}")
             subprocess.run(['bash', '-euc', render(post)], check=True, env=env)
             self.posttrans = subprocess.run(['bash', '-euc', render(posttrans)], env=env,
@@ -1072,28 +1096,98 @@ class SpecTests(unittest.TestCase):
             if not dracut_status:
                 self.assertEqual(self.posttrans.returncode, 0, self.posttrans.stderr)
             self.grubby = (tmp / 'grubby.log').read_text() if (tmp / 'grubby.log').exists() else ''
+            self.serial_arg_settled = (tmp / 'var/lib/aurora/plymouth-serial-arg-removed').exists()
             return state.read_text(), log.read_text() if log.exists() else ''
 
-    def test_theme_keeps_a_serial_console_from_forcing_the_text_view(self):
-        # The Neo's device tree names its DockChannel UART as stdout-path; with it as a
-        # console Plymouth shows only its details view, passphrase prompt included.
-        for cmdline, expected in (
-                ('root=UUID=x ro rhgb quiet user4k=on', '--update-kernel=ALL --args=plymouth.ignore-serial-consoles'),
-                ('root=UUID=x ro rhgb quiet plymouth.ignore-serial-consoles', ''),
-                ('root=UUID=x ro quiet', ''),
-                (None, '')):
+    # Device trees as the kernel shows them under /sys/firmware/devicetree/base.
+    # U-Boot's stdout-path leaves out the node's unit address (an M2's and an
+    # M1 Pro's /proc/device-tree both read like this).
+    FRAMEBUFFER = {'chosen/framebuffer@9e18b0000/compatible': b'apple,simple-framebuffer\0simple-framebuffer\0'}
+    UART = {'aliases/serial0': b'/soc/serial@235200000\0',
+            'soc/serial@235200000/compatible': b'apple,s5l-uart\0'}
+    DOCKCHANNEL = {'aliases/serial0': b'/soc/dockchannel-uart@2b8128000\0',
+                   'soc/dockchannel-uart@2b8128000/compatible': b'apple,dockchannel-uart\0'}
+    # No stdout-path (aura removed it), or U-Boot's, which names the display.
+    DISPLAY_CONSOLE = (
+        {'chosen/bootargs': b'ro\0'},
+        {**FRAMEBUFFER, 'chosen/stdout-path': b'/chosen/framebuffer\0'},
+        {**FRAMEBUFFER, **UART, 'chosen/linux,stdout-path': b'/chosen/framebuffer\0'},
+        {'chosen/framebuffer/compatible': b'simple-framebuffer\0', 'chosen/stdout-path': b'/chosen/framebuffer\0'},
+    )
+    # An aura before 1.0.0b5, or a debug boot: a UART is the console.
+    SERIAL_CONSOLE = (
+        {**UART, 'chosen/stdout-path': b'serial0\0'},
+        {**DOCKCHANNEL, 'chosen/stdout-path': b'serial0:115200n8\0'},
+        {**UART, 'chosen/stdout-path': b'/soc/serial@235200000\0'},
+        {**UART, 'chosen/linux,stdout-path': b'serial0\0'},
+        {**UART, 'chosen/stdout-path': b'/soc/serial\0'},
+        # Not resolvable: no proof that the display is the only console.
+        {'chosen/stdout-path': b'serial0\0'},
+        {'chosen/stdout-path': b'/soc/gone\0'},
+    )
+
+    def test_theme_takes_the_old_serial_console_argument_out_once(self):
+        # aura drops a debug UART's stdout-path on normal boots, so the argument
+        # earlier releases added goes from every entry, once.
+        fix = '--update-kernel=ALL --remove-args=plymouth.ignore-serial-consoles'
+        carried = 'root=UUID=x ro rhgb quiet plymouth.ignore-serial-consoles'
+        clean = 'root=UUID=x ro rhgb quiet'
+        for dt in self.DISPLAY_CONSOLE:
+            for cmdline, entries, expected in (
+                    (carried, None, fix),
+                    (clean, 'args="ro rhgb quiet plymouth.ignore-serial-consoles"\n', fix),
+                    (clean, 'args="ro rhgb quiet"\n', ''),
+                    (None, None, '')):
+                with self.subTest(dt=dt, cmdline=cmdline, entries=entries):
+                    self.run_theme_post('aurora', cmdline, entries, dt=dt)
+                    self.assertEqual(self.grubby.strip(), expected)
+                    self.assertTrue(self.serial_arg_settled)
+        # Done once: an owner who put the argument back keeps it.
+        self.run_theme_post('aurora', carried, dt=self.DISPLAY_CONSOLE[0], removed=True)
+        self.assertEqual(self.grubby, '')
+        spec = (ROOT / 'packages' / 'plymouth-theme-aurora' / 'plymouth-theme-aurora.spec').read_text()
+        posttrans = spec.split('\n%posttrans\n', 1)[1].split('\n%postun\n', 1)[0]
+        self.assertNotIn('--args=plymouth', posttrans)
+
+    def test_theme_keeps_the_serial_console_argument_under_a_boot_loader_that_needs_it(self):
+        # The fix is in the boot loader that started this system, not in a
+        # package: while the running device tree names a UART as stdout-path
+        # (an older aura, a debug boot), the argument stays and the removal is
+        # not recorded, so a later update tries again.
+        carried = 'root=UUID=x ro rhgb quiet plymouth.ignore-serial-consoles'
+        for dt in self.SERIAL_CONSOLE + (None,):
+            with self.subTest(dt=dt):
+                self.run_theme_post('aurora', carried, dt=dt)
+                self.assertEqual(self.grubby, '')
+                self.assertFalse(self.serial_arg_settled)
+                # Nothing to remove is settled whatever the device tree says:
+                # a new image records it at build time.
+                self.run_theme_post('aurora', 'root=UUID=x ro rhgb quiet', dt=dt)
+                self.assertEqual(self.grubby, '')
+                self.assertTrue(self.serial_arg_settled)
+
+    def test_theme_retries_a_failed_removal_of_the_serial_console_argument(self):
+        self.run_theme_post('aurora', 'ro rhgb plymouth.ignore-serial-consoles',
+                            dt=self.DISPLAY_CONSOLE[0], grubby_status=1)
+        self.assertEqual(self.grubby.strip(), '--update-kernel=ALL --remove-args=plymouth.ignore-serial-consoles')
+        self.assertEqual(self.posttrans.returncode, 0, self.posttrans.stderr)
+        self.assertFalse(self.serial_arg_settled)
+
+    def test_theme_settles_the_serial_console_argument_only_after_reading_every_entry(self):
+        # A failed inventory proves nothing about the boot entries: nothing is
+        # changed or recorded, whatever /etc/kernel/cmdline says.
+        for cmdline in ('ro rhgb', 'ro rhgb plymouth.ignore-serial-consoles'):
             with self.subTest(cmdline=cmdline):
-                self.run_theme_post('aurora', cmdline)
-                self.assertEqual(self.grubby.strip(), expected)
-        # Entries made before the argument reached /etc/kernel/cmdline still get it.
-        fix = '--update-kernel=ALL --args=plymouth.ignore-serial-consoles'
-        for entries, expected in (
-                ('kernel="/boot/vmlinuz-a"\nargs="ro rhgb quiet"\n', fix),
-                ('args="ro rhgb quiet plymouth.ignore-serial-consoles"\n', ''),
-                ('args="ro quiet"\n', '')):
-            with self.subTest(entries=entries):
-                self.run_theme_post('aurora', 'root=UUID=x ro rhgb quiet plymouth.ignore-serial-consoles', entries)
-                self.assertEqual(self.grubby.strip(), expected)
+                self.run_theme_post('aurora', cmdline, 'args="ro rhgb plymouth.ignore-serial-consoles"\n',
+                                    dt=self.DISPLAY_CONSOLE[0], info_status=1)
+                self.assertEqual(self.grubby, '')
+                self.assertFalse(self.serial_arg_settled)
+        # An update that reports success but leaves an entry carrying the
+        # argument is not recorded either, so the next update tries again.
+        self.run_theme_post('aurora', 'ro rhgb', 'args="ro rhgb plymouth.ignore-serial-consoles"\n',
+                            dt=self.DISPLAY_CONSOLE[0], update_edits=False)
+        self.assertEqual(self.grubby.strip(), '--update-kernel=ALL --remove-args=plymouth.ignore-serial-consoles')
+        self.assertFalse(self.serial_arg_settled)
 
     def test_theme_replaces_only_a_stock_default_and_rebuilds_the_initramfs(self):
         for stock in ('', 'bgrt', 'spinner', 'charge'):
@@ -1641,4 +1735,25 @@ class SpecTests(unittest.TestCase):
             if spec.parent.name != 'aurora-diag':
                 self.assertNotRegex(spec.read_text(), r'(?m)^(Requires|Recommends|Supplements)(\(\w+\))?:.*\baurora-diag\b', spec.name)
         self.assertNotIn('"aurora-diag"', (ROOT / 'images/configure.py').read_text())
+    def test_firstboot_holds_kmsconvt_on_minimal_images(self):
+        d = ROOT / 'packages/aurora-firstboot'
+        spec = (d / 'aurora-firstboot.spec').read_text()
+        self.assertRegex(spec, r'(?m)^Patch1:\s+aurora-platform-firstboot-kmscon\.patch$')
+        files = spec.split('%files\n', 1)[1].split('%files -n', 1)[0]
+        self.assertIn('%{_unitdir}/kmsconvt@tty1.service.d/aurora-firstboot.conf', files)
+        patch = (d / 'aurora-platform-firstboot-kmscon.patch').read_text()
+        self.assertIn('kmsconvt@tty1.service.d/aurora-firstboot.conf', patch)
+        self.assertIn('Before=display-manager.service getty@tty1.service kmsconvt@tty1.service', patch)
+        self.assertIn('systemctl start --no-block kmsconvt@tty1.service', patch)
+    def test_aurora_platform_mte_scriptlets_guard_missing_dt(self):
+        spec = (ROOT / 'packages/aurora-platform/aurora-platform.spec').read_text()
+        self.assertNotIn("tr '\\0' '\\n' < /proc/device-tree/compatible 2>/dev/null", spec)
+        self.assertIn("[ -r /proc/device-tree/compatible ] && tr '\\0' '\\n' < /proc/device-tree/compatible | grep -qx 'apple,t8142'", spec)
+        self.assertIn("[ -r /proc/device-tree/compatible ] && tr '\\0' '\\n' < /proc/device-tree/compatible | grep -qx 'apple,t6050'", spec)
+        r = subprocess.run(
+            ['sh', '-c', "if [ -r /nonexistent-dt/compatible ] && tr '\\0' '\\n' < /nonexistent-dt/compatible | grep -qx 'apple,t8142'; then echo hit; fi"],
+            capture_output=True, text=True, check=True,
+        )
+        self.assertEqual(r.stderr, '')
+        self.assertEqual(r.stdout, '')
 if __name__ == '__main__': unittest.main()

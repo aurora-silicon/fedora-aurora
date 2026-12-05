@@ -1,10 +1,10 @@
-%global commit 8b33067731a5c16bd3958791e637f95e1edee522
+%global commit 28e555818bb232d0c707d60e7f5909331e88498f
 %global shortcommit %{lua:print(string.sub(rpm.expand("%{commit}"), 1, 12))}
-%global snapdate 20261201
+%global snapdate 20261205
 
 Name: aurora-wifi-firmware
 Version: 0.3
-Release: 5.%{snapdate}git%{shortcommit}%{?dist}
+Release: 6.%{snapdate}git%{shortcommit}%{?dist}
 Summary: Keep the Wi-Fi and Bluetooth firmware on the stub firmware's restore image
 License: MIT
 URL: https://github.com/aurora-silicon/aurora-installer/tree/main/tools/wifi-firmware
@@ -59,6 +59,11 @@ install -Dm644 %{SOURCE1} %{buildroot}%{_presetdir}/80-aurora-wifi-firmware.pres
 %{_presetdir}/80-aurora-wifi-firmware.preset
 
 %changelog
+* Sat Dec 05 2026 Ryan Murray <ryan@aurorasilicon.org> - 0.3-6.20261205git28e555818bb2
+- Track aurora-installer main at 28e55581: read vendorfw manifests with
+  per-file SOURCE records (written by newer installers) and ignore macOS
+  AppleDouble files on the ESP.
+
 * Tue Dec 01 2026 Ryan Murray <ryan@aurorasilicon.org> - 0.3-5.20261201git8b33067731a5
 - Track aurora-installer main at 8b330677.
 

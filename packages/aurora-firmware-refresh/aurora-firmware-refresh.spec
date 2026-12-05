@@ -1,8 +1,8 @@
-%global commit 8b33067731a5c16bd3958791e637f95e1edee522
+%global commit 28e555818bb232d0c707d60e7f5909331e88498f
 %global refreshdir %{_prefix}/lib/aurora-firmware-refresh
 
 Name: aurora-firmware-refresh
-Version: 20261201
+Version: 20261205
 Release: 1%{?dist}
 Summary: Refresh the firmware supplied by the Aurora installer
 License: MIT
@@ -54,6 +54,13 @@ PYTHONPATH=%{buildroot}%{refreshdir} %{python3} -B %{SOURCE2}
 %{refreshdir}/
 
 %changelog
+* Sat Dec 05 2026 Ryan Murray <ryan@aurorasilicon.org> - 20261205-1
+- Track aurora-installer main at 28e55581: ProRes initialization rows for
+  the M4 (T8132) from the Mac's own kernelcache (aurora-installer#320), so a
+  refresh adds apple/prores-t8132-init.bin on existing M4 installs
+  (aurora-installer#349); the Wi-Fi tool reads vendorfw manifests with
+  per-file SOURCE records and ignores macOS AppleDouble files on the ESP.
+
 * Tue Dec 01 2026 Ryan Murray <ryan@aurorasilicon.org> - 20261201-1
 - Track aurora-installer main at 8b330677.
 

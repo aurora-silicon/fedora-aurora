@@ -1,10 +1,10 @@
-%global commit d1c183b2c39e8be2a5ffd3b99c350c241b793725
+%global commit 932669a560f1ffbcb5b00a3d3ca546f6d2759eec
 %global mesa_libclc_version 22.1.8.3
 %global debug_package %{nil}
 Name: mesa-aurora
 Epoch: 1
 Version: 26.3.0
-Release: 39%{?dist}.aurora
+Release: 40%{?dist}.aurora
 Summary: Aurora OpenGL, Vulkan and VA-API drivers for Apple Silicon and PCIe eGPUs
 License: MIT
 URL: https://github.com/aurora-silicon/mesa
@@ -243,6 +243,10 @@ strings %{buildroot}%{_libdir}/libvulkan_asahi.so | grep -F "Mesa " | grep -F "(
 %{_libdir}/libRusticlOpenCL.so
 
 %changelog
+* Fri Dec 04 2026 Aurora Silicon <hey@djdev.me> - 1:26.3.0-40
+- Track aurora-silicon/mesa fix/release-d1c183b2-compressed-upload-628 at 932669a.
+- Upstream head: asahi: stage compressed buffer uploads on A18 Pro
+
 * Fri Dec 04 2026 Ryan Murray <ryan@aurorasilicon.org> - 1:26.3.0-39
 - Build Rusticl with the patched Mesa libclc release to fix OpenCL program linking.
 
