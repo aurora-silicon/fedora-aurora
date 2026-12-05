@@ -127,6 +127,18 @@ class Report:
         pending.replace(self.path)
 
 
+# Completed suspend/resume cycles, counted by the kernel (world-readable).
+SUSPEND_COUNT = Path("/sys/power/suspend_stats/success")
+
+
+def suspend_count():
+    """The kernel's count of completed suspends, or None if it can't be read."""
+    try:
+        return int(SUSPEND_COUNT.read_text())
+    except (OSError, ValueError):
+        return None
+
+
 def handler(touch, report, token, page):
     class Handler(BaseHTTPRequestHandler):
         def setup(self):
@@ -167,7 +179,9 @@ def handler(touch, report, token, page):
                 return
             if not self.authorized():
                 return
-            if self.path.startswith("/status/") and self.path[8:].isdigit():
+            if self.path == "/suspends":
+                self.reply(json.dumps({"count": suspend_count()}).encode())
+            elif self.path.startswith("/status/") and self.path[8:].isdigit():
                 with touch.lock:
                     result = touch.status(int(self.path[8:]))
                 self.reply(json.dumps(result).encode())

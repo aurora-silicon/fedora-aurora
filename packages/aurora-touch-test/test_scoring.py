@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 import http.client
 import importlib.util
+import tempfile
 from pathlib import Path
 import threading
 import unittest
@@ -84,6 +85,7 @@ class Launcher(unittest.TestCase):
         spec = importlib.util.spec_from_file_location("aurora_touch_test", path)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
+        self.module = module
         self.server = module.ThreadingHTTPServer(
             ("127.0.0.1", 0), module.handler(None, None, "secret", b"<html></html>"))
         self.thread = threading.Thread(target=self.server.serve_forever)
@@ -94,11 +96,12 @@ class Launcher(unittest.TestCase):
         self.thread.join()
         self.server.server_close()
 
-    def get(self, path, headers=None):
+    def get(self, path, headers=None, body=False):
         connection = http.client.HTTPConnection("127.0.0.1", self.server.server_port)
         try:
             connection.request("GET", path, headers=headers or {})
-            return connection.getresponse().status
+            response = connection.getresponse()
+            return (response.status, response.read()) if body else response.status
         finally:
             connection.close()
 
@@ -111,3 +114,17 @@ class Launcher(unittest.TestCase):
         self.assertEqual(self.get("/status/0"), 403)
         self.assertEqual(self.get("/?other"), 403)
         self.assertEqual(self.get("/", {"Host": "example.com"}), 403)
+
+    def test_sleep_step_reads_the_kernels_suspend_count(self):
+        # The sleep step passes on a rise in this count, not on a timer gap.
+        token = {"X-Touch-Test": "secret"}
+        with tempfile.TemporaryDirectory() as tmp:
+            count = Path(tmp) / "success"
+            self.module.SUSPEND_COUNT = count
+            count.write_text("7\n")
+            self.assertEqual(self.get("/suspends", token, body=True), (200, b'{"count": 7}'))
+            count.write_text("8\n")
+            self.assertEqual(self.get("/suspends", token, body=True), (200, b'{"count": 8}'))
+            count.unlink()
+            self.assertEqual(self.get("/suspends", token, body=True), (200, b'{"count": null}'))
+        self.assertEqual(self.get("/suspends"), 403)

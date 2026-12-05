@@ -213,10 +213,30 @@ async function summary() {
   document.body.appendChild(s);
 }
 function sleepStep() {
-  return { name: 'suspend + wake by key', run() { let last = Date.now();
+  // Passes only when the kernel's count of completed suspends goes up while
+  // the step runs: a gap in the page's timers alone (a clock change, a stall)
+  // is no proof of a suspend.
+  return { name: 'suspend + wake by key', async run() {
+    const mine = st;
+    let before;
+    try { before = (await request('/suspends')).count; } catch (e) { return error('suspend counter: ' + e.message); }
+    if (st !== mine || mine.done) return;
+    if (before === null) return finish(false, 'kernel suspend count unreadable');
     show('Sleep test', 'Close the lid. Count to 10. Open it again and press any key.<br>This page continues by itself.'); skipBtn();
-    st.timer = setTimeout(() => finish(false, 'no suspend seen in 3 min'), 180000);
-    st.iv = setInterval(() => { const now = Date.now(); if (now - last > 5000) finish(true, 'resumed after ' + Math.round((now - last) / 1000) + ' s'); last = now; }, 500); } };
+    mine.timer = setTimeout(() => finish(false, 'no suspend seen in 3 min'), 180000);
+    let last = Date.now(), busy = false;
+    mine.iv = setInterval(async () => {
+      const now = Date.now(), gap = now - last;
+      last = now;
+      if (busy || mine.done) return;
+      busy = true;
+      try {
+        const after = (await request('/suspends')).count;
+        if (st === mine && after !== null && after > before)
+          finish(true, 'kernel suspend count ' + before + ' -> ' + after + (gap > 5000 ? ', page paused ' + Math.round(gap / 1000) + ' s' : ''));
+      } catch (e) {
+      } finally { busy = false; }
+    }, 1000); } };
 }
 if (location.search.includes('sleep')) {
   S.length = 0;
