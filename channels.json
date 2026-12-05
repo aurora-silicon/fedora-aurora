@@ -1,13 +1,13 @@
 {
   "channels": {
     "45/testing": {
-      "actor": "RyanTheTide",
-      "commit": "a01fe74ace66db21355c6b683cf793bad271aa7c",
-      "deployed_at": "2026-12-04T17:45:55Z",
+      "actor": "DjDeveloperr",
+      "commit": "c0f8735b13c929af5b73a772f9db3daa43fca850",
+      "deployed_at": "2026-12-05T15:41:41Z",
       "provenance": "verified",
-      "released_at": "2026-12-04T13:52:01Z",
-      "run_id": "47390372424",
-      "tag": "testing-f45-20261204.1"
+      "released_at": "2026-12-05T10:28:51Z",
+      "run_id": "47535047346",
+      "tag": "testing-f45-20261205.1"
     },
     "testing": {
       "actor": "DjDeveloperr",
@@ -20,6 +20,16 @@
     }
   },
   "history": [
+    {
+      "actor": "DjDeveloperr",
+      "channel": "45/testing",
+      "commit": "c0f8735b13c929af5b73a772f9db3daa43fca850",
+      "deployed_at": "2026-12-05T15:41:41Z",
+      "provenance": "verified",
+      "released_at": "2026-12-05T10:28:51Z",
+      "run_id": "47535047346",
+      "tag": "testing-f45-20261205.1"
+    },
     {
       "actor": "DjDeveloperr",
       "channel": "testing",
