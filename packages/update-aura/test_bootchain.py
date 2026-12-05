@@ -1021,6 +1021,22 @@ soc@200000000 {{ {first_soc} }}; soc@2308000000 {{}}; soc {{ {plain_soc} }}; }};
             bootchain.Update(self.root, self.env).guard()
         command.assert_not_called()
 
+    def test_managed_trial_missing_receipt_refuses_commit_and_keeps_guard_fallback(self):
+        # An updater-managed trial whose ESP receipt went missing still has its
+        # digest-keyed attempt record: commit() must refuse and guard() must keep
+        # the fallback reboot rather than leaving the uncommitted trial running.
+        self.trial_setup()
+        self.apply()
+        self.trial_boot()
+        self.target.with_name(self.target.name + '.next.json').unlink()
+        with self.assertRaisesRegex(bootchain.Refused, 'missing its updater receipt'):
+            self.commit()
+        self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
+        self.assertEqual(self.marker.read_bytes(), b'spent\nm1n1/boot.bin.next\n')
+        with patch.object(bootchain.subprocess, 'run') as command:
+            bootchain.Update(self.root, self.env).guard()
+        command.assert_called_once_with(['systemctl', '--no-block', 'reboot'], check=True)
+
     def test_unrecognized_marker_does_not_fail_noop_apply(self):
         # When Stage 2 already matches the planned payload, withdraw_stale_trial()
         # must leave an unrecognized marker alone instead of failing apply().
