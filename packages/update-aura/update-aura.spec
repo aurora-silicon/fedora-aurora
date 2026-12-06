@@ -162,7 +162,9 @@ AURORA_RPM_TRANSACTION_PID=$PPID %{_sbindir}/update-aura --transaction-begin || 
 * Sun Dec 06 2026 Ryan Murray <ryan@aurorasilicon.org> - 20261124-4
 - Qualify /chosen/aurora,aura-stage1-version like asahi,m1n1-stage1-version:
   it carries the same, possibly stock m1n1, value, so it no longer marks a
-  Stage 1 as trial-capable on its own (#655).
+  Stage 1 as trial-capable on its own (#655). The first legacy name that
+  parses wins, stock m1n1 included. /chosen strings are read up to their
+  first NUL and stripped; an unreadable or non-ASCII one counts as absent.
 
 * Tue Dec 01 2026 Satya Benson <satya@benson.earth> - 20261124-3
 - Order post-tag aura Stage 2 builds of the same release by their commit
