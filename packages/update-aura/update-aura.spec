@@ -1,6 +1,6 @@
 Name: update-aura
 Version: 20261124
-Release: 3%{?dist}.aurora
+Release: 4%{?dist}.aurora
 Summary: Transactional Aurora Stage 2 updates with retained-kernel DTB checks
 License: MIT
 URL: https://github.com/aurora-silicon/fedora-aurora
@@ -97,6 +97,7 @@ fi
 %postun
 %systemd_postun aurora-stage2-commit.service aurora-stage2-guard.timer aurora-kernel-install-repair.service
 
+# Preset on upgrades from before the repair service shipped.
 %triggerpostun -- update-aura < 20261124-3
 /usr/bin/systemctl --no-reload preset aurora-kernel-install-repair.service || :
 
@@ -159,6 +160,25 @@ AURORA_RPM_TRANSACTION_PID=$PPID %{_sbindir}/update-aura --transaction-begin || 
 %config(noreplace) %{_sysconfdir}/sysconfig/update-m1n1
 
 %changelog
+* Sat Dec 05 2026 Ryan Murray <ryan@aurorasilicon.org> - 20261124-4
+- A kernel removal defers to a recorded package transaction only when it
+  runs under that transaction's process (its parent chain in /proc reaches
+  the recorded pid). A process that outlived a transaction whose closing
+  triggers never ran, such as packagekitd, kept its record live, so a
+  kernel-install remove of the default kernel run by hand left Stage 2 alone
+  with no refresh after it (#369). The pid and start-time check stays.
+- Ships the wait for deferred device-tree devices to bind before the trial
+  commit (#625), which landed on main without a release of its own.
+- Ships the hand-written aura-try marker handling (#646), which also landed
+  on main without a release: commit and guard no longer fail on a trial the
+  updater did not stage, and a managed trial that lost its ESP receipt is
+  still refused.
+- kernel-install-repair finds a kernel's boot entry whatever whitespace
+  separates "version" from its value. Fedora's stock entries use several
+  spaces, so the repair took such a kernel for one without an entry and ran
+  kernel-install add for it again after every update. It reads the entries
+  with the shell alone, since update-aura does not require awk.
+
 * Tue Dec 01 2026 Satya Benson <satya@benson.earth> - 20261124-3
 - Order post-tag aura Stage 2 builds of the same release by their commit
   count since the release tag (<VERSION>-<N>-g<commit>) so older builds of
