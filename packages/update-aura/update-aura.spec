@@ -1,6 +1,6 @@
 Name: update-aura
 Version: 20261124
-Release: 4%{?dist}.aurora
+Release: 5%{?dist}.aurora
 Summary: Transactional Aurora Stage 2 updates with retained-kernel DTB checks
 License: MIT
 URL: https://github.com/aurora-silicon/fedora-aurora
@@ -160,7 +160,7 @@ AURORA_RPM_TRANSACTION_PID=$PPID %{_sbindir}/update-aura --transaction-begin || 
 %config(noreplace) %{_sysconfdir}/sysconfig/update-m1n1
 
 %changelog
-* Sat Dec 05 2026 Ryan Murray <ryan@aurorasilicon.org> - 20261124-4
+* Mon Dec 07 2026 Ryan Murray <ryan@aurorasilicon.org> - 20261124-5
 - A kernel removal defers to a recorded package transaction only when it
   runs under that transaction's process (its parent chain in /proc reaches
   the recorded pid). A process that outlived a transaction whose closing
@@ -178,6 +178,10 @@ AURORA_RPM_TRANSACTION_PID=$PPID %{_sbindir}/update-aura --transaction-begin || 
   spaces, so the repair took such a kernel for one without an entry and ran
   kernel-install add for it again after every update. It reads the entries
   with the shell alone, since update-aura does not require awk.
+
+* Sun Dec 06 2026 Ryan Murray <ryan@aurorasilicon.org> - 20261124-4
+- mount-system-esp.sh reads /chosen/aurora,efi-system-partition first,
+  asahi,efi-system-partition second (LEGACY-ASAHI(2027-02-28)).
 
 * Tue Dec 01 2026 Satya Benson <satya@benson.earth> - 20261124-3
 - Order post-tag aura Stage 2 builds of the same release by their commit
