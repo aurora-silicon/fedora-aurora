@@ -2,6 +2,7 @@
 boot entry, newest last, and leaves everything else alone."""
 
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import tempfile
@@ -84,6 +85,23 @@ esac
         (self.entries / 'abc-7.3.0-52.fc45.aurora.aarch64.conf').write_text(
             'title Aurora\nversion\t7.3.0-52.fc45.aurora.aarch64 \n')
         self.assertEqual(self.run_repair(), [])
+
+    def test_entries_are_read_without_awk(self):
+        # update-aura does not require gawk: the scan must work on a root
+        # with only the tools the spec pulls in (no awk on PATH at all).
+        tools = self.root / 'tools'
+        tools.mkdir()
+        for tool in ('sh', 'sort', 'tail', 'cut', 'rm', 'wc', 'sleep', 'cat'):
+            found = shutil.which(tool)
+            if found:
+                (tools / tool).symlink_to(found)
+        self.kernel('7.3.0-53.fc45.aurora.aarch64')
+        (self.entries / 'abc-7.3.0-53.fc45.aurora.aarch64.conf').write_text(
+            'title Aurora\nversion    7.3.0-53.fc45.aurora.aarch64')
+        (self.entries / 'dangling.conf').symlink_to(self.root / 'missing.conf')
+        self.kernel('7.3.0-54.fc45.aurora.aarch64')
+        self.assertEqual(self.run_repair(PATH=f'{self.bin}:{tools}'), [
+            f'add 7.3.0-54.fc45.aurora.aarch64 {self.modules}/7.3.0-54.fc45.aurora.aarch64/vmlinuz'])
 
     def test_a_version_that_only_starts_the_same_is_no_entry(self):
         self.kernel('7.3.0-53.fc45.aurora.aarch64')
