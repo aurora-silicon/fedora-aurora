@@ -1,4 +1,4 @@
-%global commit dad73dbe4d8d3155fded7a94f61de39f998ac6fb
+%global commit 1e7c3c3eba93b5d2aff547118ab87cc893f77221
 %global selinuxtype targeted
 Name: aurora-firstboot
 Version: 0.1.13
@@ -7,8 +7,6 @@ Summary: Aurora per-install root encryption and Linux account setup
 License: MIT
 URL: https://github.com/aurora-silicon/aurora-platform
 Source0: aurora-firstboot-%{commit}.tar.gz
-# fedora-aurora#622: hold kmsconvt@tty1.service until aurora-firstboot completes
-Patch1: aurora-platform-firstboot-kmscon.patch
 BuildArch: noarch
 BuildRequires: make systemd-rpm-macros
 Requires: bash cryptsetup >= 2.8 btrfs-progs util-linux coreutils systemd python3 shadow-utils sudo kbd procps-ng
@@ -172,7 +170,9 @@ fi
 %{_unitdir}/aurora-initrd-keymap.service
 %{_unitdir}/display-manager.service.d/aurora-firstboot.conf
 %{_unitdir}/getty@.service.d/aurora-firstboot.conf
-%{_unitdir}/kmsconvt@tty1.service.d/aurora-firstboot.conf
+%{_unitdir}/kmsconvt@.service.d/aurora-firstboot.conf
+%{_unitdir}/kmscon.service.d/aurora-firstboot.conf
+%{_unitdir}/console-getty.service.d/aurora-firstboot.conf
 %{_unitdir}/serial-getty@.service.d/aurora-firstboot.conf
 %{_unitdir}/plasma-setup.service.d/aurora-firstboot.conf
 %{_unitdir}/plymouth-quit.service.d/aurora-firstboot.conf
@@ -212,8 +212,8 @@ fi
 %{_datadir}/selinux/packages/%{selinuxtype}/aurora_secboot.pp
 
 %changelog
-* Sat Dec 05 2026 Ryan Murray <ryan@aurorasilicon.org> - 0.1.13-12
-- Pin aurora-platform dad73dbe (aurora-platform#55, not merged yet): first
+* Mon Dec 07 2026 Ryan Murray <ryan@aurorasilicon.org> - 0.1.13-12
+- Pin aurora-platform 1e7c3c3e (aurora-platform#55, App-approved, not merged yet): first
   boot can seal the encrypted root to the owner's password in the Secure
   Enclave (with aurora-sep-luks) and shows the disk's recovery key once.
   The new aurora-recovery-key.service hands the key to the owner's session
@@ -223,10 +223,11 @@ fi
   when the key appears in /run/aurora-recovery-key; no XDG autostart entry
   is shipped.
 - The pin also carries aurora-platform#52 (first boot accepts a
-  pre-provisioned wheel owner and installs its authorized_key) and #39
-  (power-budget/-modes start after multi-user.target), whose patch is
-  dropped. #25 (Charge to Full Now) and #51 (finalize-image) are not
-  installed by this package.
+  pre-provisioned wheel owner and installs its authorized_key), the upstream
+  kmscon/console-getty first-boot ordering (dropping the local kmscon patch),
+  and #39 (power-budget/-modes start after multi-user.target), whose patch is
+  dropped. #25 (Charge to Full Now), #32 (aurora-cec) and #51 (finalize-image)
+  are not installed by this package.
 
 * Sat Dec 05 2026 Ryan Murray <ryan@aurorasilicon.org> - 0.1.13-11
 - aurora-firstboot: hold kmsconvt@tty1.service until first-boot setup completes

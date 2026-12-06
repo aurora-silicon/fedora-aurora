@@ -1,12 +1,12 @@
 Name: aurora-firmware
 Version: 44
-Release: 6%{?dist}
+Release: 8%{?dist}
 Summary: Aurora device firmware and peripheral ordering
 License: MIT
 URL: https://github.com/aurora-silicon/fedora-aurora
 BuildArch: noarch
 
-Requires: aurora-vendor-firmware bash kmod coreutils grep cpio
+Requires: aurora-vendor-firmware bash kmod coreutils grep cpio findutils
 BuildRequires: systemd-rpm-macros
 %{?systemd_requires}
 
@@ -49,6 +49,16 @@ install -Dm644 %{_sourcedir}/90-aurora-peripherals.preset %{buildroot}/usr/lib/s
 /usr/lib/systemd/system-preset/90-aurora-peripherals.preset
 
 %changelog
+* Sun Dec 06 2026 Ryan Murray <ryan@aurorasilicon.org> - 44-8
+- The vendor firmware hook takes /chosen/aurora,efi-system-partition as
+  well as asahi,efi-system-partition (LEGACY-ASAHI(2027-02-28)).
+
+* Sat Dec 05 2026 Ryan Murray <ryan@aurorasilicon.org> - 44-7
+- Select the AOP calibration, MT7932 radio and trackpad firmware checks by
+  device-tree properties instead of the J700 board compatible.
+- Check the trackpad firmware that the multi-touch node names in
+  firmware-name; skip the check when the node names none.
+
 * Thu Nov 26 2026 DjDeveloperr <hey@djdev.me> - 44-6
 - On a signed boot, unpack only the vendor firmware archive whose digest
   the UKI command line names (aurora.vendorfw=); refuse any other.

@@ -323,8 +323,18 @@ class SpecTests(unittest.TestCase):
         setup = (d / 'early-kms-module-setup.sh').read_text()
         self.assertRegex(setup, r"(?m)^\s+hostonly='' instmods appledrm ")
         # appledrm waits for every DCP: an external DCP's Type-C chain comes up with it.
-        for module in ('i2c-pasemi-platform', 'phy-apple-atc', 'phy-ti-cd2e22', 'tps6598x'):
-            self.assertIn(module, setup.split('installkernel()', 1)[1].split('}', 1)[0])
+        installkernel = setup.split('installkernel()', 1)[1].split('}', 1)[0]
+        for module in ('i2c-pasemi-platform', 'phy-ti-cd2e22', 'tps6598x'):
+            self.assertIn(module, installkernel)
+        # Every Apple PHY driver, whatever the SoC's DCPs need.
+        self.assertRegex(installkernel, r"(?m)^\s+hostonly='' instmods '=drivers/phy/apple'$")
+        # The pre-pivot wait (tests/test_early_kms_wait.py) is one udev event
+        # wait on the card's by-path link; the module carries what it runs.
+        self.assertRegex(setup, r'(?m)^\s+inst_hook pre-pivot \d+ "\$moddir/aurora-early-kms-wait\.sh"$')
+        self.assertRegex(setup, r'(?m)^\s+inst_multiple modprobe tr udevadm$')
+        self.assertRegex(setup, r'(?m)^\s+inst_rules 60-drm\.rules$')
+        wait = (d / 'aurora-early-kms-wait.sh').read_text()
+        self.assertIn('udevadm wait --timeout=2 "/dev/dri/by-path/platform-${dev##*/}-card"', wait)
         self.assertRegex(setup, r'(?m)^\s+inst_hook pre-trigger \d+ "\$moddir/aurora-early-kms\.sh"$')
         hook = (d / 'aurora-early-kms.sh').read_text()
         self.assertIn("*Capple,display-subsystem*|*Capple,dcp*)", hook)
@@ -593,6 +603,16 @@ class SpecTests(unittest.TestCase):
                 continue
             with self.subTest(package=name):
                 self.assertEqual(sources[name]['commit'], match.group(1))
+    def test_avd_vaapi_driver_builds_from_the_aurora_fork(self):
+        # alarm-aurora#568: fixes merged in aurora-silicon/libva-v4l2_request
+        # only reach users when the package builds from that fork.
+        pin = json.loads((ROOT / 'sources.json').read_text())['libva-v4l2-request-avd']
+        self.assertEqual(pin['repository'], 'https://github.com/aurora-silicon/libva-v4l2_request')
+        self.assertTrue(pin['source_url'].startswith('https://codeload.github.com/aurora-silicon/libva-v4l2_request/'))
+        spec = (ROOT / 'packages/libva-v4l2-request-avd/libva-v4l2-request-avd.spec').read_text()
+        self.assertIn('%global commit ' + pin['commit'], spec)
+        self.assertIn('Source0: https://codeload.github.com/aurora-silicon/libva-v4l2_request/', spec)
+        self.assertNotIn('codeload.github.com/omacom/', spec)
     def test_flatpak_gl_moves_in_lockstep_with_the_host_mesa(self):
         def fields(name):
             text = (ROOT / 'packages' / name / (name + '.spec')).read_text()
@@ -1728,13 +1748,12 @@ class SpecTests(unittest.TestCase):
     def test_firstboot_holds_kmsconvt_on_minimal_images(self):
         d = ROOT / 'packages/aurora-firstboot'
         spec = (d / 'aurora-firstboot.spec').read_text()
-        self.assertRegex(spec, r'(?m)^Patch1:\s+aurora-platform-firstboot-kmscon\.patch$')
+        self.assertNotIn('aurora-platform-firstboot-kmscon.patch', spec)
+        self.assertFalse((d / 'aurora-platform-firstboot-kmscon.patch').exists())
         files = spec.split('%files\n', 1)[1].split('%files -n', 1)[0]
-        self.assertIn('%{_unitdir}/kmsconvt@tty1.service.d/aurora-firstboot.conf', files)
-        patch = (d / 'aurora-platform-firstboot-kmscon.patch').read_text()
-        self.assertIn('kmsconvt@tty1.service.d/aurora-firstboot.conf', patch)
-        self.assertIn('Before=display-manager.service getty@tty1.service kmsconvt@tty1.service', patch)
-        self.assertIn('systemctl start --no-block kmsconvt@tty1.service', patch)
+        self.assertIn('%{_unitdir}/kmsconvt@.service.d/aurora-firstboot.conf', files)
+        self.assertIn('%{_unitdir}/kmscon.service.d/aurora-firstboot.conf', files)
+        self.assertIn('%{_unitdir}/console-getty.service.d/aurora-firstboot.conf', files)
     def test_aurora_platform_mte_scriptlets_guard_missing_dt(self):
         spec = (ROOT / 'packages/aurora-platform/aurora-platform.spec').read_text()
         self.assertNotIn("tr '\\0' '\\n' < /proc/device-tree/compatible 2>/dev/null", spec)

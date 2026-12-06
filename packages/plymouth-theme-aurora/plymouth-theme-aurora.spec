@@ -1,9 +1,10 @@
 Name: plymouth-theme-aurora
 Version: 1
-Release: 11%{?dist}
+Release: 12%{?dist}
 Summary: Aurora boot splash: the bootloader's logo, kept in place, with the distribution's branding
-# The spinner, password entry and watermark images come from the distribution's
-# spinner theme (ImageDir); this package adds the script and aura's logos.
+# The spinner and watermark images come from the distribution's spinner theme
+# (ImageDir); this package adds the script, aura's logos, and native 1x/2x
+# password prompt assets.
 License: MIT
 URL: https://github.com/aurora-silicon/fedora-aurora
 BuildArch: noarch
@@ -28,6 +29,12 @@ Source105: aurora-plymouth.conf
 Source106: module-setup.sh
 Source107: prepare.sh
 Source108: test_geometry.py
+Source109: aurora-entry-1x.png
+Source110: aurora-entry-2x.png
+Source111: aurora-lock-1x.png
+Source112: aurora-lock-2x.png
+Source113: aurora-bullet-1x.png
+Source114: aurora-bullet-2x.png
 BuildRequires: python3
 BuildRequires: systemd-rpm-macros
 Requires: coreutils
@@ -52,6 +59,12 @@ install -Dm644 %{SOURCE100} $d/aurora.plymouth
 install -Dm644 %{SOURCE101} $d/aurora.script
 install -Dm644 %{SOURCE102} $d/aurora-logo-128.png
 install -Dm644 %{SOURCE103} $d/aurora-logo-256.png
+install -Dm644 %{SOURCE109} $d/aurora-entry-1x.png
+install -Dm644 %{SOURCE110} $d/aurora-entry-2x.png
+install -Dm644 %{SOURCE111} $d/aurora-lock-1x.png
+install -Dm644 %{SOURCE112} $d/aurora-lock-2x.png
+install -Dm644 %{SOURCE113} $d/aurora-bullet-1x.png
+install -Dm644 %{SOURCE114} $d/aurora-bullet-2x.png
 install -Dm755 %{SOURCE104} %{buildroot}%{_libexecdir}/aurora-plymouth
 install -Dm644 %{SOURCE105} %{buildroot}%{_unitdir}/plymouth-start.service.d/aurora-plymouth.conf
 install -Dm755 %{SOURCE106} %{buildroot}%{_prefix}/lib/dracut/modules.d/96aurora-plymouth/module-setup.sh
@@ -169,12 +182,22 @@ fi
 %{_datadir}/plymouth/themes/aurora/aurora.script
 %{_datadir}/plymouth/themes/aurora/aurora-logo-128.png
 %{_datadir}/plymouth/themes/aurora/aurora-logo-256.png
+%{_datadir}/plymouth/themes/aurora/aurora-entry-1x.png
+%{_datadir}/plymouth/themes/aurora/aurora-entry-2x.png
+%{_datadir}/plymouth/themes/aurora/aurora-lock-1x.png
+%{_datadir}/plymouth/themes/aurora/aurora-lock-2x.png
+%{_datadir}/plymouth/themes/aurora/aurora-bullet-1x.png
+%{_datadir}/plymouth/themes/aurora/aurora-bullet-2x.png
 
 %{_libexecdir}/aurora-plymouth
 %{_unitdir}/plymouth-start.service.d/aurora-plymouth.conf
 %{_prefix}/lib/dracut/modules.d/96aurora-plymouth
 
 %changelog
+* Sun Dec 06 2026 Ryan Murray <ryan@aurorasilicon.org> - 1-12
+- Ship native 1x and 2x Aurora password prompt assets (entry field, lock icon,
+  and passphrase bullet) instead of upscaling the stock spinner theme assets.
+
 * Sat Dec 05 2026 Ryan Murray <ryan@aurorasilicon.org> - 1-11
 - Stop adding plymouth.ignore-serial-consoles: aura (1.0.0b5 and later)
   keeps a debug UART out of stdout-path on normal boots, so there is no
