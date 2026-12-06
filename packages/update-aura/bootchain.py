@@ -603,12 +603,18 @@ class Update:
     def stage1_version(self):
         """This boot's Stage 1 version, and whether the property names aura's.
 
-        The aura properties are authoritative when present; aurora,aura-* is
-        aura#313's name for asahi,m1n1-*, which Stage 2 writes too for a while.
+        aura,stage1-version is authoritative when present. aurora,aura-stage1-version
+        is aura#313's name for asahi,m1n1-stage1-version and carries the same value,
+        which can be stock m1n1's (1.6.1), so both get the legacy qualification; the
+        first that qualifies wins, so a blank or malformed new name falls back to
+        the old one (LEGACY-ASAHI(2027-02-28)).
         """
-        for name in ('aura,stage1-version', 'aurora,aura-stage1-version'):
-            if self.chosen(name):
-                return self.chosen(name), True
+        if self.chosen('aura,stage1-version'):
+            return self.chosen('aura,stage1-version'), True
+        for name in ('aurora,aura-stage1-version', 'asahi,m1n1-stage1-version'):
+            version = self.chosen(name)
+            if aura_release(version) is not None:
+                return version, False
         return self.chosen('asahi,m1n1-stage1-version'), False
 
     def stage2_version(self):

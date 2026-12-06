@@ -1,6 +1,6 @@
 Name: update-aura
 Version: 20261124
-Release: 3%{?dist}.aurora
+Release: 4%{?dist}.aurora
 Summary: Transactional Aurora Stage 2 updates with retained-kernel DTB checks
 License: MIT
 URL: https://github.com/aurora-silicon/fedora-aurora
@@ -159,6 +159,11 @@ AURORA_RPM_TRANSACTION_PID=$PPID %{_sbindir}/update-aura --transaction-begin || 
 %config(noreplace) %{_sysconfdir}/sysconfig/update-m1n1
 
 %changelog
+* Sun Dec 06 2026 Ryan Murray <ryan@aurorasilicon.org> - 20261124-4
+- Qualify /chosen/aurora,aura-stage1-version like asahi,m1n1-stage1-version:
+  it carries the same, possibly stock m1n1, value, so it no longer marks a
+  Stage 1 as trial-capable on its own (#655).
+
 * Tue Dec 01 2026 Satya Benson <satya@benson.earth> - 20261124-3
 - Order post-tag aura Stage 2 builds of the same release by their commit
   count since the release tag (<VERSION>-<N>-g<commit>) so older builds of
