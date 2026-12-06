@@ -1,6 +1,6 @@
 Name: update-aura
 Version: 20261124
-Release: 4%{?dist}.aurora
+Release: 5%{?dist}.aurora
 Summary: Transactional Aurora Stage 2 updates with retained-kernel DTB checks
 License: MIT
 URL: https://github.com/aurora-silicon/fedora-aurora
@@ -159,6 +159,13 @@ AURORA_RPM_TRANSACTION_PID=$PPID %{_sbindir}/update-aura --transaction-begin || 
 %config(noreplace) %{_sysconfdir}/sysconfig/update-m1n1
 
 %changelog
+* Sun Dec 06 2026 Ryan Murray <ryan@aurorasilicon.org> - 20261124-5
+- Qualify /chosen/aurora,aura-stage1-version like asahi,m1n1-stage1-version:
+  it carries the same, possibly stock m1n1, value, so it no longer marks a
+  Stage 1 as trial-capable on its own (#655). The first legacy name that
+  parses wins, stock m1n1 included. /chosen strings are read up to their
+  first NUL and stripped; an unreadable or non-ASCII one counts as absent.
+
 * Sun Dec 06 2026 Ryan Murray <ryan@aurorasilicon.org> - 20261124-4
 - mount-system-esp.sh reads /chosen/aurora,efi-system-partition first,
   asahi,efi-system-partition second (LEGACY-ASAHI(2027-02-28)).

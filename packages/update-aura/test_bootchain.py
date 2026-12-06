@@ -882,10 +882,45 @@ class TrialTests(unittest.TestCase):
                                   ('1.0.0', True), ('1.6.1', False), ('unknown', False)]:
             self.put('/proc/device-tree/chosen/asahi,m1n1-stage1-version', version.encode() + b'\0')
             self.assertEqual(update.supports_trial(), expected, version)
-        # aura#313 renames the property; Stage 2 writes the old name too until 2027-02-28.
-        self.put('/proc/device-tree/chosen/aurora,aura-stage1-version', b'1.6.1\0')
-        self.assertTrue(update.supports_trial())
-        self.put('/proc/device-tree/chosen/aura,stage1-version', b'2.0.0\0')
+        # aura#313 renames the property and copies its value, which can be stock
+        # m1n1's: the new name gets the same qualification (LEGACY-ASAHI(2027-02-28)).
+        new = '/proc/device-tree/chosen/aurora,aura-stage1-version'
+        self.put(new, b'1.6.1\0')
+        self.assertFalse(update.supports_trial())
+        for version, expected in [('1.0.0b3', False), ('1.0.0b4', True), ('1.6.1', False)]:
+            self.put(new, version.encode() + b'\0')
+            self.assertEqual(update.supports_trial(), expected, version)
+        old = '/proc/device-tree/chosen/asahi,m1n1-stage1-version'
+        aura = '/proc/device-tree/chosen/aura,stage1-version'
+        # A stock value under the new name wins over the old name and stays unqualified.
+        self.put(old, b'1.0.0b4\0')
+        self.put(new, b'1.6.1\0')
+        self.assertEqual(update.stage1_version(), ('1.6.1', False))
+        self.assertFalse(update.supports_trial())
+        (self.root / old.lstrip('/')).unlink()
+        self.assertEqual(update.stage1_version(), ('1.6.1', False))
+        self.assertFalse(update.supports_trial())
+        # A blank, NUL-led, whitespace, malformed or non-ASCII new name falls back
+        # to a valid old one; bytes after the first NUL are ignored.
+        self.put(old, b'1.0.0b4\0')
+        for raw in (b'', b'\0', b' \0', b' \n\0', b'\0foo', b'unknown\0', b'\xff\xfe\0'):
+            self.put(new, raw)
+            self.assertEqual(update.stage1_version(), ('1.0.0b4', False), raw)
+            self.assertTrue(update.supports_trial(), raw)
+        self.put(new, b'1.0.0b4\0junk')
+        self.assertEqual(update.stage1_version(), ('1.0.0b4', False))
+        # An unreadable property counts as absent.
+        (self.root / new.lstrip('/')).unlink()
+        (self.root / new.lstrip('/')).mkdir()
+        self.assertEqual(update.stage1_version(), ('1.0.0b4', False))
+        (self.root / new.lstrip('/')).rmdir()
+        # Blank or NUL-led aura,stage1-version does not mask the legacy names.
+        for raw in (b' \0', b'\0foo'):
+            self.put(aura, raw)
+            self.assertEqual(update.stage1_version(), ('1.0.0b4', False), raw)
+        # aura,stage1-version stays authoritative.
+        self.put(aura, b'2.0.0\0')
+        self.assertEqual(update.stage1_version(), ('2.0.0', True))
         self.assertTrue(update.supports_trial())
 
     def test_display_alias_required_in_board_tree(self):

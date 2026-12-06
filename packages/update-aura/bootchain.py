@@ -597,19 +597,32 @@ class Update:
         return selected, source, trees[selected], payload
 
     def chosen(self, name):
+        """A /chosen string property up to its first NUL, stripped; '' when absent or unreadable."""
         path = self.path('/proc/device-tree/chosen') / name
-        return path.read_bytes().rstrip(b'\0').decode('ascii') if path.exists() else ''
+        try:
+            return path.read_bytes().split(b'\0')[0].decode('ascii').strip()
+        except (OSError, UnicodeDecodeError):
+            return ''
 
     def stage1_version(self):
         """This boot's Stage 1 version, and whether the property names aura's.
 
-        The aura properties are authoritative when present; aurora,aura-* is
-        aura#313's name for asahi,m1n1-*, which Stage 2 writes too for a while.
+        aura,stage1-version is authoritative when present. aurora,aura-stage1-version
+        is aura#313's name for asahi,m1n1-stage1-version and carries the same value,
+        which can be stock m1n1's (1.6.1), so both get the legacy qualification; the
+        first that parses wins, so a blank or malformed new name falls back to
+        the old one (LEGACY-ASAHI(2027-02-28)).
         """
-        for name in ('aura,stage1-version', 'aurora,aura-stage1-version'):
-            if self.chosen(name):
-                return self.chosen(name), True
-        return self.chosen('asahi,m1n1-stage1-version'), False
+        version = self.chosen('aura,stage1-version')
+        if version:
+            return version, True
+        legacy = [self.chosen(name) for name in ('aurora,aura-stage1-version', 'asahi,m1n1-stage1-version')]
+        # The first that parses wins, stock m1n1 (1.6.1) included; aura_release
+        # then qualifies it, so a stock value is never passed over for the other name.
+        for version in legacy:
+            if AURA_TAG.fullmatch(version):
+                return version, False
+        return next((version for version in legacy if version), ''), False
 
     def stage2_version(self):
         """The running Stage 2's version (its ##aura_ver## tag), and whether the property names aura's."""
