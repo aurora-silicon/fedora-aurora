@@ -64,6 +64,10 @@ install -Dm644 %{SOURCE1} %{buildroot}%{_userpresetdir}/80-aurora-camera-denoise
 %{_userpresetdir}/80-aurora-camera-denoise.preset
 
 %changelog
+* Mon Dec 07 2026 Ryan Murray <ryan@aurorasilicon.org> - 0.1.0-13
+- Update to d9191e20: output geometry checks, macOS-style camera names,
+  raw camera hidden behind the filter, portal permissions kept on stop.
+
 * Thu Dec 03 2026 Ryan Murray <ryan@aurorasilicon.org> - 0.1.0-12
 - Restore the previous camera-denoise source to preserve portal camera access.
 
