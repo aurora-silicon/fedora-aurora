@@ -1,0 +1,180 @@
+From 30b8d2dd2950c4e28f5578a83e050f297ab993b3 Mon Sep 17 00:00:00 2001
+From: Ryan Murray <ryan@aurorasilicon.org>
+Date: Sat, 5 Dec 2026 18:38:09 +1100
+Subject: [PATCH] drm: match aurora driver name for asahi native context
+
+Aurora Silicon's Apple AGX kernel driver registers its DRM driver name
+as "aurora" while retaining the Asahi DRM UAPI. Match "aurora"
+alongside "asahi" for VIRTGPU_DRM_CONTEXT_ASAHI, and record the
+matched backend during drm_renderer_init() so drm_renderer_create()
+opens the same host DRM driver name when drm_fd is not supplied by the
+caller.
+
+Also return -EINVAL in the simple-ioctl response payload rather than
+failing the CCMD handler when a guest probes DRM_ASAHI_QUEUE_CREATE with
+a priority above MAX_PRIORITY, matching asahi_ccmd_get_params() so
+Mesa's screen-init high-priority probe does not wedge the virtio-gpu
+context.
+
+Signed-off-by: Ryan Murray <ryan@aurorasilicon.org>
+---
+ src/drm/asahi/asahi_renderer.c | 19 +++++++----
+ src/drm/drm_renderer.c         | 59 +++++++++++++++++++++++++---------
+ 2 files changed, 57 insertions(+), 21 deletions(-)
+
+diff --git a/src/drm/asahi/asahi_renderer.c b/src/drm/asahi/asahi_renderer.c
+index d684502..7e7df4d 100644
+--- a/src/drm/asahi/asahi_renderer.c
++++ b/src/drm/asahi/asahi_renderer.c
+@@ -386,12 +386,10 @@ asahi_ccmd_ioctl_simple(struct drm_context *dctx, struct vdrm_ccmd_req *hdr)
+       return -EINVAL;
+    }
+ 
+-   if (iocnr == DRM_ASAHI_QUEUE_CREATE) {
+-      struct drm_asahi_queue_create *args = (void *)req->payload;
+-      if (args->priority > MAX_PRIORITY) {
+-         drm_err("unexpected priority %u\n", args->priority);
+-         return -EINVAL;
+-      }
++   if (iocnr == DRM_ASAHI_QUEUE_CREATE &&
++       payload_len < offsetof(struct drm_asahi_queue_create, usc_exec_base)) {
++      drm_err("short queue_create payload: %u\n", payload_len);
++      return -EINVAL;
+    }
+ 
+    struct asahi_ccmd_ioctl_simple_rsp *rsp;
+@@ -404,6 +402,15 @@ asahi_ccmd_ioctl_simple(struct drm_context *dctx, struct vdrm_ccmd_req *hdr)
+    if (!rsp)
+       return -ENOMEM;
+ 
++   if (iocnr == DRM_ASAHI_QUEUE_CREATE) {
++      const struct drm_asahi_queue_create *args = (const void *)req->payload;
++      if (args->priority > MAX_PRIORITY) {
++         drm_dbg("rejecting queue priority %u (> %u)\n", args->priority, MAX_PRIORITY);
++         rsp->ret = -EINVAL;
++         return 0;
++      }
++   }
++
+    /* Copy the payload because the kernel can write (if IOC_OUT bit
+     * is set) and to avoid casting away the const:
+     */
+diff --git a/src/drm/drm_renderer.c b/src/drm/drm_renderer.c
+index 3eb33e9..19c17d1 100644
+--- a/src/drm/drm_renderer.c
++++ b/src/drm/drm_renderer.c
+@@ -39,6 +39,7 @@
+ #endif
+ 
+ static struct virgl_renderer_capset_drm capset;
++static const struct backend *active_backend;
+ 
+ static const struct backend {
+    uint32_t context_type;
+@@ -63,6 +64,12 @@ static const struct backend {
+    },
+ #endif
+ #ifdef ENABLE_DRM_ASAHI
++   {
++      .context_type = VIRTGPU_DRM_CONTEXT_ASAHI,
++      .name = "aurora",
++      .probe = asahi_renderer_probe,
++      .create = asahi_renderer_create,
++   },
+    {
+       .context_type = VIRTGPU_DRM_CONTEXT_ASAHI,
+       .name = "asahi",
+@@ -91,6 +98,8 @@ static const struct backend {
+ int
+ drm_renderer_init(int drm_fd)
+ {
++   active_backend = NULL;
++
+    for (unsigned i = 0; i < ARRAY_SIZE(backends); i++) {
+       const struct backend *b = &backends[i];
+       int fd;
+@@ -126,8 +135,12 @@ drm_renderer_init(int drm_fd)
+       capset.context_type = b->context_type;
+ 
+       int ret = b->probe(fd, &capset);
+-      if (ret)
++      if (ret) {
+          memset(&capset, 0, sizeof(capset));
++         active_backend = NULL;
++      } else {
++         active_backend = b;
++      }
+ 
+       drmFreeVersion(ver);
+       close(fd);
+@@ -144,6 +157,7 @@ void
+ drm_renderer_fini(void)
+ {
+    drm_log("");
++   active_backend = NULL;
+ }
+ 
+ void
+@@ -164,30 +178,45 @@ drm_renderer_capset(void *_c)
+    return sizeof(*c);
+ }
+ 
++static struct virgl_context *
++drm_renderer_create_for_backend(const struct backend *b, size_t debug_len,
++                                const char *debug_name, int drm_fd)
++{
++   int fd = drm_fd;
++   if (fd < 0)
++      fd = drmOpenWithType(b->name, NULL, DRM_NODE_RENDER);
++   if (fd < 0)
++      return NULL;
++
++   if (debug_len && debug_name) {
++      struct drm_set_client_name n = {
++         .name_len = debug_len,
++         .name = (uint64_t) debug_name
++      };
++      drmIoctl(fd, DRM_IOCTL_SET_CLIENT_NAME, &n);
++   }
++
++   return b->create(fd, debug_len, debug_name);
++}
++
+ struct virgl_context *
+ drm_renderer_create(size_t debug_len, const char *debug_name, int drm_fd)
+ {
++   if (active_backend && active_backend->context_type == capset.context_type)
++      return drm_renderer_create_for_backend(active_backend, debug_len, debug_name, drm_fd);
++
+    for (unsigned i = 0; i < ARRAY_SIZE(backends); i++) {
+       const struct backend *b = &backends[i];
+ 
+       if (b->context_type != capset.context_type)
+          continue;
+ 
+-      int fd = drm_fd;
+-      if (fd < 0)
+-         fd = drmOpenWithType(b->name, NULL, DRM_NODE_RENDER);
+-      if (fd < 0)
++      struct virgl_context *ctx =
++         drm_renderer_create_for_backend(b, debug_len, debug_name, drm_fd);
++      if (ctx)
++         return ctx;
++      if (drm_fd >= 0)
+          return NULL;
+-
+-      if (debug_len && debug_name) {
+-         struct drm_set_client_name n = {
+-            .name_len = debug_len,
+-            .name = (uint64_t) debug_name
+-         };
+-         drmIoctl(fd, DRM_IOCTL_SET_CLIENT_NAME, &n);
+-      }
+-
+-      return b->create(fd, debug_len, debug_name);
+    }
+ 
+    return NULL;
+-- 
+2.54.0
+

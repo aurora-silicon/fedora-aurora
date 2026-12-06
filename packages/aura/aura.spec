@@ -1,11 +1,11 @@
 %global debug_package %{nil}
-%global commit b226aae125ac8ada2a227a786d1c57aeb9ac99f4
+%global commit faaeed17ca249a81b1a377b64afef770c19c7b6b
 # 1 once the pinned source has no monitor (aura#77); %%prep checks it. Such an aura
 # moves the kernel into the CTXR window, so it requires a kernel built with
 # CONFIG_ARM64_CTXR_EXECMEM, which kernel-aurora-core provides as aurora-ctxr-execmem.
 %global monitor_free 1
 Name: aura
-Version: 1.0.0~b19
+Version: 1.0.0~b20
 Release: 1%{?dist}
 Summary: Aurora bootloader for Apple Silicon
 License: MIT AND GPL-2.0-only
@@ -26,7 +26,7 @@ Requires: aurora-ctxr-execmem
 Aurora bootloader for Apple Silicon. Built from the recorded Aurora source revision.
 
 %prep
-%autosetup -n aura-b226aae125ac8ada2a227a786d1c57aeb9ac99f4
+%autosetup -n aura-faaeed17ca249a81b1a377b64afef770c19c7b6b
 found=0
 if [ -f src/ctxr_exec.c ] || [ ! -f src/monitor.c ]; then found=1; fi
 if [ "$found" != %{monitor_free} ]; then
@@ -79,6 +79,13 @@ install -Dm644 tools/recovery/enroll-stage1.sh %{buildroot}%{_datadir}/aura/tool
 %{_datadir}/aura/
 
 %changelog
+* Sun Dec 06 2026 Ryan Murray <ryan@aurorasilicon.org> - 1.0.0~b20-1
+- Pin Aura 1.0.0b20 (faaeed17, aura#705 = main 2cac96b1). It brings up
+  T8152 boards beyond the M6 Mac mini in Stage 1 (aura#677, J804 installs
+  looped in Stage 1) and admits the macOS 27.2 G17S GPU firmware on M5 Pro
+  and M5 Max (aura#668, the GPU was disabled). Pairs with kernel-aurora
+  7.3.0-55 (Linux f5f6446c).
+
 * Thu Dec 03 2026 Ryan Murray <ryan@aurorasilicon.org> - 1.0.0~b19-1
 - Pin Aura 1.0.0b19 (b226aae1, aura#652) for the Aurora Nightly 2026-12-03
   trio, including aura#650 (J713 ANS cold-start fix).

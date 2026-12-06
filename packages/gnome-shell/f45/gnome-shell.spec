@@ -23,7 +23,7 @@
 
 Name:           gnome-shell
 Version:        51.1
-Release:        1%{?dist}.aurora2
+Release:        1%{?dist}.aurora4
 Summary:        Window management and application launching for GNOME
 
 License:        GPL-2.0-or-later
@@ -39,6 +39,10 @@ Patch: gnome-shell-favourite-apps-firefox.patch
 Patch: 0001-brightnessManager-Keep-built-in-panel-at-system-brightness.patch
 # Aurora: keep GDM greeter LoginDialog visible when ScreenShield.deactivate() runs
 Patch: 0002-screenShield-Keep-greeter-login-dialog-visible-on-deactivate.patch
+# Aurora: do not show AuthPrompt over the user list when clearing a message
+Patch: 0003-authPrompt-Do-not-emit-prompted-when-clearing-message.patch
+# Aurora: add V4L2 H.264 hardware encoder pipelines for screen recording
+Patch: 0004-screencastService-Add-V4L2-H.264-hardware-encoder-pi.patch
 
 BuildRequires:  pkgconfig(bash-completion)
 BuildRequires:  gcc
@@ -265,6 +269,15 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/org.gnome.Shell.Porta
 %{_datadir}/glib-2.0/schemas/*.xml
 
 %changelog
+* Mon Dec 07 2026 Ryan Murray <ryan@aurorasilicon.org> - 51.1-1.aurora4
+- Add V4L2 H.264 hardware encoder pipelines (DMABuf and memfd) to the GNOME
+  Shell screencast service ahead of the software fallbacks, with B-frames
+  disabled (video_b_frames=0) for zero reorder latency and monotonic MP4 timestamps.
+
+* Sat Dec 05 2026 Ryan Murray <ryan@aurorasilicon.org> - 51.1-1.aurora3
+- Do not emit AuthPrompt 'prompted' when clearing an empty/NONE message,
+  preventing an uninitialized AuthPrompt from overlaying the GDM user list.
+
 * Tue Dec 02 2026 Ryan Murray <ryan@aurorasilicon.org> - 51.1-1.aurora2
 - Keep the GDM greeter login dialog visible and dismiss lightboxes when
   ScreenShield.deactivate() runs (e.g. org.gnome.ScreenSaver.SetActive(false)
