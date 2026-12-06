@@ -7,14 +7,6 @@
     "archive_root": "aurora-installer-28e555818bb232d0c707d60e7f5909331e88498f",
     "sha256": "b5302b43dbf3f5ea442a66cb2b91abfb73bdbafaa7e74639f1f513ee1760c8bc"
   },
-  "aurora-vendor-firmware": {
-    "repository": "https://github.com/AsahiLinux/asahi-scripts",
-    "commit": "800400dcf9612edd10f00d306a39a499313cefe3",
-    "version": "20250713",
-    "source_url": "https://codeload.github.com/AsahiLinux/asahi-scripts/tar.gz/800400dcf9612edd10f00d306a39a499313cefe3",
-    "archive_root": "asahi-scripts-800400dcf9612edd10f00d306a39a499313cefe3",
-    "sha256": "6c4cd2d7059f16eb3bde8ef1e2b1e6d2b642f0a911d1ed56e662925a99b8805f"
-  },
   "kernel-aurora": {
     "repository": "https://github.com/aurora-silicon/linux",
     "commit": "f5f6446c02653b0458d25d8f89b6d3977944c492",
