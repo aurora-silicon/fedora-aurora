@@ -60,7 +60,7 @@ class GhReleasePaced(unittest.TestCase):
 
     def run_it(self, **extra):
         env = dict(os.environ, PATH=f"{self.d}/bin:" + os.environ["PATH"], FAKE_DIR=str(self.state),
-                   GH_RETRY_DELAY="0", BATCH="5", PAUSE="0", GITHUB_REPOSITORY="x/y", GITHUB_SHA="abc", **extra)
+                   GH_RETRY_DELAY="0", GH_RETRY_RATE_DELAY="0", BATCH="5", PAUSE="0", GITHUB_REPOSITORY="x/y", GITHUB_SHA="abc", **extra)
         return subprocess.run([str(SCRIPT), "t1", str(self.src), "title", "notes"], env=env,
                               capture_output=True, text=True)
 
