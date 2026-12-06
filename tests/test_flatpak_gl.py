@@ -27,6 +27,7 @@ case $cmd in
   install) ref=${args[1]#runtime/}; grep -qxF "$ref" "$s/installed" || echo "$ref" >> "$s/installed" ;;
   uninstall) grep -vxF "${args[0]#runtime/}" "$s/installed" > "$s/i.tmp"; mv "$s/i.tmp" "$s/installed" ;;
   pin) ;;
+  info) d=$s/deploy/${args[0]#runtime/}; [ -d "$d" ] || exit 1; echo "$d" ;;
   override)
     grep -qx '\[Environment\]' "$OVERRIDES" 2>/dev/null || echo '[Environment]' >> "$OVERRIDES"
     for a in "$@"; do case $a in --env=*) grep -qxF "${a#--env=}" "$OVERRIDES" || echo "${a#--env=}" >> "$OVERRIDES" ;; esac; done ;;
@@ -79,7 +80,23 @@ class FlatpakGlHelperTests(unittest.TestCase):
         self.assertEqual(self.run_helper('enable').returncode, 0)
         self.assertEqual(self.installed(), [f'{ID}/aarch64/26.08'])
 
+    def deploy(self, branch, icd):
+        path = self.state / 'deploy' / ID / 'aarch64' / branch / 'files/vulkan/icd.d' / icd
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text('{}')
+
     def test_overrides_cover_both_sandbox_architectures_and_disable_cleanly(self):
+        # Mesa renamed asahi_icd to aurora_icd: the aarch64 entry names the one
+        # the installed extension ships (asahi without a deployment to look at);
+        # x86_64 lists both, the new name first.
+        for shipped, driver in ((None, 'asahi'), ('asahi', 'asahi'), ('aurora', 'aurora')):
+            with self.subTest(shipped=shipped):
+                shutil.rmtree(self.state / 'deploy', ignore_errors=True)
+                if shipped:
+                    self.deploy('26.08', shipped + '_icd.aarch64.json')
+                self.check_overrides(driver)
+
+    def check_overrides(self, driver):
         self.package_repo('26.08')
         result = self.run_helper('enable')
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -87,8 +104,10 @@ class FlatpakGlHelperTests(unittest.TestCase):
                       if '=' in line)
         gl = '/usr/lib/{arch}-linux-gnu/GL'
         self.assertEqual(values['VK_DRIVER_FILES'].split(':'), [
-            f'{gl.format(arch=arch)}/vulkan/icd.d/{driver}_icd.{arch}.json'
-            for arch in ('aarch64', 'x86_64') for driver in ('asahi', 'lvp')])
+            f'{gl.format(arch="aarch64")}/vulkan/icd.d/{driver}_icd.aarch64.json',
+            f'{gl.format(arch="aarch64")}/vulkan/icd.d/lvp_icd.aarch64.json'] + [
+            f'{gl.format(arch="x86_64")}/vulkan/icd.d/{name}_icd.x86_64.json'
+            for name in ('aurora', 'asahi', 'lvp')])
         self.assertEqual(values['__EGL_VENDOR_LIBRARY_FILENAMES'].split(':'), [
             f'{gl.format(arch=arch)}/glvnd/egl_vendor.d/50_mesa.json'
             for arch in ('aarch64', 'x86_64')])

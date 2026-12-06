@@ -19,7 +19,7 @@
 # runtimes (or consumes AURORA_FLATPAK_GL_REPO_TAR). Never publish settings alone.
 %{!?commit:%global commit 932669a560f1ffbcb5b00a3d3ca546f6d2759eec}
 %{!?host_version:%global host_version 26.3.0}
-%{!?host_release:%global host_release 40%{?dist}.aurora}
+%{!?host_release:%global host_release 41%{?dist}.aurora}
 %global shortcommit %{sub %{commit} 1 12}
 %global debug_package %{nil}
 %global __requires_exclude_from ^%{_datadir}/aurora-flatpak-gl/
@@ -84,6 +84,13 @@ fi
 %{_datadir}/aurora-flatpak-gl/
 
 %changelog
+* Sun Dec 06 2026 Ryan Murray <ryan@aurorasilicon.org> - 26.3.0-41
+- Move with mesa-aurora 26.3.0-41. The Flatpak Vulkan override names
+  aurora_icd.aarch64.json when the installed GL.aurora ships it, else
+  asahi_icd.aarch64.json; x86_64 lists both names. disable removes either.
+  The payload check accepts libvulkan_aurora.so, aurora_icd and
+  00-borealis-defaults.conf or the older asahi/hk names, the new name first.
+
 * Sun Nov 15 2026 Diljit Singh <hey@djdev.me> - 26.3.0-30
 - Pin aurora-silicon/mesa cts/b11-rc30 d4ad4a4dce6 (3 first-parent commits since 3b511dc1592):
   - st/mesa: reject links mixing GLSL and SPIR-V shaders in either order
