@@ -34,7 +34,14 @@ def vulkan_value(name):
     return (f'VK_DRIVER_FILES={GL}/vulkan/icd.d/{name}_icd.aarch64.json:{GL}/vulkan/icd.d/lvp_icd.aarch64.json:'
             f'{X86_GL}/vulkan/icd.d/aurora_icd.x86_64.json:{X86_GL}/vulkan/icd.d/asahi_icd.x86_64.json:'
             f'{X86_GL}/vulkan/icd.d/lvp_icd.x86_64.json')
-CURRENT = (vulkan_value('aurora'), vulkan_value('asahi'))
+CURRENT = (
+    vulkan_value('aurora'),
+    vulkan_value('asahi'),
+    (f'VK_DRIVER_FILES={GL}/aurora/vulkan/icd.d/aurora_icd.aarch64.json:'
+     f'{GL}/aurora/vulkan/icd.d/asahi_icd.aarch64.json:{GL}/vulkan/icd.d/lvp_icd.aarch64.json:'
+     f'{X86_GL}/vulkan/icd.d/aurora_icd.x86_64.json:{X86_GL}/vulkan/icd.d/asahi_icd.x86_64.json:'
+     f'{X86_GL}/vulkan/icd.d/lvp_icd.x86_64.json'),
+)
 ADMIN = '[Environment]\nVK_DRIVER_FILES=/admin/custom.json\nOTHER=keep\n[Context]\nshared=network;\n'
 
 FAKE_FLATPAK = r'''#!/bin/bash

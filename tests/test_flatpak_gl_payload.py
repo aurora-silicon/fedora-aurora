@@ -110,3 +110,25 @@ class PayloadValidationTests(unittest.TestCase):
         (self.root / 'share/drirc.d/00-hk-defaults.conf').unlink()
         with self.assertRaisesRegex(ValueError, '00-borealis-defaults.conf or'):
             validator.validate_payload(self.root, COMMIT)
+
+    def test_validate_repo_rejects_mismatched_branch_icd_names(self):
+        import shutil
+        from unittest.mock import patch
+        repo = self.root.parent / (self.root.name + '-repo')
+        repo.mkdir()
+        self.addCleanup(shutil.rmtree, repo)
+        b25 = repo / '25.08'
+        shutil.copytree(self.root, b25 / 'files')
+        (b25 / 'metadata').write_text('[ExtensionOf]\npriority=10\n')
+        (repo / 'aurora-mesa-commit.25.08').write_text(COMMIT)
+        self.rename_to_aurora()
+        b26 = repo / '26.08'
+        shutil.copytree(self.root, b26 / 'files')
+        (b26 / 'metadata').write_text('[ExtensionOf]\npriority=10\n')
+        (repo / 'aurora-mesa-commit.26.08').write_text(COMMIT)
+        def fake_run(cmd, check=True):
+            ref, tree = cmd[-2], Path(cmd[-1])
+            shutil.copytree(repo / ref.rsplit('/', 1)[1], tree)
+        with patch.object(validator.subprocess, 'run', side_effect=fake_run):
+            with self.assertRaisesRegex(ValueError, 'disagree on the Vulkan ICD name'):
+                validator.validate_repo(repo, COMMIT, ('25.08', '26.08'))

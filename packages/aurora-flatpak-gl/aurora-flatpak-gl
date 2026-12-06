@@ -44,6 +44,10 @@ vk_value() {
 }
 env_vk_aurora=$(vk_value aurora)
 env_vk_asahi=$(vk_value asahi)
+# If a partial upgrade leaves one installed branch on aurora_icd and another on
+# asahi_icd, select both from GL.aurora's own subdirectory so each sandbox loads
+# only the manifest its installed extension carries, never GL.default's copy.
+env_vk_mixed="VK_DRIVER_FILES=$gl/aurora/vulkan/icd.d/aurora_icd.aarch64.json:$gl/aurora/vulkan/icd.d/asahi_icd.aarch64.json:$gl/vulkan/icd.d/lvp_icd.aarch64.json:$gl_x86_64/vulkan/icd.d/aurora_icd.x86_64.json:$gl_x86_64/vulkan/icd.d/asahi_icd.x86_64.json:$gl_x86_64/vulkan/icd.d/lvp_icd.x86_64.json"
 env_egl="$legacy_egl:$gl_x86_64/glvnd/egl_vendor.d/50_mesa.json"
 env_dri="$legacy_dri:$gl_x86_64/lib/dri"
 
@@ -74,6 +78,28 @@ remote_names() {
   }
 }
 
+installed_vk_line() {
+  local prev_rc=${1:-0} refs ref location has_aurora=0 has_asahi=0
+  refs=$(installed_refs) || return 1
+  [ -n "$refs" ] || return 1
+  for ref in $refs; do
+    location=$(flatpak info --system --show-location "${ref#runtime/}" 2>/dev/null) || continue
+    [ -e "$location/files/vulkan/icd.d/aurora_icd.aarch64.json" ] && has_aurora=1
+    [ -e "$location/files/vulkan/icd.d/asahi_icd.aarch64.json" ] && has_asahi=1
+  done
+  if [ "$has_aurora" -eq 1 ] && [ "$has_asahi" -eq 1 ]; then
+    echo "$env_vk_mixed"
+  elif [ "$has_aurora" -eq 1 ]; then
+    echo "$env_vk_aurora"
+  elif [ "$has_asahi" -eq 1 ]; then
+    echo "$env_vk_asahi"
+  elif [ "$prev_rc" -eq 0 ]; then
+    echo "$env_vk_asahi"
+  else
+    return 1
+  fi
+}
+
 enable() {
   if [ ! -d "$repo/objects" ]; then
     echo "aurora-flatpak-gl: no repository at $repo; Flatpak apps keep GL.default" >&2
@@ -96,15 +122,12 @@ enable() {
     # Unpinned, "flatpak uninstall --unused" would remove it.
     flatpak pin --system "$ref" >/dev/null || rc=1
   done
-  local env_vk=$env_vk_asahi location
-  for ref in $offered; do
-    location=$(flatpak info --system --show-location "${ref#runtime/}" 2>/dev/null) || continue
-    if [ -e "$location/files/vulkan/icd.d/aurora_icd.aarch64.json" ]; then
-      env_vk=$env_vk_aurora
-      break
-    fi
-  done
-  flatpak override --system --env="$env_vk" --env="$env_egl" --env="$env_dri" || rc=1
+  local env_vk
+  if env_vk=$(installed_vk_line "$rc"); then
+    flatpak override --system --env="$env_vk" --env="$env_egl" --env="$env_dri" || rc=1
+  else
+    rc=1
+  fi
   return $rc
 }
 
@@ -120,7 +143,7 @@ remove_overrides() {
   # Check the redirection separately: a shell open failure can also return 1,
   # whereas grep returning 1 means the filter validly selected no lines.
   if exec {output_fd}>"$tmp"; then
-    grep -vxF -e "$env_vk_aurora" -e "$env_vk_asahi" -e "$env_egl" -e "$env_dri" \
+    grep -vxF -e "$env_vk_aurora" -e "$env_vk_asahi" -e "$env_vk_mixed" -e "$env_egl" -e "$env_dri" \
       -e "$old_vk" -e "$legacy_vk" -e "$legacy_egl" -e "$legacy_dri" "$overrides" >&"$output_fd" || filter_rc=$?
     exec {output_fd}>&- || filter_rc=2
   else

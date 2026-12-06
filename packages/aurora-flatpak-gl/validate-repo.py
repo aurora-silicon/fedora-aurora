@@ -55,10 +55,12 @@ def validate_payload(root, commit):
     expected = f'(git-{commit[:10]}), Borealis'.encode()
     if expected not in blob:
         raise ValueError('GL driverInfo lacks the pinned commit and Borealis name')
+    return Path(icd).name
 
 
 def validate_repo(repo, commit, branches):
     repo = Path(repo).resolve()
+    manifests = set()
     for branch in branches:
         if (repo / f'aurora-mesa-commit.{branch}').read_text().strip() != commit:
             raise ValueError(f'{branch}: wrong repository Mesa stamp')
@@ -69,8 +71,11 @@ def validate_repo(repo, commit, branches):
             metadata = (tree / 'metadata').read_text()
             if '[ExtensionOf]' not in metadata or 'priority=10' not in metadata:
                 raise ValueError(f'{branch}: missing GL extension metadata/priority')
-            validate_payload(tree / 'files', commit)
+            manifests.add(validate_payload(tree / 'files', commit))
         print(f'{ref}: complete AArch64 GL payload, Mesa {commit}')
+    if len(manifests) != 1:
+        raise ValueError(f'GL branches disagree on the Vulkan ICD name: {sorted(manifests)}')
+    return manifests.pop()
 
 
 if __name__ == '__main__':

@@ -24,7 +24,9 @@ case $cmd in
   remote-modify) ;;
   remote-delete) grep -vxF "${args[0]}" "$s/remotes" > "$s/r.tmp"; mv "$s/r.tmp" "$s/remotes" ;;
   list) cat "$s/installed" ;;
-  install) ref=${args[1]#runtime/}; grep -qxF "$ref" "$s/installed" || echo "$ref" >> "$s/installed" ;;
+  install)
+    [ "${FAKE_FLATPAK_FAIL_REF:-}" = "${args[1]}" ] && { echo "error: install ${args[1]} failed" >&2; exit 1; }
+    ref=${args[1]#runtime/}; grep -qxF "$ref" "$s/installed" || echo "$ref" >> "$s/installed" ;;
   uninstall) grep -vxF "${args[0]#runtime/}" "$s/installed" > "$s/i.tmp"; mv "$s/i.tmp" "$s/installed" ;;
   pin) ;;
   info) d=$s/deploy/${args[0]#runtime/}; [ -d "$d" ] || exit 1; echo "$d" ;;
@@ -165,6 +167,39 @@ class FlatpakGlHelperTests(unittest.TestCase):
         self.package_repo('26.08')
         self.env['FAKE_FLATPAK_FAIL'] = 'pin'
         self.assertNotEqual(self.run_helper('enable').returncode, 0)
+
+    def test_partial_upgrade_mixed_branches_keep_both_working_and_clean_up(self):
+        # 25.08 stays on asahi_icd after a failed update while 26.08 moves to aurora_icd.
+        self.package_repo('25.08', '26.08')
+        self.deploy('25.08', 'asahi_icd.aarch64.json')
+        self.deploy('26.08', 'aurora_icd.aarch64.json')
+        (self.state / 'installed').write_text(f'{ID}/aarch64/25.08\n{ID}/aarch64/26.08\n')
+        self.env['FAKE_FLATPAK_FAIL_REF'] = f'runtime/{ID}/aarch64/25.08'
+        result = self.run_helper('enable')
+        self.assertNotEqual(result.returncode, 0)
+        gl = '/usr/lib/aarch64-linux-gnu/GL'
+        x86_gl = '/usr/lib/x86_64-linux-gnu/GL'
+        expected_mixed = (
+            f'VK_DRIVER_FILES={gl}/aurora/vulkan/icd.d/aurora_icd.aarch64.json:'
+            f'{gl}/aurora/vulkan/icd.d/asahi_icd.aarch64.json:'
+            f'{gl}/vulkan/icd.d/lvp_icd.aarch64.json:'
+            f'{x86_gl}/vulkan/icd.d/aurora_icd.x86_64.json:'
+            f'{x86_gl}/vulkan/icd.d/asahi_icd.x86_64.json:'
+            f'{x86_gl}/vulkan/icd.d/lvp_icd.x86_64.json'
+        )
+        vk_lines = [l for l in self.overrides.read_text().splitlines() if l.startswith('VK_DRIVER_FILES=')]
+        self.assertEqual(vk_lines, [expected_mixed])
+        # disable removes the mixed line cleanly.
+        self.env.pop('FAKE_FLATPAK_FAIL_REF')
+        self.assertEqual(self.run_helper('disable').returncode, 0)
+        self.assertFalse(self.overrides.exists())
+
+    def test_zero_installed_branches_after_failed_install_writes_no_override(self):
+        self.package_repo('25.08', '26.08')
+        self.env['FAKE_FLATPAK_FAIL'] = 'install'
+        result = self.run_helper('enable')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(self.overrides.exists())
 
 
 if __name__ == '__main__':
