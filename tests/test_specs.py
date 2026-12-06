@@ -603,6 +603,16 @@ class SpecTests(unittest.TestCase):
                 continue
             with self.subTest(package=name):
                 self.assertEqual(sources[name]['commit'], match.group(1))
+    def test_avd_vaapi_driver_builds_from_the_aurora_fork(self):
+        # alarm-aurora#568: fixes merged in aurora-silicon/libva-v4l2_request
+        # only reach users when the package builds from that fork.
+        pin = json.loads((ROOT / 'sources.json').read_text())['libva-v4l2-request-avd']
+        self.assertEqual(pin['repository'], 'https://github.com/aurora-silicon/libva-v4l2_request')
+        self.assertTrue(pin['source_url'].startswith('https://codeload.github.com/aurora-silicon/libva-v4l2_request/'))
+        spec = (ROOT / 'packages/libva-v4l2-request-avd/libva-v4l2-request-avd.spec').read_text()
+        self.assertIn('%global commit ' + pin['commit'], spec)
+        self.assertIn('Source0: https://codeload.github.com/aurora-silicon/libva-v4l2_request/', spec)
+        self.assertNotIn('codeload.github.com/omacom/', spec)
     def test_flatpak_gl_moves_in_lockstep_with_the_host_mesa(self):
         def fields(name):
             text = (ROOT / 'packages' / name / (name + '.spec')).read_text()
