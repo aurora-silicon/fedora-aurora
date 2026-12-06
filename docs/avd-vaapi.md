@@ -1,8 +1,9 @@
 # VA-API over the Apple Video Decoder
 
 Aurora's kernel exposes AVD through the standard V4L2 stateless Request API.
-`libva-v4l2-request-avd` installs the pinned public `omacom/libva-v4l2_request`
-AVD branch as the VA-API bridge used by desktop players and browsers. It ships
+`libva-v4l2-request-avd` installs Aurora's fork, `aurora-silicon/libva-v4l2_request`,
+pinned to a commit of its `avd-fixes` branch, as the VA-API bridge used by
+desktop players and browsers. Driver fixes land in that fork first. It ships
 no firmware, browser preference, global environment variable, or sandbox
 exception.
 
