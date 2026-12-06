@@ -3,7 +3,7 @@
 
 Name: aurora-sep
 Version: 1
-Release: 37%{?dist}
+Release: 38%{?dist}
 Summary: SEP trusted-key and fingerprint integration for Aurora
 License: GPL-2.0-only
 URL: https://github.com/aurora-silicon/linux
@@ -257,13 +257,18 @@ fi
 %ghost %verify(not md5 size mode mtime) %{_sharedstatedir}/selinux/%{selinuxtype}/active/modules/200/%{modulename}
 
 %changelog
-* Mon Nov 23 2026 Ryan Murray <ryan@aurorasilicon.org> - 1-37
+* Mon Dec 07 2026 Ryan Murray <ryan@aurorasilicon.org> - 1-38
 - The login screen fingerprint unit (aurora-sep-greeter-fingerprint.service,
   off by default) no longer holds gdm until Touch ID is ready. The login
   screen asks for the reader once, as it comes up, so the one right after
   boot takes the password and does not offer the fingerprint, also with
   require_password_after_boot = no (aurora-touchid-rearm); login screens
   after a log out and the lock screen find the reader.
+
+* Sun Dec 06 2026 Ryan Murray <ryan@aurorasilicon.org> - 1-37
+- aurora-touchid-setup and extract-mesa-calibration read the ESP PARTUUID from
+  /chosen/aurora,efi-system-partition first, asahi,efi-system-partition
+  second (LEGACY-ASAHI(2027-02-28)).
 
 * Mon Nov 23 2026 Ryan Murray <ryan@aurorasilicon.org> - 1-36
 - aurora-touchid-setup and extract-mesa-calibration (without an input)

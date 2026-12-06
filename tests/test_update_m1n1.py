@@ -498,9 +498,9 @@ class Recipes(unittest.TestCase):
         self.assertIn('[Install]\nWantedBy=multi-user.target\n', unit)
         self.assertIn('enable aurora-kernel-install-repair.service\n',
                       (ROOT / 'packages/update-aura/90-aurora-stage2.preset').read_text())
-        version = re.search(r'(?m)^Version:\s*(\S+)$', spec)[1]
-        release = re.search(r'(?m)^Release:\s*([0-9]+)', spec)[1]
-        self.assertIn(f'%triggerpostun -- update-aura < {version}-{release}\n'
+        # Upgrades from builds before the unit's preset (20261124-3) preset it once; later
+        # releases keep that bound, so an admin's disable is not undone on every update.
+        self.assertIn('%triggerpostun -- update-aura < 20261124-3\n'
                       '/usr/bin/systemctl --no-reload preset aurora-kernel-install-repair.service || :\n', spec)
         post = spec.split('%post\n', 1)[1].split('\n%preun', 1)[0]
         self.assertIn('\nfi\n%systemd_post aurora-kernel-install-repair.service', post)
