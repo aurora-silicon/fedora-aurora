@@ -38,7 +38,11 @@ PACKAGES = {
     ]),
     "components/base.xml": ("Common", [
         "aurora-release", "aurora-repos", "aurora-logos", "aurora-platform", "aurora-remix-scripts",
-        "aurora-firstboot", "aurora-secboot", "aurora-sep", "libfprint", "mesa-aurora-dri-drivers", "mesa-aurora-vulkan-drivers", "mesa-aurora-va-drivers",
+        "aurora-firstboot", "aurora-secboot", "aurora-sep",
+        # Secure Enclave disk passwords: first boot seals an encrypted root to
+        # the owner's password where the enclave can open it at boot.
+        "aurora-sep-luks",
+        "libfprint", "mesa-aurora-dri-drivers", "mesa-aurora-vulkan-drivers", "mesa-aurora-va-drivers",
         "mesa-aurora-libOpenCL",
         "amd-gpu-firmware", "intel-gpu-firmware", "nvidia-gpu-firmware",
         # Flatpak apps load GL and Vulkan from the runtime's GL extension, not
