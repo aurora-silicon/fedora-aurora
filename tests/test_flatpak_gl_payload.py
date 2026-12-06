@@ -73,3 +73,40 @@ class PayloadValidationTests(unittest.TestCase):
         self.write('glvnd/egl_vendor.d/50_mesa.json', json.dumps({'ICD': {'library_path': 'missing.so'}}))
         with self.assertRaisesRegex(ValueError, 'library_path'):
             validator.validate_payload(self.root, COMMIT)
+
+    def rename_to_aurora(self):
+        # The Mesa rename: libvulkan_aurora.so, aurora_icd, 00-borealis-defaults.
+        (self.root / 'lib/libvulkan_asahi.so').rename(self.root / 'lib/libvulkan_aurora.so')
+        (self.root / 'vulkan/icd.d/asahi_icd.aarch64.json').unlink()
+        self.write('vulkan/icd.d/aurora_icd.aarch64.json', json.dumps(
+            {'ICD': {'library_path': '/usr/lib/aarch64-linux-gnu/GL/aurora/lib/libvulkan_aurora.so'}}))
+        (self.root / 'share/drirc.d/00-hk-defaults.conf').rename(
+            self.root / 'share/drirc.d/00-borealis-defaults.conf')
+
+    def test_renamed_vulkan_payload_is_accepted(self):
+        self.rename_to_aurora()
+        validator.validate_payload(self.root, COMMIT)
+
+    def test_renamed_driver_is_the_one_checked(self):
+        self.rename_to_aurora()
+        self.write('lib/libvulkan_asahi.so', (self.root / 'lib/libvulkan_aurora.so').read_bytes())
+        path = self.root / 'lib/libvulkan_aurora.so'
+        path.write_bytes(path.read_bytes()[:20] + b'Mesa 26.3.0-devel, Borealis')
+        with self.assertRaisesRegex(ValueError, 'driverInfo'):
+            validator.validate_payload(self.root, COMMIT)
+
+    def test_renamed_icd_must_name_a_shipped_library(self):
+        self.rename_to_aurora()
+        (self.root / 'lib/libvulkan_aurora.so').rename(self.root / 'lib/libvulkan_asahi.so')
+        with self.assertRaisesRegex(ValueError, 'library_path'):
+            validator.validate_payload(self.root, COMMIT)
+
+    def test_missing_vulkan_driver_under_either_name_is_rejected(self):
+        (self.root / 'lib/libvulkan_asahi.so').unlink()
+        with self.assertRaisesRegex(ValueError, 'libvulkan_aurora.so or lib/libvulkan_asahi.so'):
+            validator.validate_payload(self.root, COMMIT)
+
+    def test_missing_driver_id_defaults_under_either_name_is_rejected(self):
+        (self.root / 'share/drirc.d/00-hk-defaults.conf').unlink()
+        with self.assertRaisesRegex(ValueError, '00-borealis-defaults.conf or'):
+            validator.validate_payload(self.root, COMMIT)

@@ -628,7 +628,7 @@ class CheckBasicsTests(unittest.TestCase):
         self.assert_fails('kde', lambda root: (root / 'etc/xdg/powerdevilrc').unlink(),
                           'Plasma AC power button action is the logout screen, not suspend')
 
-    def flatpak_gl(self, root, commit=MESA, host=MESA, branches=('25.08', '26.08')):
+    def flatpak_gl(self, root, commit=MESA, host=MESA, branches=('25.08', '26.08'), icd='aurora'):
         """A root with the host Mesa and GL.aurora as aurora-flatpak-gl installs it."""
         write(root / 'usr/lib64/libgallium-26.3.0-devel.so', f'\0Mesa 26.3.0-devel (git-{host[:10]})\0'.encode())
         for branch in branches:
@@ -638,16 +638,22 @@ class CheckBasicsTests(unittest.TestCase):
         write(root / 'usr/lib/environment.d/60-aurora-flatpak-gl.conf',
               'FLATPAK_GL_DRIVERS=${FLATPAK_GL_DRIVERS:-aurora:default:host}\n')
         write(root / 'var/lib/flatpak/overrides/global',
-              '[Environment]\nVK_DRIVER_FILES=/usr/lib/aarch64-linux-gnu/GL/vulkan/icd.d/asahi_icd.aarch64.json\n')
+              '[Environment]\nVK_DRIVER_FILES=/usr/lib/aarch64-linux-gnu/GL/vulkan/icd.d/' + icd + '_icd.aarch64.json\n')
         return root
 
     def check_flatpak_gl(self, root):
         return self.check('--profile', 'kde', '--root', str(root), '--flatpak-gl')
 
     def test_flatpak_gl_from_the_host_mesa_passes(self):
-        result = self.check_flatpak_gl(self.flatpak_gl(self.desktop_root('kde')))
-        self.assertEqual(result.returncode, 0, result.stdout)
-        self.assertIn('flatpak-gl: ok', result.stdout)
+        # Mesa renamed the Vulkan ICD from asahi_icd to aurora_icd; either passes.
+        root = self.flatpak_gl(self.desktop_root('kde'), icd='aurora')
+        for icd in ('aurora', 'asahi'):
+            with self.subTest(icd=icd):
+                write(root / 'var/lib/flatpak/overrides/global',
+                      f'[Environment]\nVK_DRIVER_FILES=/usr/lib/aarch64-linux-gnu/GL/vulkan/icd.d/{icd}_icd.aarch64.json\n')
+                result = self.check_flatpak_gl(root)
+                self.assertEqual(result.returncode, 0, result.stdout)
+                self.assertIn('flatpak-gl: ok', result.stdout)
 
     def test_flatpak_gl_is_only_required_when_asked(self):
         result = self.check('--profile', 'kde', '--root', str(self.desktop_root('kde')))

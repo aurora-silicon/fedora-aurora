@@ -3,7 +3,7 @@
 %global debug_package %{nil}
 Name: mesa-aurora
 Version: 26.3.0
-Release: 40%{?dist}.aurora
+Release: 41%{?dist}.aurora
 Summary: Aurora OpenGL, Vulkan and VA-API drivers for Apple Silicon and PCIe eGPUs
 License: MIT
 URL: https://github.com/aurora-silicon/mesa
@@ -211,16 +211,21 @@ while IFS= read -r binary; do
   fi
 done < <(find %{buildroot} -type f -name '*.so*')
 find %{buildroot} -type f -o -type l | sed 's@%{buildroot}@@' > all.files
-grep -E 'libvulkan_(asahi|radeon|intel|intel_hasvk|nouveau)\.so|vulkan/icd\.d/.*(asahi|radeon|intel|intel_hasvk|nouveau).*\.json' all.files > vulkan.files
+# Mesa renamed the Aurora Vulkan driver to libvulkan_aurora.so and
+# aurora_icd.<arch>.json; older pinned commits install the asahi names.
+grep -E 'libvulkan_(aurora|asahi|radeon|intel|intel_hasvk|nouveau)\.so|vulkan/icd\.d/.*(aurora|asahi|radeon|intel|intel_hasvk|nouveau).*\.json' all.files > vulkan.files
 grep -E '/dri/.*_drv_video\.so$' all.files > va.files
 grep -E '^/usr/include/|/pkgconfig/|^/usr/lib64/libgbm\.so$' all.files > devel.files
-grep -vE 'libvulkan_(asahi|radeon|intel|intel_hasvk|nouveau|lvp)\.so|vulkan/icd\.d/.*(asahi|radeon|intel|intel_hasvk|nouveau|lvp).*\.json|/dri/.*_drv_video\.so$|libRusticlOpenCL|/OpenCL/vendors/' all.files | grep -vxF -f devel.files > dri.files
-for icd in asahi radeon intel intel_hasvk nouveau; do
+grep -vE 'libvulkan_(aurora|asahi|radeon|intel|intel_hasvk|nouveau|lvp)\.so|vulkan/icd\.d/.*(aurora|asahi|radeon|intel|intel_hasvk|nouveau|lvp).*\.json|/dri/.*_drv_video\.so$|libRusticlOpenCL|/OpenCL/vendors/' all.files | grep -vxF -f devel.files > dri.files
+grep -Eq 'libvulkan_(aurora|asahi)\.so$' vulkan.files || { echo 'Missing Vulkan driver libvulkan_aurora.so (or libvulkan_asahi.so)' >&2; exit 1; }
+for icd in radeon intel intel_hasvk nouveau; do
   grep -Eq "libvulkan_${icd}\.so$" vulkan.files || { echo "Missing Vulkan driver libvulkan_${icd}.so" >&2; exit 1; }
 done
 grep -Eq '/dri/radeonsi_drv_video\.so$' va.files || { echo "Missing VA-API driver radeonsi_drv_video.so" >&2; exit 1; }
 # Check the installed driverInfo, not just the build environment variable.
-strings %{buildroot}%{_libdir}/libvulkan_asahi.so | grep -F "Mesa " | grep -F "(git-$(echo %{commit} | cut -c1-10)), Borealis"
+vulkan_driver=%{buildroot}%{_libdir}/libvulkan_aurora.so
+[ -e "$vulkan_driver" ] || vulkan_driver=%{buildroot}%{_libdir}/libvulkan_asahi.so
+strings "$vulkan_driver" | grep -F "Mesa " | grep -F "(git-$(echo %{commit} | cut -c1-10)), Borealis"
 
 %files -n mesa-aurora-dri-drivers -f dri.files
 %files -n mesa-aurora-vulkan-drivers -f vulkan.files
@@ -241,6 +246,11 @@ strings %{buildroot}%{_libdir}/libvulkan_asahi.so | grep -F "Mesa " | grep -F "(
 %{_libdir}/libRusticlOpenCL.so
 
 %changelog
+* Sun Dec 06 2026 Ryan Murray <ryan@aurorasilicon.org> - 26.3.0-41
+- Accept the Vulkan driver under Mesa's new names (libvulkan_aurora.so,
+  aurora_icd.aarch64.json) or the asahi names, the new name first, and check
+  the driverInfo of whichever is installed. No change for the pinned commit.
+
 * Fri Dec 04 2026 Aurora Silicon <hey@djdev.me> - 26.3.0-40
 - Track aurora-silicon/mesa fix/release-d1c183b2-compressed-upload-628 at 932669a.
 - Upstream head: asahi: stage compressed buffer uploads on A18 Pro
