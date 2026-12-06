@@ -108,5 +108,13 @@ class SplitUploadsTests(unittest.TestCase):
             self.split()
 
 
+class P210PatchTests(unittest.TestCase):
+    def test_p210_chroma_v_offset_is_two_bytes(self):
+        patch = (ROOT / 'packages' / BASE / '0001-gstvideo-p210.diff').read_text()
+        self.assertRegex(patch, r'\+#define OFFS002\s+\{\s*0,\s*0,\s*2,\s*0\s*\}')
+        self.assertIn('PSTR244, PLANE011, OFFS002, SUB422, PACK_P010_10LE', patch)
+        self.assertNotIn('PSTR244, PLANE011, OFFS001, SUB422, PACK_P010_10LE', patch)
+
+
 if __name__ == '__main__':
     unittest.main()
