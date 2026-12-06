@@ -283,6 +283,18 @@ class VendorFirmwareHandoffTests(unittest.TestCase):
         self.assertEqual((self.root / "vendorfw/apple/tpmtfw-j700.bin").read_bytes(), b"trackpad")
         self.assertFalse((self.root / "run/.aurora-vendorfw.cpio").exists())
 
+    def test_signed_boot_takes_either_esp_property_name(self):
+        # LEGACY-ASAHI(2027-02-28): aura before the rename writes only asahi,efi-system-partition
+        # (setUp); aurora,efi-system-partition alone works too; neither loads nothing.
+        chosen = self.root / "proc/device-tree/chosen"
+        (chosen / "asahi,efi-system-partition").unlink()
+        stderr = self.boot(f"quiet aurora.vendorfw={self.digest}")
+        self.assertIn(b"no aurora,efi-system-partition", stderr)
+        self.assertEqual(self.firmware(), [])
+        (chosen / "aurora,efi-system-partition").write_bytes(b"uuid\0")
+        self.boot(f"quiet aurora.vendorfw={self.digest}")
+        self.assertEqual(self.firmware(), ["apple/tpmtfw-j700.bin"])
+
     def test_signed_boot_refuses_a_changed_archive(self):
         self.make_archive({"vendorfw/apple/tpmtfw-j700.bin": b"changed", "etc/initrd-release": b"changed"})
         stderr = self.boot(f"aurora.vendorfw={self.digest}")

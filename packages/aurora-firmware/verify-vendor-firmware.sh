@@ -43,8 +43,10 @@ aurora_verify_vendorfw() (
         return 0
     fi
 
-    if [ ! -e "$root/proc/device-tree/chosen/asahi,efi-system-partition" ]; then
-        info ":: Aurora: no asahi,efi-system-partition; vendor firmware will not be loaded"
+    # LEGACY-ASAHI(2027-02-28): aura before the rename writes only asahi,efi-system-partition.
+    if [ ! -e "$root/proc/device-tree/chosen/aurora,efi-system-partition" ] &&
+        [ ! -e "$root/proc/device-tree/chosen/asahi,efi-system-partition" ]; then
+        info ":: Aurora: no aurora,efi-system-partition; vendor firmware will not be loaded"
         return 0
     fi
     modprobe apple-mailbox
