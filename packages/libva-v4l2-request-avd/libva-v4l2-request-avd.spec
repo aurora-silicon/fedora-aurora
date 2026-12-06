@@ -1,11 +1,11 @@
-%global commit 4f60c51f7841dd74bb61c94a4ad31e630bbdab01
+%global commit 4781759f430c2ee523b9395ce697743793bd78f9
 Name: libva-v4l2-request-avd
 Version: 1.3.r11
-Release: 2%{?dist}.aurora
+Release: 3%{?dist}.aurora
 Summary: VA-API driver for the AVD V4L2 Request decoder
 License: GPL-3.0-or-later
-URL: https://github.com/omacom/libva-v4l2_request
-Source0: https://codeload.github.com/omacom/libva-v4l2_request/tar.gz/%{commit}#/%{name}-%{commit}.tar.gz
+URL: https://github.com/aurora-silicon/libva-v4l2_request
+Source0: https://codeload.github.com/aurora-silicon/libva-v4l2_request/tar.gz/%{commit}#/%{name}-%{commit}.tar.gz
 Patch0: 0001-offline-test-portability.patch
 ExclusiveArch: aarch64
 BuildRequires: gcc meson ninja-build pkgconf-pkg-config python3 libtsan
@@ -20,7 +20,7 @@ Conflicts: libva-v4l2-request
 
 %description
 VA-API decode driver for stateless V4L2 Request API devices, pinned to the
-public AVD fixes branch. The package installs the explicit v4l2_request driver
+AVD fixes branch of Aurora's fork, aurora-silicon/libva-v4l2_request. The package installs the explicit v4l2_request driver
 and an automatic render-node alias; it does not install firmware, browser
 preferences, environment overrides, or sandbox exceptions.
 
@@ -52,6 +52,11 @@ ln -s v4l2_request_drv_video.so \
 %{_libdir}/dri/aurora_drv_video.so
 
 %changelog
+* Sun Dec 06 2026 Ryan Murray <ryan@aurorasilicon.org> - 1.3.r11-3.aurora
+- Build from aurora-silicon/libva-v4l2_request avd-fixes 4781759f instead of
+  omacom 4f60c51f: the fork adds the AV1 10-bit sequence probe for backing
+  size (aurora-silicon/libva-v4l2_request#5). alarm-aurora#568.
+
 * Mon Nov 23 2026 Ryan Murray <ryan@aurorasilicon.org> - 1.3.r11-2.aurora
 - Replace Fedora's libva-v4l2-request (Provides, Obsoletes, Conflicts): both
   packages own the v4l2_request_drv_video.so driver, so installing it
