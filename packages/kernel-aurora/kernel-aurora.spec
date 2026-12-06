@@ -166,16 +166,22 @@ fi
 %posttrans -n aurora-userpages
 # The kernel offers 4K userspace pages without an argument now. Earlier
 # packages added user4k=on to every boot entry; take it out once. An owner's
-# user4k=off stays. The state file is written only once no entry carries the
-# argument, so a failed removal is tried again by the next update.
+# user4k=off stays. The state file is written only after a checked read of
+# every boot entry shows the argument gone from them and from
+# /etc/kernel/cmdline, so a failed read or removal is retried next update.
 removed=/var/lib/aurora/user4k-arg-removed
-if [ ! -e $removed ]; then
-  settled=1
-  if { [ -f /etc/kernel/cmdline ] && grep -qE '(^|[[:space:]])user4k=on([[:space:]]|$)' /etc/kernel/cmdline; } ||
-     grubby --info=ALL 2>/dev/null | grep -E '^args=' | grep -qE '[[:space:]"]user4k=on([[:space:]"]|$)'; then
-    grubby --update-kernel=ALL --remove-args=user4k=on || settled=0
+cmdline=/etc/kernel/cmdline
+carries() { grep -qE '(^|[[:space:]"])user4k=on([[:space:]"]|$)'; }
+if [ ! -e $removed ] && entries=$(grubby --info=ALL 2>/dev/null); then
+  present() {
+    { [ -f $cmdline ] && carries < $cmdline; } ||
+      echo "$entries" | grep -E '^args=' | carries
+  }
+  if present; then
+    grubby --update-kernel=ALL --remove-args=user4k=on || :
+    entries=$(grubby --info=ALL 2>/dev/null) || entries='args="user4k=on"'
   fi
-  if [ $settled = 1 ]; then
+  if ! present; then
     mkdir -p "$(dirname $removed)" && touch $removed || :
   fi
 fi
