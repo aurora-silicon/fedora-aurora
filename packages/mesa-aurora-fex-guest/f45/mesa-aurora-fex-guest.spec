@@ -11,7 +11,7 @@
 #            --define 'host_release 0.12.aurora.borealis.<12-hex>%%{?dist}' ...
 # Both lines provide mesa-dri-drivers and mesa-vulkan-drivers at their own
 # version-release, which is what this package requires.
-%{!?commit:%global commit 107fe1fd4d07d81c904c03e9fa741bdd270cc715}
+%{!?commit:%global commit 99871be63cf16160bf4a0627be840eafa1359b27}
 %{!?host_version:%global host_version 26.3.0}
 %{!?host_release:%global host_release 41%{?dist}.aurora}
 %{!?host_epoch:%global host_epoch 1}

@@ -1,4 +1,4 @@
-%global commit 107fe1fd4d07d81c904c03e9fa741bdd270cc715
+%global commit 99871be63cf16160bf4a0627be840eafa1359b27
 %global mesa_libclc_version 22.1.8.3
 %global debug_package %{nil}
 Name: mesa-aurora
@@ -244,8 +244,9 @@ strings %{buildroot}%{_libdir}/libvulkan_asahi.so | grep -F "Mesa " | grep -F "(
 
 %changelog
 * Mon Dec 07 2026 Ryan Murray <ryan@aurorasilicon.org> - 1:26.3.0-41
-- Track aurora-silicon/mesa aurora-wip at 107fe1fd4.
+- Track aurora-silicon/mesa aurora-wip at 99871be63.
 - M3/M4 compute fix (#1974, mesa#1964) and queue tests that work with LTO (#1975).
+- M5 compute occupancy fix (#1999, mesa#1984) and 64-bit M5 BLAS addresses in 32-bit builds (#1986).
 - M1/M2 AGX2 performance (#1655, #1665, #1668), M3/M4 (#1660-#1673, #1685, #1686), M5 Pro/Max RT and OpenCL (#1658, #1659).
 
 * Fri Dec 04 2026 Aurora Silicon <hey@djdev.me> - 1:26.3.0-40
