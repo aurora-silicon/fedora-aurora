@@ -19,7 +19,7 @@
 
 Name:          mutter
 Version:       50.6
-Release:       8%{?dist}.aurora
+Release:       9%{?dist}.aurora
 Summary:       Window and compositing manager based on Clutter
 
 # Automatically converted from old format: GPLv2+ - review is highly recommended.
@@ -50,6 +50,9 @@ Patch:         0006-drm-lease-ignore-outputs-without-a-monitor.patch
 
 # Aurora: backport upstream mutter 51 CRTC CTM Night Light fallback for outputs without GAMMA_LUT
 Patch:         0007-color-device-Fall-back-to-CTM-for-Night-Light.patch
+
+# Aurora: an eGPU behind the SoC's platform PCIe bridge is not integrated, linux#4736
+Patch:         0008-backends-udev-Don-t-treat-PCI-GPUs-behind-a-platform-bridge-as-integrated.patch
 
 
 BuildRequires: cvt
@@ -235,6 +238,10 @@ Viewer for nested mutter instances.
 %{_libexecdir}/mutter-devkit
 
 %changelog
+* Mon Dec 07 2026 Ryan Murray <ryan@aurorasilicon.org> - 50.6-9.aurora
+- Do not treat a PCI GPU behind the SoC's platform PCIe controller (an eGPU)
+  as the integrated GPU when choosing the primary GPU.
+
 * Wed Dec 02 2026 Ryan Murray <ryan@aurorasilicon.org> - 50.6-8.aurora
 - Backport upstream mutter 51 CRTC CTM Night Light fallback so outputs without
   GAMMA_LUT report NightLightSupported=true and apply Night Light / ambient
