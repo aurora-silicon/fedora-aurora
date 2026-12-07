@@ -1,6 +1,6 @@
-From e16c3e6e3c53df8689194df777ab5b45a333a606 Mon Sep 17 00:00:00 2001
+From 23f2e6bd784b0e0096ef5514e5ef9e9d950ef9f5 Mon Sep 17 00:00:00 2001
 From: Ryan Murray <ryan@aurorasilicon.org>
-Date: Mon, 7 Dec 2026 08:25:02 +1100
+Date: Tue, 8 Dec 2026 01:49:35 +1100
 Subject: [PATCH] v4l2videoenc: offset DTS and set min_pts when B-frames are
  active
 
@@ -19,26 +19,34 @@ min_pts once to 1000 hours (matching x264enc and vah264enc) so
 mid-segment caps changes never reset GstVideoEncoder's time_adjustment.
 In set_format(), query the active B-frame count (ignoring H.264
 baseline/constrained-baseline where B-frames are forbidden) and maintain
-a per-frame DTS queue pre-seeded with max_reorder_frames slots bounded
-below by last_dts so DTS stays strictly monotonic and <= PTS across
-both initial frames and mid-segment caps changes (including VFR).
+per-segment DTS queues keyed by system_frame_number.
+
+Within the same TIME segment, a caps change preserves last_dts across
+reconfiguration so seeded DTS values stay monotonic and <= PTS (including
+for VFR streams). On a real TIME GST_EVENT_SEGMENT boundary in
+sink_event(), drain any active encoding task (restarting the V4L2
+encoder cleanly via V4L2_ENC_CMD_START or buffer-pool deactivation when
+caps do not change) and reset the DTS reorder state and last_dts so a
+new segment restarting timestamps never clamps against the prior
+segment's last_dts and in-flight B-frames from the prior segment never
+cross the segment boundary.
 
 Also shift serialized GST_EVENT_GAP timestamps by the active
-time_adjustment (both for GAP events arriving before the first buffer
-via frame->events and for subsequent GAP events in sink_event) so GAP
-events stay in the same output TIME segment as shifted buffers.
+time_adjustment (both for GAP events arriving before the first shifted
+buffer via frame->events and for subsequent GAP events in sink_event) so
+GAP events stay in the same output TIME segment as shifted buffers.
 
 Signed-off-by: Ryan Murray <ryan@aurorasilicon.org>
 ---
- sys/v4l2/gstv4l2videoenc.c | 264 ++++++++++++++++++++++++++++++++++++-
- sys/v4l2/gstv4l2videoenc.h |   9 ++
- 2 files changed, 272 insertions(+), 1 deletion(-)
+ sys/v4l2/gstv4l2videoenc.c | 401 ++++++++++++++++++++++++++++++++++++-
+ sys/v4l2/gstv4l2videoenc.h |  10 +
+ 2 files changed, 410 insertions(+), 1 deletion(-)
 
 diff --git a/sys/v4l2/gstv4l2videoenc.c b/sys/v4l2/gstv4l2videoenc.c
-index 3587caf..fca2601 100644
+index 3587caf..732155a 100644
 --- a/sys/v4l2/gstv4l2videoenc.c
 +++ b/sys/v4l2/gstv4l2videoenc.c
-@@ -189,6 +189,175 @@ gst_v4l2_video_enc_close (GstVideoEncoder * encoder)
+@@ -189,6 +189,271 @@ gst_v4l2_video_enc_close (GstVideoEncoder * encoder)
    return TRUE;
  }
  
@@ -80,17 +88,45 @@ index 3587caf..fca2601 100644
 +  return event;
 +}
 +
++typedef struct
++{
++  guint32 first_frame_num;
++  guint pending_frames;
++  GArray *dts_queue;
++} GstV4l2EncDtsSegment;
++
++typedef struct
++{
++  gboolean pushed;
++  gboolean created_segment;
++  gboolean consumed_segment_reset;
++} GstV4l2EncDtsPushState;
++
++static void
++gst_v4l2_enc_dts_segment_free (gpointer data)
++{
++  GstV4l2EncDtsSegment *seg = data;
++
++  if (!seg)
++    return;
++  if (seg->dts_queue)
++    g_array_unref (seg->dts_queue);
++  g_free (seg);
++}
++
 +static void
 +gst_v4l2_video_enc_reset_dts (GstV4l2VideoEnc * self, gboolean reset_segment)
 +{
 +  GST_OBJECT_LOCK (self);
-+  if (self->dts_queue)
-+    g_array_set_size (self->dts_queue, 0);
++  g_queue_clear_full (&self->dts_segments, gst_v4l2_enc_dts_segment_free);
 +  self->dts_initialized = FALSE;
++  if (reset_segment || self->pending_segment_reset) {
++    self->last_dts = GST_CLOCK_TIME_NONE;
++    self->pending_segment_reset = FALSE;
++  }
 +  if (reset_segment) {
 +    self->have_pts_offset = FALSE;
 +    self->pts_offset = 0;
-+    self->last_dts = GST_CLOCK_TIME_NONE;
 +  }
 +  GST_OBJECT_UNLOCK (self);
 +}
@@ -128,17 +164,33 @@ index 3587caf..fca2601 100644
 +  return (guint) ctrl.value;
 +}
 +
-+static gboolean
-+gst_v4l2_video_enc_push_dts (GstV4l2VideoEnc * self, GstVideoCodecFrame * frame)
++static void
++gst_v4l2_video_enc_push_dts (GstV4l2VideoEnc * self, GstVideoCodecFrame * frame,
++    GstV4l2EncDtsPushState * state)
 +{
 +  GstClockTime pts = frame->pts;
-+  gboolean initialized_now = FALSE;
++
++  state->pushed = FALSE;
++  state->created_segment = FALSE;
++  state->consumed_segment_reset = FALSE;
 +
 +  GST_OBJECT_LOCK (self);
-+  if (self->max_reorder_frames > 0 && self->dts_queue) {
-+    if (!self->dts_initialized) {
++  if (self->max_reorder_frames > 0) {
++    GstV4l2EncDtsSegment *seg = g_queue_peek_tail (&self->dts_segments);
++    gboolean start_new_segment = self->pending_segment_reset ||
++        !self->dts_initialized || seg == NULL;
++
++    if (start_new_segment) {
 +      GstClockTime dts_diff = 0;
++      GstClockTime clamp_last_dts;
 +      guint i;
++
++      if (self->pending_segment_reset) {
++        self->last_dts = GST_CLOCK_TIME_NONE;
++        self->pending_segment_reset = FALSE;
++        state->consumed_segment_reset = TRUE;
++      }
++      clamp_last_dts = self->last_dts;
 +
 +      if (GST_CLOCK_TIME_IS_VALID (frame->duration))
 +        dts_diff = frame->duration;
@@ -147,18 +199,23 @@ index 3587caf..fca2601 100644
 +      if (!dts_diff)
 +        dts_diff = gst_util_uint64_scale_int (GST_SECOND, 1, 25);
 +
-+      /* Across a mid-segment caps change, keep seeded DTS >= last_dts so DTS
-+       * never steps backwards when resuming in the same TIME segment. */
++      /* Across a mid-segment caps change (no SEGMENT boundary), keep seeded
++       * DTS >= last_dts so DTS never steps backwards in the same segment. */
 +      if (GST_CLOCK_TIME_IS_VALID (pts) &&
-+          GST_CLOCK_TIME_IS_VALID (self->last_dts)) {
-+        if (pts > self->last_dts) {
++          GST_CLOCK_TIME_IS_VALID (clamp_last_dts)) {
++        if (pts > clamp_last_dts) {
 +          GstClockTime avail =
-+              (pts - self->last_dts) / (self->max_reorder_frames + 1);
++              (pts - clamp_last_dts) / (self->max_reorder_frames + 1);
 +          dts_diff = MIN (dts_diff, avail);
 +        } else {
 +          dts_diff = 0;
 +        }
 +      }
++
++      seg = g_new0 (GstV4l2EncDtsSegment, 1);
++      seg->first_frame_num = frame->system_frame_number;
++      seg->dts_queue = g_array_sized_new (FALSE, FALSE, sizeof (GstClockTime),
++          self->max_reorder_frames + 4);
 +
 +      for (i = self->max_reorder_frames; i > 0; i--) {
 +        GstClockTime dts;
@@ -166,31 +223,68 @@ index 3587caf..fca2601 100644
 +        if (GST_CLOCK_TIME_IS_VALID (pts)) {
 +          GstClockTime offset = dts_diff * i;
 +          dts = pts >= offset ? pts - offset : 0;
-+          if (GST_CLOCK_TIME_IS_VALID (self->last_dts) && dts < self->last_dts)
-+            dts = self->last_dts;
++          if (GST_CLOCK_TIME_IS_VALID (clamp_last_dts) && dts < clamp_last_dts)
++            dts = clamp_last_dts;
 +        } else {
 +          dts = GST_CLOCK_TIME_NONE;
 +        }
-+        g_array_append_val (self->dts_queue, dts);
++        g_array_append_val (seg->dts_queue, dts);
 +      }
++
++      g_queue_push_tail (&self->dts_segments, seg);
 +      self->dts_initialized = TRUE;
-+      initialized_now = TRUE;
++      state->created_segment = TRUE;
 +    }
-+    g_array_append_val (self->dts_queue, pts);
++
++    g_array_append_val (seg->dts_queue, pts);
++    seg->pending_frames++;
++    state->pushed = TRUE;
++  } else if (self->pending_segment_reset) {
++    self->last_dts = GST_CLOCK_TIME_NONE;
++    self->pending_segment_reset = FALSE;
++    state->consumed_segment_reset = TRUE;
 +  }
 +  GST_OBJECT_UNLOCK (self);
-+  return initialized_now;
 +}
 +
 +static GstClockTime
-+gst_v4l2_video_enc_pop_dts (GstV4l2VideoEnc * self)
++gst_v4l2_video_enc_pop_dts (GstV4l2VideoEnc * self, guint32 frame_num,
++    GstClockTime pts, gboolean update_last_dts)
 +{
 +  GstClockTime dts = GST_CLOCK_TIME_NONE;
++  GList *l;
 +
 +  GST_OBJECT_LOCK (self);
-+  if (self->dts_queue && self->dts_queue->len > 0) {
-+    dts = g_array_index (self->dts_queue, GstClockTime, 0);
-+    g_array_remove_index (self->dts_queue, 0);
++  for (l = self->dts_segments.tail; l; l = l->prev) {
++    GstV4l2EncDtsSegment *seg = l->data;
++
++    if ((gint32) (frame_num - seg->first_frame_num) >= 0) {
++      gboolean is_current = (l == self->dts_segments.tail &&
++          !self->pending_segment_reset);
++
++      if (seg->dts_queue && seg->dts_queue->len > 0) {
++        dts = g_array_index (seg->dts_queue, GstClockTime, 0);
++        g_array_remove_index (seg->dts_queue, 0);
++      }
++      if (GST_CLOCK_TIME_IS_VALID (dts) &&
++          GST_CLOCK_TIME_IS_VALID (pts) && dts > pts)
++        dts = pts;
++
++      if (update_last_dts && is_current) {
++        if (GST_CLOCK_TIME_IS_VALID (dts))
++          self->last_dts = dts;
++        else if (GST_CLOCK_TIME_IS_VALID (pts))
++          self->last_dts = pts;
++      }
++
++      if (seg->pending_frames > 0)
++        seg->pending_frames--;
++      if (l != self->dts_segments.tail && seg->pending_frames == 0) {
++        g_queue_delete_link (&self->dts_segments, l);
++        gst_v4l2_enc_dts_segment_free (seg);
++      }
++      break;
++    }
 +  }
 +  GST_OBJECT_UNLOCK (self);
 +  return dts;
@@ -198,23 +292,33 @@ index 3587caf..fca2601 100644
 +
 +static void
 +gst_v4l2_video_enc_undo_push_dts (GstV4l2VideoEnc * self,
-+    gboolean initialized_now)
++    const GstV4l2EncDtsPushState * state)
 +{
 +  GST_OBJECT_LOCK (self);
-+  if (self->dts_queue && self->dts_queue->len > 0) {
-+    g_array_set_size (self->dts_queue, self->dts_queue->len - 1);
-+    if (initialized_now && self->dts_queue->len == self->max_reorder_frames) {
-+      g_array_set_size (self->dts_queue, 0);
-+      self->dts_initialized = FALSE;
++  if (state->pushed && !g_queue_is_empty (&self->dts_segments)) {
++    GstV4l2EncDtsSegment *seg = g_queue_peek_tail (&self->dts_segments);
++
++    if (state->created_segment && seg->pending_frames <= 1) {
++      g_queue_pop_tail (&self->dts_segments);
++      gst_v4l2_enc_dts_segment_free (seg);
++      if (g_queue_is_empty (&self->dts_segments))
++        self->dts_initialized = FALSE;
++    } else {
++      if (seg->dts_queue && seg->dts_queue->len > 0)
++        g_array_set_size (seg->dts_queue, seg->dts_queue->len - 1);
++      if (seg->pending_frames > 0)
++        seg->pending_frames--;
 +    }
 +  }
++  if (state->consumed_segment_reset)
++    self->pending_segment_reset = TRUE;
 +  GST_OBJECT_UNLOCK (self);
 +}
 +
  static gboolean
  gst_v4l2_video_enc_start (GstVideoEncoder * encoder)
  {
-@@ -196,6 +365,17 @@ gst_v4l2_video_enc_start (GstVideoEncoder * encoder)
+@@ -196,6 +461,17 @@ gst_v4l2_video_enc_start (GstVideoEncoder * encoder)
  
    GST_DEBUG_OBJECT (self, "Starting");
  
@@ -232,7 +336,7 @@ index 3587caf..fca2601 100644
    gst_v4l2_object_unlock (self->v4l2output);
    g_atomic_int_set (&self->active, TRUE);
    self->output_flow = GST_FLOW_OK;
-@@ -226,6 +406,10 @@ gst_v4l2_video_enc_stop (GstVideoEncoder * encoder)
+@@ -226,6 +502,10 @@ gst_v4l2_video_enc_stop (GstVideoEncoder * encoder)
    gst_v4l2_object_stop (self->v4l2output);
    gst_v4l2_object_stop (self->v4l2capture);
  
@@ -243,7 +347,7 @@ index 3587caf..fca2601 100644
    if (self->input_state) {
      gst_video_codec_state_unref (self->input_state);
      self->input_state = NULL;
-@@ -317,6 +501,7 @@ gst_v4l2_video_enc_flush (GstVideoEncoder * encoder)
+@@ -317,6 +597,7 @@ gst_v4l2_video_enc_flush (GstVideoEncoder * encoder)
    GST_DEBUG_OBJECT (self, "Flushing");
  
    self->output_flow = GST_FLOW_OK;
@@ -251,7 +355,7 @@ index 3587caf..fca2601 100644
  
    gst_v4l2_object_unlock_stop (self->v4l2output);
    gst_v4l2_object_unlock_stop (self->v4l2capture);
-@@ -343,7 +528,10 @@ gst_v4l2_video_enc_set_format (GstVideoEncoder * encoder,
+@@ -343,7 +624,10 @@ gst_v4l2_video_enc_set_format (GstVideoEncoder * encoder,
      }
  
      gst_v4l2_video_enc_finish (encoder);
@@ -263,7 +367,7 @@ index 3587caf..fca2601 100644
  
      gst_v4l2_object_stop (self->v4l2output);
      gst_v4l2_object_stop (self->v4l2capture);
-@@ -368,6 +556,14 @@ gst_v4l2_video_enc_set_format (GstVideoEncoder * encoder,
+@@ -368,6 +652,14 @@ gst_v4l2_video_enc_set_format (GstVideoEncoder * encoder,
    /* best effort */
    gst_v4l2_object_setup_padding (self->v4l2output);
  
@@ -278,38 +382,37 @@ index 3587caf..fca2601 100644
    self->input_state = gst_video_codec_state_ref (state);
  
    GST_DEBUG_OBJECT (self, "output caps: %" GST_PTR_FORMAT, state->caps);
-@@ -695,6 +891,8 @@ gst_v4l2_video_enc_loop (GstVideoEncoder * encoder)
+@@ -695,6 +987,9 @@ gst_v4l2_video_enc_loop (GstVideoEncoder * encoder)
      while ((oldest_frame = gst_video_encoder_get_oldest_frame (encoder)) &&
          check_system_frame_number_too_old (frame->system_frame_number,
              oldest_frame->system_frame_number)) {
 +      if (self->max_reorder_frames > 0)
-+        gst_v4l2_video_enc_pop_dts (self);
++        gst_v4l2_video_enc_pop_dts (self, oldest_frame->system_frame_number,
++            GST_CLOCK_TIME_NONE, FALSE);
        gst_video_encoder_finish_frame (encoder, oldest_frame);
        oldest_frame = NULL;
  
-@@ -718,6 +916,21 @@ gst_v4l2_video_enc_loop (GstVideoEncoder * encoder)
+@@ -718,6 +1013,19 @@ gst_v4l2_video_enc_loop (GstVideoEncoder * encoder)
        GST_VIDEO_CODEC_FRAME_SET_SYNC_POINT (frame);
      frame->output_buffer = buffer;
      buffer = NULL;
 +    if (self->max_reorder_frames > 0) {
-+      GstClockTime dts = gst_v4l2_video_enc_pop_dts (self);
++      GstClockTime dts = gst_v4l2_video_enc_pop_dts (self,
++          frame->system_frame_number, frame->pts, TRUE);
 +
-+      if (GST_CLOCK_TIME_IS_VALID (dts)) {
-+        if (GST_CLOCK_TIME_IS_VALID (frame->pts) && dts > frame->pts)
-+          dts = frame->pts;
++      if (GST_CLOCK_TIME_IS_VALID (dts))
 +        frame->dts = dts;
-+      }
++    } else {
++      GST_OBJECT_LOCK (self);
++      if (!self->pending_segment_reset &&
++          GST_CLOCK_TIME_IS_VALID (frame->pts))
++        self->last_dts = frame->pts;
++      GST_OBJECT_UNLOCK (self);
 +    }
-+    GST_OBJECT_LOCK (self);
-+    if (GST_CLOCK_TIME_IS_VALID (frame->dts))
-+      self->last_dts = frame->dts;
-+    else if (GST_CLOCK_TIME_IS_VALID (frame->pts))
-+      self->last_dts = frame->pts;
-+    GST_OBJECT_UNLOCK (self);
      ret = gst_video_encoder_finish_frame (encoder, frame);
  
      if (ret != GST_FLOW_OK)
-@@ -835,6 +1048,36 @@ gst_v4l2_video_enc_handle_frame (GstVideoEncoder * encoder,
+@@ -835,6 +1143,38 @@ gst_v4l2_video_enc_handle_frame (GstVideoEncoder * encoder,
    }
  
    if (frame->input_buffer) {
@@ -328,9 +431,11 @@ index 3587caf..fca2601 100644
 +        if (GST_CLOCK_TIME_IS_VALID (frame->pts) &&
 +            GST_CLOCK_TIME_IS_VALID (in_pts) && frame->pts >= in_pts)
 +          offset = frame->pts - in_pts;
-+        self->pts_offset = offset;
-+        self->have_pts_offset = TRUE;
-+        first_offset = TRUE;
++        if (offset > 0) {
++          self->pts_offset = offset;
++          self->have_pts_offset = TRUE;
++          first_offset = TRUE;
++        }
 +      }
 +      GST_OBJECT_UNLOCK (self);
 +
@@ -346,32 +451,71 @@ index 3587caf..fca2601 100644
      /* Process force keyframe event if it was passed */
      if (GST_VIDEO_CODEC_FRAME_IS_FORCE_KEYFRAME (frame)) {
        struct v4l2_control ctrl = { V4L2_CID_MPEG_VIDEO_FORCE_KEY_FRAME, 1 };
-@@ -846,6 +1089,8 @@ gst_v4l2_video_enc_handle_frame (GstVideoEncoder * encoder,
+@@ -846,6 +1186,10 @@ gst_v4l2_video_enc_handle_frame (GstVideoEncoder * encoder,
                  g_strerror (errno), errno));
      }
  
-+    gboolean dts_init = gst_v4l2_video_enc_push_dts (self, frame);
++    GstV4l2EncDtsPushState dts_push;
++
++    gst_v4l2_video_enc_push_dts (self, frame, &dts_push);
 +
      GST_VIDEO_ENCODER_STREAM_UNLOCK (encoder);
      GST_LOG_OBJECT (encoder, "Passing buffer with frame number %u",
          frame->system_frame_number);
-@@ -860,10 +1105,12 @@ gst_v4l2_video_enc_handle_frame (GstVideoEncoder * encoder,
+@@ -860,10 +1204,12 @@ gst_v4l2_video_enc_handle_frame (GstVideoEncoder * encoder,
      GST_VIDEO_ENCODER_STREAM_LOCK (encoder);
  
      if (ret == GST_FLOW_FLUSHING) {
-+      gst_v4l2_video_enc_undo_push_dts (self, dts_init);
++      gst_v4l2_video_enc_undo_push_dts (self, &dts_push);
        if (gst_pad_get_task_state (encoder->srcpad) != GST_TASK_STARTED)
          ret = self->output_flow;
        goto drop;
      } else if (ret != GST_FLOW_OK) {
-+      gst_v4l2_video_enc_undo_push_dts (self, dts_init);
++      gst_v4l2_video_enc_undo_push_dts (self, &dts_push);
        goto process_failed;
      }
    }
-@@ -1034,6 +1281,19 @@ gst_v4l2_video_enc_sink_event (GstVideoEncoder * encoder, GstEvent * event)
+@@ -1034,6 +1380,56 @@ gst_v4l2_video_enc_sink_event (GstVideoEncoder * encoder, GstEvent * event)
        gst_v4l2_object_unlock (self->v4l2output);
        gst_v4l2_object_unlock (self->v4l2capture);
        break;
++    case GST_EVENT_SEGMENT:
++    {
++      const GstSegment *segment = NULL;
++
++      gst_event_parse_segment (event, &segment);
++      if (segment && segment->format == GST_FORMAT_TIME) {
++        GST_VIDEO_ENCODER_STREAM_LOCK (encoder);
++        if (gst_pad_get_task_state (encoder->srcpad) == GST_TASK_STARTED) {
++          gst_v4l2_video_enc_finish (encoder);
++          self->output_flow = GST_FLOW_OK;
++          gst_v4l2_object_unlock_stop (self->v4l2output);
++          gst_v4l2_object_unlock_stop (self->v4l2capture);
++          if (!gst_v4l2_encoder_cmd (self->v4l2capture,
++                  V4L2_ENC_CMD_START, 0)) {
++            GstBufferPool *opool =
++                gst_v4l2_object_get_buffer_pool (self->v4l2output);
++            GstBufferPool *cpool =
++                gst_v4l2_object_get_buffer_pool (self->v4l2capture);
++
++            if (opool) {
++              gst_buffer_pool_set_active (opool, FALSE);
++              gst_object_unref (opool);
++            }
++            if (cpool) {
++              gst_buffer_pool_set_active (cpool, FALSE);
++              gst_object_unref (cpool);
++            }
++          }
++        }
++        GST_OBJECT_LOCK (self);
++        self->pending_segment_reset = TRUE;
++        GST_OBJECT_UNLOCK (self);
++        gst_v4l2_video_enc_reset_dts (self, FALSE);
++        GST_VIDEO_ENCODER_STREAM_UNLOCK (encoder);
++      }
++      break;
++    }
 +    case GST_EVENT_GAP:
 +      if (self->min_pts_set) {
 +        GstClockTime offset = 0;
@@ -388,27 +532,28 @@ index 3587caf..fca2601 100644
      default:
        break;
    }
-@@ -1083,6 +1343,7 @@ gst_v4l2_video_enc_finalize (GObject * object)
+@@ -1083,6 +1479,7 @@ gst_v4l2_video_enc_finalize (GObject * object)
  {
    GstV4l2VideoEnc *self = GST_V4L2_VIDEO_ENC (object);
  
-+  g_clear_pointer (&self->dts_queue, g_array_unref);
++  g_queue_clear_full (&self->dts_segments, gst_v4l2_enc_dts_segment_free);
    gst_v4l2_object_destroy (self->v4l2capture);
    gst_v4l2_object_destroy (self->v4l2output);
  
-@@ -1094,6 +1355,7 @@ static void
+@@ -1094,6 +1491,8 @@ static void
  gst_v4l2_video_enc_init (GstV4l2VideoEnc * self)
  {
    /* V4L2 object are created in subinstance_init */
-+  self->dts_queue = g_array_new (FALSE, FALSE, sizeof (GstClockTime));
++  g_queue_init (&self->dts_segments);
++  self->last_dts = GST_CLOCK_TIME_NONE;
  }
  
  static void
 diff --git a/sys/v4l2/gstv4l2videoenc.h b/sys/v4l2/gstv4l2videoenc.h
-index e06c528..2a4724b 100644
+index e06c528..364d89c 100644
 --- a/sys/v4l2/gstv4l2videoenc.h
 +++ b/sys/v4l2/gstv4l2videoenc.h
-@@ -65,6 +65,15 @@ struct _GstV4l2VideoEnc
+@@ -65,6 +65,16 @@ struct _GstV4l2VideoEnc
    gboolean active;
    GstFlowReturn output_flow;
  
@@ -417,9 +562,10 @@ index e06c528..2a4724b 100644
 +  gboolean min_pts_set;
 +  gboolean dts_initialized;
 +  gboolean have_pts_offset;
++  gboolean pending_segment_reset;
 +  GstClockTime pts_offset;
 +  GstClockTime last_dts;
-+  GArray *dts_queue;
++  GQueue dts_segments;
 +
  };
  
