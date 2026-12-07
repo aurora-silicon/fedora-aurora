@@ -3,7 +3,7 @@
 
 Name: aurora-platform
 Version: 44
-Release: 64%{?dist}
+Release: 65%{?dist}
 Summary: Aurora Apple Silicon hardware stack
 License: MIT
 URL: https://github.com/aurora-silicon/fedora-aurora
@@ -124,6 +124,7 @@ Requires: aurora-repos
 Requires: bolt
 Requires: tuned
 Requires: aurora-power-budget
+Requires: aurora-cec
 # Wake for network access (magic packet) follows the power adapter.
 Requires: ethtool iw
 Requires: python3
@@ -365,6 +366,9 @@ fi
 %endif
 
 %changelog
+* Tue Dec 08 2026 Ryan Murray <ryan@aurorasilicon.org> - 44-65
+- Require aurora-cec from aurora-platform-core for built-in HDMI-CEC support.
+
 * Mon Dec 07 2026 Ryan Murray <ryan@aurorasilicon.org> - 44-64
 - Recommend the AVD codec overlay (aurora-avd-codecs) wherever the AVD VA-API
   driver is installed.
