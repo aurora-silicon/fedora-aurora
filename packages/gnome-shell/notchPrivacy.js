@@ -32,7 +32,13 @@ function readCutouts() {
                 continue;
 
             try {
-                const [, bytes] = drm.get_child(name).get_child('cutout_geometry').load_contents(null);
+                const directory = drm.get_child(name);
+                if (directory.get_child('camera_above_active_area').query_exists(null)) {
+                    const id = connector[1];
+                    cutouts.set(id, cutouts.has(id) ? null : {edge: true});
+                    continue;
+                }
+                const [, bytes] = directory.get_child('cutout_geometry').load_contents(null);
                 const items = DECODER.decode(bytes).trim().split(/\s+/);
                 if (items.length !== 9 || items.some(item => !/^\d+$/.test(item)))
                     continue;
@@ -62,7 +68,14 @@ function readCutouts() {
     return cutouts;
 }
 
+function projectBar(monitorWidth) {
+    const width = monitorWidth * 0.14;
+    return {bar: true, x: (monitorWidth - width) / 2, y: 0, width, height: LINE_WIDTH};
+}
+
 export function projectCutout(cutout, monitorWidth, monitorHeight) {
+    if (cutout.edge)
+        return projectBar(monitorWidth);
     const scale = monitorWidth / cutout.panelWidth;
     const fullHeight = cutout.panelHeight * scale;
     const hiddenHeight = (cutout.panelHeight - cutout.notchRows) * scale;
@@ -71,15 +84,18 @@ export function projectCutout(cutout, monitorWidth, monitorHeight) {
     if (Math.abs(monitorHeight - (hidden ? hiddenHeight : fullHeight)) > 2)
         return null;
 
-    const x = cutout.x * scale;
-    const width = cutout.width * scale;
-    const y = hidden ? 0 : cutout.y * scale;
-    const height = hidden ? LINE_WIDTH : cutout.height * scale;
-    const topRadius = hidden ? 0 : cutout.topRadius * scale;
-    const bottomRadius = hidden
-        ? Math.min(cutout.bottomRadius * scale, height)
-        : cutout.bottomRadius * scale;
-    return {x, y, width, height, topRadius, bottomRadius, hidden, attached: cutout.y === 0};
+    if (hidden)
+        return projectBar(monitorWidth);
+
+    return {
+        x: cutout.x * scale,
+        y: cutout.y * scale,
+        width: cutout.width * scale,
+        height: cutout.height * scale,
+        topRadius: cutout.topRadius * scale,
+        bottomRadius: cutout.bottomRadius * scale,
+        attached: cutout.y === 0,
+    };
 }
 
 function outline(cr, shape) {
@@ -90,7 +106,7 @@ function outline(cr, shape) {
     const y1 = shape.y + shape.height + offset;
     const r1 = shape.bottomRadius + offset;
 
-    if (shape.hidden || shape.attached)
+    if (shape.attached)
         cr.moveTo(x0, y0);
     else
         cr.moveTo(x0, y0 + shape.topRadius + offset);
@@ -99,7 +115,7 @@ function outline(cr, shape) {
     cr.lineTo(x1 - r1, y1);
     cr.arcNegative(x1 - r1, y1 - r1, r1, Math.PI / 2, 0);
 
-    if (shape.hidden || shape.attached) {
+    if (shape.attached) {
         cr.lineTo(x1, y0);
         return;
     }
@@ -126,6 +142,44 @@ function drawOutline(cr, shape, colour) {
     cr.stroke();
 }
 
+function paintBar(cr, shape, state) {
+    const camera = state & CAMERA;
+    const hq = state & MIC_HQ;
+    const lq = state & MIC_LQ;
+    const colours = [];
+    if (hq)
+        colours.push(RED);
+    if (lq)
+        colours.push(ORANGE);
+    if (camera)
+        colours.push(GREEN);
+
+    const step = shape.width / colours.length;
+    const y = shape.y + LINE_WIDTH;
+    cr.pushGroup();
+    for (let i = 0; i < colours.length; i++) {
+        const x = shape.x + i * step;
+        const colour = colours[i];
+        for (let blur = GLOW_RADIUS; blur >= 1; blur--) {
+            const line = LINE_WIDTH + 2 * blur;
+            cr.rectangle(x, y - line / 2, step, line);
+            cr.setSourceRGBA(...colour, 0.13 * Math.exp(-(blur ** 2) / 14));
+            cr.fill();
+        }
+        cr.rectangle(x, y - LINE_WIDTH / 2, step, LINE_WIDTH);
+        cr.setSourceRGBA(...colour, 0.98);
+        cr.fill();
+    }
+
+    cr.popGroupToSource();
+    const taper = new Cairo.LinearGradient(shape.x, 0, shape.x + shape.width, 0);
+    taper.addColorStopRGBA(0, 0, 0, 0, 0);
+    taper.addColorStopRGBA(0.18, 0, 0, 0, 1);
+    taper.addColorStopRGBA(0.82, 0, 0, 0, 1);
+    taper.addColorStopRGBA(1, 0, 0, 0, 0);
+    cr.mask(taper);
+}
+
 function paintSegment(cr, shape, colour, left, top, right, bottom) {
     cr.save();
     cr.rectangle(left, top, right - left, bottom - top);
@@ -135,6 +189,13 @@ function paintSegment(cr, shape, colour, left, top, right, bottom) {
 }
 
 export function paintOutline(cr, width, height, shape, state) {
+    if (!state)
+        return;
+    if (shape.bar) {
+        paintBar(cr, shape, state);
+        return;
+    }
+
     const camera = state & CAMERA;
     const hq = state & MIC_HQ;
     const lq = state & MIC_LQ;
@@ -150,7 +211,7 @@ export function paintOutline(cr, width, height, shape, state) {
     } else if ((camera && (hq || lq)) || (hq && lq)) {
         paintSegment(cr, shape, hq ? RED : ORANGE, 0, 0, middle, height);
         paintSegment(cr, shape, camera ? GREEN : ORANGE, middle, 0, width, height);
-    } else if (state) {
+    } else {
         drawOutline(cr, shape, camera ? GREEN : hq ? RED : ORANGE);
     }
 }
