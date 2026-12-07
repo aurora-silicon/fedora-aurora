@@ -24,7 +24,7 @@ class FexOverlayTests(unittest.TestCase):
 printf '%s\\n' "$*" >> "$TEST_ROOT/log"
 case "$*" in
   *is-active*) test -e "$TEST_ROOT/active" ;;
-  stop*) test "$STOP_FAILS" = no || exit 1; rm -f "$TEST_ROOT/active" "$TEST_ROOT/mounted" ;;
+  stop*|"--no-warn stop"*) test "$STOP_FAILS" = no || exit 1; rm -f "$TEST_ROOT/active" "$TEST_ROOT/mounted" ;;
   start*) test "$START_FAILS" = no || exit 1; touch "$TEST_ROOT/active" ;;
   *) exit 0 ;;
 esac

@@ -505,8 +505,10 @@ class Recipes(unittest.TestCase):
         post = spec.split('%post\n', 1)[1].split('\n%preun', 1)[0]
         self.assertIn('\nfi\n%systemd_post aurora-kernel-install-repair.service', post)
         posttrans = spec.split('%posttrans\n', 1)[1].split('\n%transfiletriggerin', 1)[0]
-        for booted, call in ((True, 'systemctl --no-block start aurora-kernel-install-repair.service'),
-                             (False, 'kernel-install-repair')):
+        # Under systemd, reload first: systemd's own reload runs after every %posttrans.
+        for booted, calls in ((True, ['systemctl daemon-reload',
+                                      'systemctl --no-block start aurora-kernel-install-repair.service']),
+                              (False, ['kernel-install-repair'])):
             with self.subTest(booted=booted), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary)
                 (root / 'bin').mkdir()
@@ -524,7 +526,7 @@ class Recipes(unittest.TestCase):
                 result = subprocess.run(['sh', '-ec', script], capture_output=True, text=True,
                                         env=dict(os.environ, PATH=f'{root / "bin"}:{os.environ["PATH"]}'))
                 self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual([line.strip() for line in log.read_text().splitlines()], [call])
+                self.assertEqual([line.strip() for line in log.read_text().splitlines()], calls)
                 self.assertTrue((root / 'state/repair-pending').exists())
 
     def test_allow_downgrade_flag_forwards_to_helper_and_rejects_mode_flags(self):
