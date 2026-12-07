@@ -34,9 +34,10 @@ OURS = (
     'wayland-shm-texture2d.patch',
     'wgpu-borealis-adapter.patch',
     'sanitize-agx-renderer.patch',
+    'v4l2m2m-hw-encode.patch',
 )
 SKIP = {'.git', '.gitignore', 'sources'} | set(FETCHED)
-AURORA_RELEASE = '.aurora5'
+AURORA_RELEASE = '.aurora6'
 CHANGELOG = """\
 * {date} Aurora Silicon <hey@djdev.me> - {evr}
 - Rebuild of Fedora's firefox-{version}-{release}.
@@ -53,6 +54,9 @@ CHANGELOG = """\
   enable dom.webgpu.enabled by default for hardware WebGPU on Apple Silicon.
 - Recognize Mesa's "AGX" GL_RENDERER prefix in WebGL SanitizeRenderer to
   eliminate GraphicsCriticalError annotations on every WebGL page.
+- Enable V4L2 M2M hardware H.264/HEVC encoding (NV12, duration map, and AnnexB
+  keyframe extradata) in RDD when a V4L2 M2M encoder is present, and enable
+  media.use-remote-encoder.video.platform by default.
 - Build aarch64 with clang, lld, ThinLTO and mozjemalloc, as Mozilla builds
   its Linux aarch64 release (no PGO: it does not fit the native builder).
 
@@ -118,7 +122,9 @@ def edit_spec(text, commit, date):
             '\n# Aurora: admit Borealis (VK_DRIVER_ID_AURORA_BOREALIS = 35) in wgpu-hal for WebGPU\n'
             'Patch902:       wgpu-borealis-adapter.patch'
             '\n# Aurora: recognize Mesa AGX GL_RENDERER in WebGL SanitizeRenderer\n'
-            'Patch903:       sanitize-agx-renderer.patch' + text[end:])
+            'Patch903:       sanitize-agx-renderer.patch'
+            '\n# Aurora: enable V4L2 M2M hardware H.264/HEVC encoding in RDD\n'
+            'Patch904:       v4l2m2m-hw-encode.patch' + text[end:])
     text = once(
         text,
         r'^rm -f \.mozconfig$',
@@ -126,6 +132,7 @@ def edit_spec(text, commit, date):
         '%patch -P901 -p1 -b .wayland-shm-texture2d\n'
         '%patch -P902 -p1 -b .wgpu-borealis-adapter\n'
         '%patch -P903 -p1 -b .sanitize-agx-renderer\n'
+        '%patch -P904 -p1 -b .v4l2m2m-hw-encode\n'
         'python3 -c \'import hashlib,json,pathlib; '
         'p=pathlib.Path("third_party/rust/wgpu-hal/.cargo-checksum.json"); '
         'd=json.loads(p.read_text()); '
@@ -140,8 +147,10 @@ def edit_spec(text, commit, date):
         r'^cp %\{SOURCE12\} %\{buildroot\}%\{mozappdir\}/browser/defaults/preferences$',
         'cp %{SOURCE12} %{buildroot}%{mozappdir}/browser/defaults/preferences\n'
         'echo \'pref("dom.webgpu.enabled", true);\' >> '
+        '%{buildroot}%{mozappdir}/browser/defaults/preferences/firefox-redhat-default-prefs.js\n'
+        'echo \'pref("media.use-remote-encoder.video.platform", true);\' >> '
         '%{buildroot}%{mozappdir}/browser/defaults/preferences/firefox-redhat-default-prefs.js',
-        'default WebGPU pref',
+        'default WebGPU and remote hardware encoder prefs',
     )
     head, marker, history = text.partition('\n%changelog\n')
     if not marker:
