@@ -44,7 +44,7 @@ PACKAGES = {
         # Flatpak apps load GL and Vulkan from the runtime's GL extension, not
         # the host: without GL.aurora they run Flathub's GL.default Mesa.
         "aurora-flatpak-gl",
-        "aurora-firmware", "avd-fw", "libva-v4l2-request-avd", "upower", "alsa-ucm-conf-aurora", "aurora-audio",
+        "aurora-firmware", "avd-fw", "libva-v4l2-request-avd", "libavcodec-freeworld", "upower", "alsa-ucm-conf-aurora", "aurora-audio",
         # The only speaker stack (aurora-audio and aurora-platform require it too).
         "speakerguardd-v2", "aurora-speaker-upgrade",
         # Fedora's SSH server, on every profile; aurora-release presets it off.
@@ -89,9 +89,6 @@ EXCLUDED = {
 # Quiet by default: the splash (desktops) or a clean console, with failures
 # still reported. systemd shows status only when a unit fails or stalls.
 QUIET_BOOT = ["quiet", "loglevel=3", "rd.udev.log_level=3", "systemd.show_status=auto"]
-# Per-process 4K userspace pages. aurora-userpages adds the same argument on
-# installed systems; an owner turns it off with user4k=off.
-USER_PAGES = ["user4k=on"]
 ESP_FSCK = '''
 # Check the ESP at boot (fsck pass 2), like Fedora's installer.
 gawk -i inplace '$2 == "/boot/efi" && $3 == "vfat" { if ($5 == "") $5 = 0; $6 = 2 } { print $0 }' /etc/fstab
@@ -202,7 +199,7 @@ def prepare(source, destination, profile, repository_url, key, fingerprint, lock
             if parent.tag == "type" and parent.get("image") == "oem":
                 parent.set("rootfs_label", "AURORA_ROOT")
                 arguments = parent.get("kernelcmdline", "").split()
-                extra = QUIET_BOOT + USER_PAGES
+                extra = QUIET_BOOT
                 arguments += [argument for argument in extra if argument not in arguments]
                 parent.set("kernelcmdline", " ".join(arguments))
             if parent.tag == "systemdisk":
@@ -241,8 +238,13 @@ def prepare(source, destination, profile, repository_url, key, fingerprint, lock
             node.set("from", "this://./repositories/aurora.xml")
     write_xml(tree, destination / "config.xml")
 
+    packages_by_component = PACKAGES.copy()
+    if lock["fedora_release"] == "45":
+        component = "components/desktop-environments.xml"
+        desktop_profile, desktop_packages = packages_by_component[component]
+        packages_by_component[component] = (desktop_profile, [*desktop_packages, "aurora-mpv-defaults"])
     for (name, (selected_profile, packages)), tag in [
-            *((item, "package") for item in PACKAGES.items()),
+            *((item, "package") for item in packages_by_component.items()),
             *((item, "ignore") for item in EXCLUDED.items())]:
         path = destination / name
         tree = ET.parse(path)
@@ -415,7 +417,7 @@ exit 0
                    "root_label": "AURORA_ROOT",
                    "root_subvolume": "root", "home_subvolume": "home",
                    "boot_manager": "grub2", "initramfs": "dracut"},
-        "packages": {name: packages for name, (_, packages) in PACKAGES.items()},
+        "packages": {name: packages for name, (_, packages) in packages_by_component.items()},
         "excluded_packages": {name: packages for name, (_, packages) in EXCLUDED.items()},
         "build_command": ["kiwi-ng", "--target-arch=aarch64", "--type=oem", f"--profile={PROFILES[profile]}",
                           "system", "build", "--description", str(destination.resolve()),

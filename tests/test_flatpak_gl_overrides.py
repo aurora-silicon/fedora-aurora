@@ -254,14 +254,19 @@ class OverrideCleanupTests(unittest.TestCase):
                 self.assert_retry()
 
     def enable(self, icd):
+        import json
         refs = self.root / 'repo/refs/heads/runtime/org.freedesktop.Platform.GL.aurora/aarch64'
         refs.mkdir(parents=True)
         (refs / '25.08').write_text('0' * 64 + '\n')
         (self.root / 'repo/objects').mkdir()
         if icd:
-            path = self.state / 'deploy/files/vulkan/icd.d' / icd
-            path.parent.mkdir(parents=True)
-            path.write_text('{}')
+            icd_dir = self.state / 'deploy/files/vulkan/icd.d'
+            icd_dir.mkdir(parents=True)
+            lib = 'libvulkan_aurora.so' if icd == 'aurora_icd.aarch64.json' else 'libvulkan_asahi.so'
+            (icd_dir / icd).write_text(json.dumps({'file_format_version': '1.0.0', 'ICD': {'library_path': lib}}))
+            if icd == 'aurora_icd.aarch64.json':
+                (icd_dir / 'asahi_icd.aarch64.json').write_text(
+                    json.dumps({'comment': 'Masked by org.freedesktop.Platform.GL.aurora'}) + '\n')
         result = subprocess.run(['bash', str(HELPER), 'enable'], env=self.env,
                                 capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -270,7 +275,7 @@ class OverrideCleanupTests(unittest.TestCase):
         return calls[0].split(' --env=')[1]
 
     def test_enable_names_the_renamed_driver_the_extension_ships(self):
-        self.assertEqual(self.enable('aurora_icd.aarch64.json'), CURRENT[0])
+        self.assertEqual(self.enable('aurora_icd.aarch64.json'), CURRENT[2])
 
     def test_enable_keeps_the_asahi_driver_name_for_older_mesa(self):
         self.assertEqual(self.enable('asahi_icd.aarch64.json'), CURRENT[1])

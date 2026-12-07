@@ -75,9 +75,10 @@ class PayloadValidationTests(unittest.TestCase):
             validator.validate_payload(self.root, COMMIT)
 
     def rename_to_aurora(self):
-        # The Mesa rename: libvulkan_aurora.so, aurora_icd, 00-borealis-defaults.
+        # The Mesa rename: libvulkan_aurora.so, aurora_icd + shadow mask, 00-borealis-defaults.
         (self.root / 'lib/libvulkan_asahi.so').rename(self.root / 'lib/libvulkan_aurora.so')
-        (self.root / 'vulkan/icd.d/asahi_icd.aarch64.json').unlink()
+        self.write('vulkan/icd.d/asahi_icd.aarch64.json',
+                   json.dumps({'comment': 'Masked by org.freedesktop.Platform.GL.aurora'}) + '\n')
         self.write('vulkan/icd.d/aurora_icd.aarch64.json', json.dumps(
             {'ICD': {'library_path': '/usr/lib/aarch64-linux-gnu/GL/aurora/lib/libvulkan_aurora.so'}}))
         (self.root / 'share/drirc.d/00-hk-defaults.conf').rename(
@@ -86,6 +87,12 @@ class PayloadValidationTests(unittest.TestCase):
     def test_renamed_vulkan_payload_is_accepted(self):
         self.rename_to_aurora()
         validator.validate_payload(self.root, COMMIT)
+
+    def test_renamed_vulkan_payload_without_shadow_mask_is_rejected(self):
+        self.rename_to_aurora()
+        (self.root / 'vulkan/icd.d/asahi_icd.aarch64.json').unlink()
+        with self.assertRaisesRegex(ValueError, 'shadow mask'):
+            validator.validate_payload(self.root, COMMIT)
 
     def test_renamed_driver_is_the_one_checked(self):
         self.rename_to_aurora()

@@ -48,6 +48,16 @@ def validate_payload(root, commit):
         path = root / (library if '/' in library else 'lib/' + library)
         if not path.is_file() or not path.resolve().is_relative_to(root):
             raise ValueError(f'{name}: library_path is absent from the payload')
+    if Path(icd).name == 'aurora_icd.aarch64.json':
+        mask_path = root / 'vulkan/icd.d/asahi_icd.aarch64.json'
+        if mask_path.is_symlink() or not mask_path.is_file():
+            raise ValueError('vulkan/icd.d/asahi_icd.aarch64.json: missing shadow mask for GL.default')
+        try:
+            mask_data = json.loads(mask_path.read_text())
+        except (OSError, ValueError) as exc:
+            raise ValueError('vulkan/icd.d/asahi_icd.aarch64.json: invalid shadow mask JSON') from exc
+        if not isinstance(mask_data, dict) or 'ICD' in mask_data or 'file_format_version' in mask_data:
+            raise ValueError('vulkan/icd.d/asahi_icd.aarch64.json: must shadow GL.default without defining an ICD')
     defaults = (root / drirc).read_text()
     if 'hk_report_honeykrisp_driver_id' not in defaults:
         raise ValueError('GL payload lacks the DXVK/vkd3d driver-ID defaults')

@@ -658,9 +658,10 @@ class SpecTests(unittest.TestCase):
                      'glvnd/egl_vendor.d/50_mesa.json', 'lib/dri']:
             self.assertIn('$gl/' + name, helper)
         # Either Vulkan driver name, by the file the installed extension ships.
-        self.assertIn('env_vk_aurora=$(vk_value aurora)', helper)
+        self.assertIn('env_vk_aurora="VK_DRIVER_FILES=$gl/vulkan/icd.d/aurora_icd.aarch64.json:$gl/vulkan/icd.d/asahi_icd.aarch64.json:', helper)
+        self.assertIn('env_vk_aurora_unmasked=$(vk_value aurora)', helper)
         self.assertIn('env_vk_asahi=$(vk_value asahi)', helper)
-        self.assertIn('/files/vulkan/icd.d/aurora_icd.aarch64.json', helper)
+        self.assertIn('aurora=$icd_dir/aurora_icd.aarch64.json', helper)
         self.assertIn('-Dvulkan-drivers=asahi,swrast', manifest)
         self.assertIn('mv ${FLATPAK_DEST}/share/vulkan/icd.d ${FLATPAK_DEST}/vulkan/icd.d', manifest)
         self.assertIn('mv ${FLATPAK_DEST}/share/glvnd/egl_vendor.d ${FLATPAK_DEST}/glvnd/egl_vendor.d', manifest)
@@ -1089,6 +1090,12 @@ class SpecTests(unittest.TestCase):
             for name, value in (dt or {}).items():
                 (tmp / 'dt' / name).parent.mkdir(parents=True, exist_ok=True)
                 (tmp / 'dt' / name).write_bytes(value)
+            # Kernel 1 has its initramfs in /boot, kernel 2 has no boot files yet.
+            for kver in ('7.3.0-1', '7.3.0-2'):
+                (tmp / 'modules' / kver).mkdir(parents=True)
+                (tmp / 'modules' / kver / 'modules.dep').touch()
+            (tmp / 'boot').mkdir()
+            (tmp / 'boot/initramfs-7.3.0-1.img').touch()
             if removed:
                 (tmp / 'var/lib/aurora').mkdir(parents=True)
                 (tmp / 'var/lib/aurora/plymouth-serial-arg-removed').touch()
@@ -1102,7 +1109,8 @@ class SpecTests(unittest.TestCase):
                 return (script.replace('%{_bindir}', str(tmp / 'bin')).replace('%{_sbindir}', str(tmp / 'bin'))
                         .replace('%{_sysconfdir}', str(tmp / 'etc'))
                         .replace('%{_localstatedir}', str(tmp / 'var')).replace('/run/systemd/system', str(tmp))
-                        .replace('/sys/firmware/devicetree/base', str(tmp / 'dt')))
+                        .replace('/sys/firmware/devicetree/base', str(tmp / 'dt'))
+                        .replace('/usr/lib/modules/', str(tmp / 'modules') + '/').replace('/boot/', str(tmp / 'boot') + '/'))
             env = dict(os.environ, PATH=f"{tmp / 'bin'}:{os.environ['PATH']}")
             subprocess.run(['bash', '-euc', render(post)], check=True, env=env)
             self.posttrans = subprocess.run(['bash', '-euc', render(posttrans)], env=env,
@@ -1111,7 +1119,7 @@ class SpecTests(unittest.TestCase):
                 self.assertEqual(self.posttrans.returncode, 0, self.posttrans.stderr)
             self.grubby = (tmp / 'grubby.log').read_text() if (tmp / 'grubby.log').exists() else ''
             self.serial_arg_settled = (tmp / 'var/lib/aurora/plymouth-serial-arg-removed').exists()
-            return state.read_text(), log.read_text() if log.exists() else ''
+            return state.read_text(), log.read_text().replace(str(tmp / 'boot'), 'BOOT') if log.exists() else ''
 
     # Device trees as the kernel shows them under /sys/firmware/devicetree/base.
     # U-Boot's stdout-path leaves out the node's unit address (an M2's and an
@@ -1203,17 +1211,20 @@ class SpecTests(unittest.TestCase):
         self.assertEqual(self.grubby.strip(), '--update-kernel=ALL --remove-args=plymouth.ignore-serial-consoles')
         self.assertFalse(self.serial_arg_settled)
 
+    REBUILD = '-f BOOT/initramfs-7.3.0-1.img 7.3.0-1'
+
     def test_theme_replaces_only_a_stock_default_and_rebuilds_the_initramfs(self):
         for stock in ('', 'bgrt', 'spinner', 'charge'):
             theme, dracut = self.run_theme_post(stock)
             self.assertEqual(theme, 'aurora', stock)
-            self.assertEqual(dracut.strip(), '-f --regenerate-all', stock)
+            self.assertEqual(dracut.strip(), self.REBUILD, stock)
 
     def test_theme_reports_a_failed_initramfs_rebuild(self):
+        # Reported, but a theme never fails the package transaction.
         theme, dracut = self.run_theme_post('aurora', dracut_status=1)
-        self.assertEqual(dracut.strip(), '-f --regenerate-all')
-        self.assertNotEqual(self.posttrans.returncode, 0)
-        self.assertIn('rebuilding the initramfs failed', self.posttrans.stderr)
+        self.assertEqual(dracut.strip(), self.REBUILD)
+        self.assertEqual(self.posttrans.returncode, 0)
+        self.assertIn('could not rebuild the initramfs of kernel(s) 7.3.0-1', self.posttrans.stderr)
 
     def test_theme_keeps_the_owners_choice(self):
         for chosen in ('solar', 'details'):
@@ -1224,9 +1235,10 @@ class SpecTests(unittest.TestCase):
     def test_theme_update_rebuilds_the_initramfs(self):
         # The initramfs carries its own copy of the theme and plymouthd.conf, so an
         # update of the selected theme must reach it, not only a switch to it.
+        # Only existing images: kernel 7.3.0-2 has no boot files yet.
         theme, dracut = self.run_theme_post('aurora')
         self.assertEqual(theme, 'aurora')
-        self.assertEqual(dracut.strip(), '-f --regenerate-all')
+        self.assertEqual(dracut.strip(), self.REBUILD)
 
     def test_kernel_ships_the_page_size_launcher_from_its_own_source(self):
         spec = (ROOT / 'packages' / 'kernel-aurora' / 'kernel-aurora.spec').read_text()
@@ -1241,29 +1253,85 @@ class SpecTests(unittest.TestCase):
         self.assertIn('%{_bindir}/userpages\n', files)
         self.assertIn('%{_docdir}/aurora-userpages/\n', files)
 
-    def test_page_size_launcher_turns_user4k_on_and_keeps_an_owner_choice(self):
+    def test_page_size_launcher_removes_the_old_user4k_argument_once(self):
         spec = (ROOT / 'packages' / 'kernel-aurora' / 'kernel-aurora.spec').read_text()
         scriptlet = spec.split('%posttrans -n aurora-userpages\n', 1)[1].split('\n%', 1)[0]
+        self.assertNotIn('--args=user4k', scriptlet)
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             bindir = root / 'bin'
             bindir.mkdir()
-            (bindir / 'grubby').write_text('#!/bin/sh\necho "$*" >> "$GRUBBY_LOG"\n')
+            (bindir / 'grubby').write_text(
+                '#!/bin/sh\n'
+                'if [ "$1" = --info=ALL ]; then\n'
+                '  [ -z "$GRUBBY_INFO_FAIL" ] || exit 1\n'
+                '  cat "$ENTRIES" 2>/dev/null\n'
+                '  exit 0\n'
+                'fi\n'
+                'echo "$*" >> "$GRUBBY_LOG"\n'
+                '[ -z "$GRUBBY_FAIL" ] || exit 1\n'
+                'if [ -z "$GRUBBY_NOOP" ]; then\n'
+                '  for f in "$CMDLINE" "$ENTRIES"; do\n'
+                '    [ -f "$f" ] && sed -i -E \'s/(^|[[:space:]"])user4k=on([[:space:]"]|$)/\\1\\2/g\' "$f"\n'
+                '  done\n'
+                'fi\n'
+            )
             (bindir / 'grubby').chmod(0o755)
-            cmdline, log = root / 'cmdline', root / 'grubby.log'
-            script = scriptlet.replace('/etc/kernel/cmdline', str(cmdline))
-            env = dict(os.environ, PATH=f"{bindir}:{os.environ['PATH']}", GRUBBY_LOG=str(log))
-            for content, called in ((None, False), ('root=UUID=r ro quiet\n', True),
-                                    ('root=UUID=r ro user4k=off quiet\n', False),
-                                    ('root=UUID=r ro quiet user4k=on\n', False)):
-                with self.subTest(cmdline=content):
+            cmdline, log, entries, state = root / 'cmdline', root / 'grubby.log', root / 'entries', root / 'state/done'
+            script = scriptlet.replace('/etc/kernel/cmdline', str(cmdline)).replace('/var/lib/aurora/user4k-arg-removed', str(state))
+            env = dict(os.environ, PATH=f"{bindir}:{os.environ['PATH']}", GRUBBY_LOG=str(log), ENTRIES=str(entries), CMDLINE=str(cmdline))
+            fix = '--update-kernel=ALL --remove-args=user4k=on\n'
+            for content, listed, called in ((None, None, False), ('root=UUID=r ro quiet\n', None, False),
+                                            ('root=UUID=r ro user4k=off quiet\n', 'args="ro user4k=off"\n', False),
+                                            ('root=UUID=r ro quiet user4k=on\n', None, True),
+                                            ('root=UUID=r ro quiet\n', 'args="ro quiet user4k=on"\n', True)):
+                with self.subTest(cmdline=content, entries=listed):
                     log.write_text('')
+                    state.unlink(missing_ok=True)
+                    entries.unlink(missing_ok=True)
+                    if listed is not None:
+                        entries.write_text(listed)
                     if content is None:
                         cmdline.unlink(missing_ok=True)
                     else:
                         cmdline.write_text(content)
                     subprocess.run(['sh', '-ec', script], env=env, check=True)
-                    self.assertEqual(log.read_text(), '--update-kernel=ALL --args=user4k=on\n' if called else '')
+                    self.assertEqual(log.read_text(), fix if called else '')
+                    self.assertTrue(state.exists())
+                    if called:
+                        # A removal that fails leaves no state file: the next update retries.
+                        state.unlink()
+                        log.write_text('')
+                        if listed is not None:
+                            entries.write_text(listed)
+                        if content is not None:
+                            cmdline.write_text(content)
+                        subprocess.run(['sh', '-ec', script], env=dict(env, GRUBBY_FAIL='1'), check=True)
+                        self.assertEqual(log.read_text(), fix)
+                        self.assertFalse(state.exists())
+                        # A silent no-op removal (exit 0 with user4k=on still present) also leaves no state file.
+                        log.write_text('')
+                        subprocess.run(['sh', '-ec', script], env=dict(env, GRUBBY_NOOP='1'), check=True)
+                        self.assertEqual(log.read_text(), fix)
+                        self.assertFalse(state.exists())
+                        # A real removal clears user4k=on and writes the state file.
+                        log.write_text('')
+                        subprocess.run(['sh', '-ec', script], env=env, check=True)
+                        self.assertEqual(log.read_text(), fix)
+                        self.assertTrue(state.exists())
+                    # Only once: an owner who adds it back keeps it.
+                    log.write_text('')
+                    subprocess.run(['sh', '-ec', script], env=env, check=True)
+                    self.assertEqual(log.read_text(), '')
+            # A failed grubby --info=ALL never writes the state file even when /etc/kernel/cmdline is clean.
+            state.unlink(missing_ok=True)
+            log.write_text('')
+            cmdline.write_text('root=UUID=r ro quiet\n')
+            entries.write_text('args="ro quiet user4k=on"\n')
+            subprocess.run(['sh', '-ec', script], env=dict(env, GRUBBY_INFO_FAIL='1'), check=True)
+            self.assertEqual(log.read_text(), '')
+            self.assertFalse(state.exists())
+
     def test_fex_replaces_fedoras_under_its_names(self):
         # dnf resolves `fex-emu` by name; the Aurora repository's priority then
         # picks these over Fedora's. `fex` stays Fedora's unrelated tool.
@@ -1445,6 +1513,9 @@ class SpecTests(unittest.TestCase):
         for path in ('%{_unitdir}/usr-share-guestos-fex*.mount', '%{_unitdir}/aurora-fex-mesa.service.d/50-aurora-fex-rootfs.conf'):
             self.assertIn(path + '\n', files)
         self.assertIn('%triggerin -- fex-emu-rootfs-fedora\n%{_libexecdir}/fex-emu/aurora-fex-provider-up\n', spec)
+        # RPM must never set metadata on the read-only mount (an upgrade while mounted fails).
+        self.assertIn('%ghost %dir %{_datadir}/guestos/fex-mesa\n', files)
+        self.assertNotIn('\n%dir %{_datadir}/guestos/fex-mesa\n', files)
         subprocess.run(['sh', '-n', str(d / 'aurora-fex-provider-up')], check=True)
 
     def test_fex_defaults_to_the_fedora_rootfs_image(self):
@@ -1734,6 +1805,19 @@ class SpecTests(unittest.TestCase):
         self.assertIn('%{_libdir}/aurora-camera-denoise/cdn-backend-ave.so', files)
         self.assertIn('%{_libdir}/aurora-camera-denoise/cdn-backend-ane.so', files)
         self.assertIn('%{_datadir}/aurora-camera-denoise/', files)
+    def test_camera_denoise_framing_is_its_own_subpackage(self):
+        # camera-denoise#25: the OpenCV-backed Center Stage plugin and its
+        # model ship in -framing, which the main package only recommends.
+        spec = (ROOT / 'packages/aurora-camera-denoise/aurora-camera-denoise.spec').read_text()
+        self.assertIn('-Dframing=enabled', spec.split('%build', 1)[1].split('%check', 1)[0])
+        self.assertIn('BuildRequires: pkgconfig(opencv4)', spec)
+        self.assertRegex(spec, r'(?m)^Recommends: %\{name\}-framing')
+        main_files = spec.split('%files\n', 1)[1].split('%files framing', 1)[0]
+        framing_files = spec.split('%files framing', 1)[1].split('%changelog', 1)[0]
+        self.assertIn('%exclude %{_datadir}/aurora-camera-denoise/framing/', main_files)
+        self.assertNotIn('libaurora-camera-framing.so', main_files)
+        self.assertIn('%{_libdir}/aurora-camera-denoise/libaurora-camera-framing.so', framing_files)
+        self.assertIn('%{_datadir}/aurora-camera-denoise/framing/', framing_files)
     def test_diagnostics_are_opt_in_and_follow_their_pin(self):
         text = (ROOT / 'packages/aurora-diag/aurora-diag.spec').read_text()
         pin = json.loads((ROOT / 'sources.json').read_text())['aurora-diag']
