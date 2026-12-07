@@ -35,7 +35,7 @@
 
 Name:           gstreamer1-plugins-good
 Version:        1.28.9
-Release:        1%{?dist}.aurora2
+Release:        1%{?dist}.aurora3
 Summary:        GStreamer plugins with good code and licensing
 
 License:        CC0-1.0 AND GPL-2.0-only AND LGPL-2.0-only AND LGPL-2.0-or-later AND LGPL-2.1-only AND LGPL-2.1-or-later AND xlock AND MIT AND BSD-3-Clause AND CC-BY-3.0 
@@ -62,6 +62,9 @@ Patch900:       0001-v4l2-add-ProRes-decoder-and-encoder.patch
 Patch901:       0002-v4l2videodec-switch-to-a-supported-capture-format-be.patch
 # Aurora: v4l2videoenc offsets DTS and sets min_pts when B-frames are active
 Patch902:       0003-v4l2videoenc-offset-DTS-and-set-min-pts-when-B-frames.patch
+# Aurora: register V4L2 JPEG decoders at secondary rank so decodebin prefers
+# software jpegdec for progressive/4:1:1/non-standard-MCU JPEGs (#651)
+Patch903:       0004-v4l2videodec-register-JPEG-decoders-at-secondary-rank.patch
 
 BuildRequires:  meson >= 0.48.0
 BuildRequires:  gcc
@@ -383,6 +386,10 @@ find $RPM_BUILD_ROOT -name '*.la' -exec rm -fv {} ';'
 
 
 %changelog
+* Mon Dec 07 2026 DjDeveloperr <hey@djdev.me> - 1.28.9-1.aurora3
+- v4l2videodec: register V4L2 JPEG decoders at GST_RANK_SECONDARY so decodebin
+  falls back to jpegdec for progressive, 4:1:1, and 2x2/1x2 4:2:2 JPEGs (#651)
+
 * Mon Dec 07 2026 Ryan Murray <ryan@aurorasilicon.org> - 1.28.9-1.aurora2
 - v4l2videoenc: shift min_pts and track monotonic DTS <= PTS when V4L2 B-frames
   are enabled so MP4/MKV muxers receive valid reordered timestamps
