@@ -1497,6 +1497,9 @@ class SpecTests(unittest.TestCase):
         for path in ('%{_unitdir}/usr-share-guestos-fex*.mount', '%{_unitdir}/aurora-fex-mesa.service.d/50-aurora-fex-rootfs.conf'):
             self.assertIn(path + '\n', files)
         self.assertIn('%triggerin -- fex-emu-rootfs-fedora\n%{_libexecdir}/fex-emu/aurora-fex-provider-up\n', spec)
+        # RPM must never set metadata on the read-only mount (an upgrade while mounted fails).
+        self.assertIn('%ghost %dir %{_datadir}/guestos/fex-mesa\n', files)
+        self.assertNotIn('\n%dir %{_datadir}/guestos/fex-mesa\n', files)
         subprocess.run(['sh', '-n', str(d / 'aurora-fex-provider-up')], check=True)
 
     def test_fex_defaults_to_the_fedora_rootfs_image(self):
