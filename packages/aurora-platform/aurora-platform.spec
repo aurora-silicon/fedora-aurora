@@ -3,7 +3,7 @@
 
 Name: aurora-platform
 Version: 44
-Release: 64%{?dist}
+Release: 65%{?dist}
 Summary: Aurora Apple Silicon hardware stack
 License: MIT
 URL: https://github.com/aurora-silicon/fedora-aurora
@@ -66,6 +66,10 @@ Source138: 50-aurora-user-slice-protect.conf
 Source139: 50-aurora-session-protect-user-service.conf
 Source140: 50-aurora-session-protect.conf
 Source141: mpv.conf
+Source142: aurora-wifi-regdom
+Source143: aurora-wifi-regdom.service
+Source144: aurora-wifi-regdom.timer
+Source145: 65-aurora-wifi-regdom.rules
 
 %description
 Aurora Apple Silicon hardware stack.
@@ -222,6 +226,13 @@ install -Dm644 %{SOURCE112} %{buildroot}%{_prefix}/lib/tuned/profiles/aurora-per
 install -Dm755 %{SOURCE113} %{buildroot}%{_libexecdir}/aurora/aurora-ppd-config
 install -Dm755 %{SOURCE115} %{buildroot}%{_libexecdir}/aurora/aurora-wake-for-network
 install -Dm644 %{SOURCE116} %{buildroot}%{_udevrulesdir}/63-aurora-wake-for-network.rules
+install -Dm755 %{SOURCE142} %{buildroot}%{_libexecdir}/aurora/aurora-wifi-regdom
+install -Dm644 %{SOURCE143} %{buildroot}%{_unitdir}/aurora-wifi-regdom.service
+install -Dm644 %{SOURCE144} %{buildroot}%{_unitdir}/aurora-wifi-regdom.timer
+install -Dm644 %{SOURCE145} %{buildroot}%{_udevrulesdir}/65-aurora-wifi-regdom.rules
+install -d %{buildroot}%{_unitdir}/multi-user.target.wants
+ln -s ../aurora-wifi-regdom.service %{buildroot}%{_unitdir}/multi-user.target.wants/aurora-wifi-regdom.service
+ln -s ../aurora-wifi-regdom.timer %{buildroot}%{_unitdir}/multi-user.target.wants/aurora-wifi-regdom.timer
 install -Dm644 %{SOURCE120} %{buildroot}%{_udevrulesdir}/64-aurora-trackpad-clicks.rules
 # /dev/accel (the Neural Engine) for the accel group and the local session
 # user, instead of systemd's mode 0666; rpm creates the group from sysusers.d.
@@ -319,10 +330,15 @@ fi
 %{_libexecdir}/aurora/aurora-irq-steerable
 %{_unitdir}/aurora-power-defaults.service
 %{_unitdir}/sysinit.target.wants/aurora-power-defaults.service
+%{_unitdir}/aurora-wifi-regdom.service
+%{_unitdir}/aurora-wifi-regdom.timer
+%{_unitdir}/multi-user.target.wants/aurora-wifi-regdom.service
+%{_unitdir}/multi-user.target.wants/aurora-wifi-regdom.timer
 %{_udevrulesdir}/61-aurora-dmi-id.rules
 %{_udevrulesdir}/62-aurora-gpu-render-only.rules
 %{_udevrulesdir}/63-aurora-wake-for-network.rules
 %{_udevrulesdir}/64-aurora-trackpad-clicks.rules
+%{_udevrulesdir}/65-aurora-wifi-regdom.rules
 %{_udevrulesdir}/70-aurora-accel.rules
 %{_sysusersdir}/aurora-accel.conf
 %{_datadir}/libinput/60-aurora-t6041-trackpad.quirks
@@ -342,6 +358,7 @@ fi
 %{_libexecdir}/aurora/aurora-grub-uuid
 %{_libexecdir}/aurora/aurora-ppd-config
 %{_libexecdir}/aurora/aurora-wake-for-network
+%{_libexecdir}/aurora/aurora-wifi-regdom
 %dir %{_prefix}/lib/tuned/profiles/aurora-performance
 %{_prefix}/lib/tuned/profiles/aurora-performance/tuned.conf
 
@@ -365,6 +382,12 @@ fi
 %endif
 
 %changelog
+* Mon Dec 07 2026 Ryan Murray <ryan@aurorasilicon.org> - 44-65
+- Set the cfg80211 Wi-Fi regulatory country from /etc/localtime when global
+  regdom is still world 00 (aurora-wifi-regdom service, minute timer for
+  timezone changes, and ieee80211 udev rule), so Ethernet-only Macs in
+  VLP-permitting countries discover 6 GHz VLP networks (#652).
+
 * Mon Dec 07 2026 Ryan Murray <ryan@aurorasilicon.org> - 44-64
 - Recommend the AVD codec overlay (aurora-avd-codecs) wherever the AVD VA-API
   driver is installed.

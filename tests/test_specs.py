@@ -654,9 +654,14 @@ class SpecTests(unittest.TestCase):
         build = (d / 'build-extension.sh').read_text()
         # The override points at the merged GL directories; the extension must
         # ship files under the same names, at the merge-dirs locations.
-        for name in ['vulkan/icd.d/asahi_icd.aarch64.json', 'vulkan/icd.d/lvp_icd.aarch64.json',
+        for name in ['vulkan/icd.d/$1_icd.aarch64.json', 'vulkan/icd.d/lvp_icd.aarch64.json',
                      'glvnd/egl_vendor.d/50_mesa.json', 'lib/dri']:
             self.assertIn('$gl/' + name, helper)
+        # Either Vulkan driver name, by the file the installed extension ships.
+        self.assertIn('env_vk_aurora="VK_DRIVER_FILES=$gl/vulkan/icd.d/aurora_icd.aarch64.json:$gl/vulkan/icd.d/asahi_icd.aarch64.json:', helper)
+        self.assertIn('env_vk_aurora_unmasked=$(vk_value aurora)', helper)
+        self.assertIn('env_vk_asahi=$(vk_value asahi)', helper)
+        self.assertIn('aurora=$icd_dir/aurora_icd.aarch64.json', helper)
         self.assertIn('-Dvulkan-drivers=asahi,swrast', manifest)
         self.assertIn('mv ${FLATPAK_DEST}/share/vulkan/icd.d ${FLATPAK_DEST}/vulkan/icd.d', manifest)
         self.assertIn('mv ${FLATPAK_DEST}/share/glvnd/egl_vendor.d ${FLATPAK_DEST}/glvnd/egl_vendor.d', manifest)

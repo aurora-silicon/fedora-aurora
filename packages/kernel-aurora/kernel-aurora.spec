@@ -1,4 +1,4 @@
-%global commit f5f6446c02653b0458d25d8f89b6d3977944c492
+%global commit 84734bd09c79f298a478c7483a1ba611621d6964
 %global krel %{version}-%{release}.aarch64
 %global debug_package %{nil}
 # modules_install signs every module (CONFIG_MODULE_SIG_ALL) after
@@ -14,7 +14,7 @@
 %global ctxr_execmem 1
 Name: kernel-aurora
 Version: 7.3.0
-Release: 56%{?dist}.aurora
+Release: 57%{?dist}.aurora
 Summary: Aurora kernel for Apple Silicon Macs
 License: GPL-2.0-only
 URL: https://github.com/aurora-silicon/linux
@@ -206,6 +206,14 @@ fi
 %{_docdir}/aurora-userpages/
 
 %changelog
+* Tue Dec 08 2026 Ryan Murray <ryan@aurorasilicon.org> - 7.3.0-57
+- Pin aurora-silicon/linux main at 84734bd09c79 for the Aurora Nightly
+  2026-12-08 (530 first-parent PRs after f5f6446c: HDCP transmitter
+  reland, DCP hardware scaling, M4 Air DCP piodma fix #4938, M4/M5/G18
+  sleep and power fixes, M5 GPU TA/3D overlap, AVE HDR10/26B123 MCTF).
+  olddefconfig resolves the new options (CONFIG_DRM_APPLE_HDCP=y) and
+  validate-config.py passes.
+
 * Sun Dec 06 2026 Ryan Murray <ryan@aurorasilicon.org> - 7.3.0-56
 - aurora-userpages no longer adds user4k=on: the pinned kernel carries
   linux#2731 (ffe545f4) and offers 4K userspace pages without it; user4k=off

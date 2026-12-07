@@ -46,7 +46,11 @@ ExcludeArch: i686
 %endif
 %endif
 
+%ifarch aarch64
+%bcond build_with_clang 1
+%else
 %bcond build_with_clang 0
+%endif
 %if %{with build_with_clang}
 %global toolchain clang
 %else
@@ -194,7 +198,7 @@ ExcludeArch: i686
 Summary:        Mozilla Firefox Web browser
 Name:           firefox
 Version:        161.0
-Release:        1%{?dist}.aurora4
+Release:        1%{?dist}.aurora5
 URL:            https://www.mozilla.org/firefox/
 # Automatically converted from old format: MPLv1.1 or GPLv2+ or LGPLv2+ - review is highly recommended.
 License:        LicenseRef-Callaway-MPLv1.1 OR GPL-2.0-or-later OR LicenseRef-Callaway-LGPLv2+
@@ -619,7 +623,7 @@ echo "ac_add_options --disable-debug" >> .mozconfig
 %endif
 
 # Second arches fail to start with jemalloc enabled
-%ifnarch %{ix86} x86_64
+%ifnarch %{ix86} x86_64 aarch64
 echo "ac_add_options --disable-jemalloc" >> .mozconfig
 %endif
 
@@ -861,6 +865,9 @@ echo "export AR=\"llvm-ar\"" >> .mozconfig
 echo "export NM=\"llvm-nm\"" >> .mozconfig
 echo "export RANLIB=\"llvm-ranlib\"" >> .mozconfig
 echo "ac_add_options --enable-linker=lld" >> .mozconfig
+%if !0%{?build_with_pgo}
+echo "ac_add_options --enable-lto=thin" >> .mozconfig
+%endif
 %else
 echo "export CC=gcc" >> .mozconfig
 echo "export CXX=g++" >> .mozconfig
@@ -1201,7 +1208,7 @@ fi
 #---------------------------------------------------------------------
 
 %changelog
-* Mon Nov 23 2026 Aurora Silicon <hey@djdev.me> - 161.0-1.aurora4
+* Sat Dec 05 2026 Aurora Silicon <hey@djdev.me> - 161.0-1.aurora5
 - Rebuild of Fedora's firefox-161.0-1.
 - Allow V4L2 stateless (Request API) decoders in the RDD sandbox.
 - Allow sysinfo in the RDD sandbox, so Mesa's zink driver can create the
@@ -1216,6 +1223,8 @@ fi
   enable dom.webgpu.enabled by default for hardware WebGPU on Apple Silicon.
 - Recognize Mesa's "AGX" GL_RENDERER prefix in WebGL SanitizeRenderer to
   eliminate GraphicsCriticalError annotations on every WebGL page.
+- Build aarch64 with clang, lld, ThinLTO and mozjemalloc, as Mozilla builds
+  its Linux aarch64 release (no PGO: it does not fit the native builder).
 
 * Mon Nov 23 2026 Martin Stransky <stransky@redhat.com> - 161.0-1
 - Update to latest upstream (161.0)
