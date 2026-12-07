@@ -1237,29 +1237,85 @@ class SpecTests(unittest.TestCase):
         self.assertIn('%{_bindir}/userpages\n', files)
         self.assertIn('%{_docdir}/aurora-userpages/\n', files)
 
-    def test_page_size_launcher_turns_user4k_on_and_keeps_an_owner_choice(self):
+    def test_page_size_launcher_removes_the_old_user4k_argument_once(self):
         spec = (ROOT / 'packages' / 'kernel-aurora' / 'kernel-aurora.spec').read_text()
         scriptlet = spec.split('%posttrans -n aurora-userpages\n', 1)[1].split('\n%', 1)[0]
+        self.assertNotIn('--args=user4k', scriptlet)
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             bindir = root / 'bin'
             bindir.mkdir()
-            (bindir / 'grubby').write_text('#!/bin/sh\necho "$*" >> "$GRUBBY_LOG"\n')
+            (bindir / 'grubby').write_text(
+                '#!/bin/sh\n'
+                'if [ "$1" = --info=ALL ]; then\n'
+                '  [ -z "$GRUBBY_INFO_FAIL" ] || exit 1\n'
+                '  cat "$ENTRIES" 2>/dev/null\n'
+                '  exit 0\n'
+                'fi\n'
+                'echo "$*" >> "$GRUBBY_LOG"\n'
+                '[ -z "$GRUBBY_FAIL" ] || exit 1\n'
+                'if [ -z "$GRUBBY_NOOP" ]; then\n'
+                '  for f in "$CMDLINE" "$ENTRIES"; do\n'
+                '    [ -f "$f" ] && sed -i -E \'s/(^|[[:space:]"])user4k=on([[:space:]"]|$)/\\1\\2/g\' "$f"\n'
+                '  done\n'
+                'fi\n'
+            )
             (bindir / 'grubby').chmod(0o755)
-            cmdline, log = root / 'cmdline', root / 'grubby.log'
-            script = scriptlet.replace('/etc/kernel/cmdline', str(cmdline))
-            env = dict(os.environ, PATH=f"{bindir}:{os.environ['PATH']}", GRUBBY_LOG=str(log))
-            for content, called in ((None, False), ('root=UUID=r ro quiet\n', True),
-                                    ('root=UUID=r ro user4k=off quiet\n', False),
-                                    ('root=UUID=r ro quiet user4k=on\n', False)):
-                with self.subTest(cmdline=content):
+            cmdline, log, entries, state = root / 'cmdline', root / 'grubby.log', root / 'entries', root / 'state/done'
+            script = scriptlet.replace('/etc/kernel/cmdline', str(cmdline)).replace('/var/lib/aurora/user4k-arg-removed', str(state))
+            env = dict(os.environ, PATH=f"{bindir}:{os.environ['PATH']}", GRUBBY_LOG=str(log), ENTRIES=str(entries), CMDLINE=str(cmdline))
+            fix = '--update-kernel=ALL --remove-args=user4k=on\n'
+            for content, listed, called in ((None, None, False), ('root=UUID=r ro quiet\n', None, False),
+                                            ('root=UUID=r ro user4k=off quiet\n', 'args="ro user4k=off"\n', False),
+                                            ('root=UUID=r ro quiet user4k=on\n', None, True),
+                                            ('root=UUID=r ro quiet\n', 'args="ro quiet user4k=on"\n', True)):
+                with self.subTest(cmdline=content, entries=listed):
                     log.write_text('')
+                    state.unlink(missing_ok=True)
+                    entries.unlink(missing_ok=True)
+                    if listed is not None:
+                        entries.write_text(listed)
                     if content is None:
                         cmdline.unlink(missing_ok=True)
                     else:
                         cmdline.write_text(content)
                     subprocess.run(['sh', '-ec', script], env=env, check=True)
-                    self.assertEqual(log.read_text(), '--update-kernel=ALL --args=user4k=on\n' if called else '')
+                    self.assertEqual(log.read_text(), fix if called else '')
+                    self.assertTrue(state.exists())
+                    if called:
+                        # A removal that fails leaves no state file: the next update retries.
+                        state.unlink()
+                        log.write_text('')
+                        if listed is not None:
+                            entries.write_text(listed)
+                        if content is not None:
+                            cmdline.write_text(content)
+                        subprocess.run(['sh', '-ec', script], env=dict(env, GRUBBY_FAIL='1'), check=True)
+                        self.assertEqual(log.read_text(), fix)
+                        self.assertFalse(state.exists())
+                        # A silent no-op removal (exit 0 with user4k=on still present) also leaves no state file.
+                        log.write_text('')
+                        subprocess.run(['sh', '-ec', script], env=dict(env, GRUBBY_NOOP='1'), check=True)
+                        self.assertEqual(log.read_text(), fix)
+                        self.assertFalse(state.exists())
+                        # A real removal clears user4k=on and writes the state file.
+                        log.write_text('')
+                        subprocess.run(['sh', '-ec', script], env=env, check=True)
+                        self.assertEqual(log.read_text(), fix)
+                        self.assertTrue(state.exists())
+                    # Only once: an owner who adds it back keeps it.
+                    log.write_text('')
+                    subprocess.run(['sh', '-ec', script], env=env, check=True)
+                    self.assertEqual(log.read_text(), '')
+            # A failed grubby --info=ALL never writes the state file even when /etc/kernel/cmdline is clean.
+            state.unlink(missing_ok=True)
+            log.write_text('')
+            cmdline.write_text('root=UUID=r ro quiet\n')
+            entries.write_text('args="ro quiet user4k=on"\n')
+            subprocess.run(['sh', '-ec', script], env=dict(env, GRUBBY_INFO_FAIL='1'), check=True)
+            self.assertEqual(log.read_text(), '')
+            self.assertFalse(state.exists())
+
     def test_fex_replaces_fedoras_under_its_names(self):
         # dnf resolves `fex-emu` by name; the Aurora repository's priority then
         # picks these over Fedora's. `fex` stays Fedora's unrelated tool.
