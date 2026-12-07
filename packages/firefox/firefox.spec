@@ -198,7 +198,7 @@ ExcludeArch: i686
 Summary:        Mozilla Firefox Web browser
 Name:           firefox
 Version:        161.0
-Release:        1%{?dist}.aurora5
+Release:        1%{?dist}.aurora6
 URL:            https://www.mozilla.org/firefox/
 # Automatically converted from old format: MPLv1.1 or GPLv2+ or LGPLv2+ - review is highly recommended.
 License:        LicenseRef-Callaway-MPLv1.1 OR GPL-2.0-or-later OR LicenseRef-Callaway-LGPLv2+
@@ -280,6 +280,8 @@ Patch901:       wayland-shm-texture2d.patch
 Patch902:       wgpu-borealis-adapter.patch
 # Aurora: recognize Mesa AGX GL_RENDERER in WebGL SanitizeRenderer
 Patch903:       sanitize-agx-renderer.patch
+# Aurora: enable V4L2 M2M hardware H.264/HEVC encoding in RDD
+Patch904:       v4l2m2m-hw-encode.patch
 
 %if %{?system_nss}
 BuildRequires:  pkgconfig(nspr) >= %{nspr_version}
@@ -568,6 +570,7 @@ patch -p1 -b --suffix .wasi < wasi.patch
 %patch -P901 -p1 -b .wayland-shm-texture2d
 %patch -P902 -p1 -b .wgpu-borealis-adapter
 %patch -P903 -p1 -b .sanitize-agx-renderer
+%patch -P904 -p1 -b .v4l2m2m-hw-encode
 python3 -c 'import hashlib,json,pathlib; p=pathlib.Path("third_party/rust/wgpu-hal/.cargo-checksum.json"); d=json.loads(p.read_text()); d["files"]["src/vulkan/adapter.rs"]=hashlib.sha256(pathlib.Path("third_party/rust/wgpu-hal/src/vulkan/adapter.rs").read_bytes()).hexdigest(); p.write_text(json.dumps(d))'
 
 rm -f .mozconfig
@@ -1075,6 +1078,7 @@ cp failures-* %{buildroot}/%{version}-%{release}/ || true
 # Default
 cp %{SOURCE12} %{buildroot}%{mozappdir}/browser/defaults/preferences
 echo 'pref("dom.webgpu.enabled", true);' >> %{buildroot}%{mozappdir}/browser/defaults/preferences/firefox-redhat-default-prefs.js
+echo 'pref("media.use-remote-encoder.video.platform", true);' >> %{buildroot}%{mozappdir}/browser/defaults/preferences/firefox-redhat-default-prefs.js
 
 %if %{?use_pipewire_camera}
 echo 'pref("media.webrtc.camera.allow-pipewire", true);' >> %{buildroot}%{mozappdir}/browser/defaults/preferences/firefox-redhat-default-prefs.js
@@ -1208,7 +1212,7 @@ fi
 #---------------------------------------------------------------------
 
 %changelog
-* Sat Dec 05 2026 Aurora Silicon <hey@djdev.me> - 161.0-1.aurora5
+* Mon Dec 07 2026 Aurora Silicon <hey@djdev.me> - 161.0-1.aurora6
 - Rebuild of Fedora's firefox-161.0-1.
 - Allow V4L2 stateless (Request API) decoders in the RDD sandbox.
 - Allow sysinfo in the RDD sandbox, so Mesa's zink driver can create the
@@ -1223,6 +1227,9 @@ fi
   enable dom.webgpu.enabled by default for hardware WebGPU on Apple Silicon.
 - Recognize Mesa's "AGX" GL_RENDERER prefix in WebGL SanitizeRenderer to
   eliminate GraphicsCriticalError annotations on every WebGL page.
+- Enable V4L2 M2M hardware H.264/HEVC encoding (NV12, duration map, and AnnexB
+  keyframe extradata) in RDD when a V4L2 M2M encoder is present, and enable
+  media.use-remote-encoder.video.platform by default.
 - Build aarch64 with clang, lld, ThinLTO and mozjemalloc, as Mozilla builds
   its Linux aarch64 release (no PGO: it does not fit the native builder).
 
