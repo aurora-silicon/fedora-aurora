@@ -5,6 +5,7 @@
 #include <glib.h>
 #include <gudev/gudev.h>
 #include <pipewire/pipewire.h>
+#include <spa/utils/keys.h>
 #include <stdio.h>
 #include <unistd.h>
 
@@ -97,10 +98,49 @@ static void queue_publish(struct monitor *monitor)
 		monitor->publish_id = g_idle_add(publish, monitor);
 }
 
+static bool is_audio_source(const char *klass)
+{
+	return g_strcmp0(klass, "Audio/Source") == 0 ||
+	       g_strcmp0(klass, "Audio/Source/Internal") == 0;
+}
+
+static void classify_node(struct object *obj, const struct spa_dict *props)
+{
+	const char *klass = spa_dict_lookup(props, PW_KEY_MEDIA_CLASS);
+	const char *name = spa_dict_lookup(props, PW_KEY_NODE_NAME) ?: "";
+	const char *api = spa_dict_lookup(props, PW_KEY_DEVICE_API);
+	const char *role = spa_dict_lookup(props, PW_KEY_MEDIA_ROLE);
+	const char *pcm = spa_dict_lookup(props, SPA_KEY_API_ALSA_PCM_ID);
+	const char *driver = spa_dict_lookup(props, "alsa.driver_name") ?: "";
+	const char *pcm_name = spa_dict_lookup(props, "alsa.name");
+
+	obj->kind = 0;
+	if (g_strcmp0(klass, "Video/Source") == 0 &&
+	    (g_strcmp0(api, "v4l2") == 0 || g_strcmp0(api, "libcamera") == 0 ||
+	     g_strcmp0(role, "Camera") == 0))
+		obj->kind = CAMERA;
+
+	if (is_audio_source(klass)) {
+		if (g_str_has_prefix(name, "sgv2.mic.raw.") ||
+		    g_strcmp0(pcm, "lpai") == 0 || g_strcmp0(pcm, "hpai") == 0 ||
+		    (g_str_has_suffix(driver, "_aop_audio") &&
+		     g_strcmp0(pcm_name, "Microphone Array") == 0))
+			obj->kind = MIC_LQ;
+		else if (g_str_has_prefix(name, "sgv2.mic."))
+			obj->kind = MIC_HQ;
+	}
+
+	/* The raw feed into the HQ processing graph is not an app capture. */
+	obj->recorder = g_strcmp0(klass, "Stream/Input/Audio") == 0 &&
+			!g_str_has_prefix(name, "sgv2.mic.");
+}
+
 static void node_info(void *data, const struct pw_node_info *info)
 {
 	struct object *obj = data;
 
+	if ((info->change_mask & PW_NODE_CHANGE_MASK_PROPS) && info->props)
+		classify_node(obj, info->props);
 	if (info->change_mask & PW_NODE_CHANGE_MASK_STATE)
 		obj->running = info->state == PW_NODE_STATE_RUNNING;
 	queue_publish(obj->monitor);
@@ -142,9 +182,7 @@ static void registry_global(void *data, uint32_t id, uint32_t permissions,
 	struct monitor *monitor = data;
 	struct pw_registry *registry = monitor->registry;
 	struct object *obj;
-	const char *klass, *name, *api, *role, *pcm;
-	bool recorder = false;
-	enum capture_kind kind = 0;
+	const char *klass;
 	bool is_link = g_str_equal(type, PW_TYPE_INTERFACE_Link);
 
 	(void)permissions;
@@ -152,36 +190,15 @@ static void registry_global(void *data, uint32_t id, uint32_t permissions,
 		if (!g_str_equal(type, PW_TYPE_INTERFACE_Node) || !props)
 			return;
 		klass = spa_dict_lookup(props, PW_KEY_MEDIA_CLASS);
-		name = spa_dict_lookup(props, PW_KEY_NODE_NAME) ?: "";
-		api = spa_dict_lookup(props, PW_KEY_DEVICE_API);
-		role = spa_dict_lookup(props, PW_KEY_MEDIA_ROLE);
-		pcm = spa_dict_lookup(props, "api.alsa.pcm.id");
-
-		if (g_strcmp0(klass, "Video/Source") == 0 &&
-		    (g_strcmp0(api, "v4l2") == 0 || g_strcmp0(api, "libcamera") == 0 ||
-		     g_strcmp0(role, "Camera") == 0))
-			kind = CAMERA;
-
-		if (g_strcmp0(klass, "Audio/Source") == 0 ||
-		    g_strcmp0(klass, "Audio/Source/Internal") == 0) {
-			if (g_str_has_prefix(name, "sgv2.mic.raw.") ||
-			    (pcm && g_ascii_strcasecmp(pcm, "lpai") == 0))
-				kind = MIC_LQ;
-			else if (g_str_has_prefix(name, "sgv2.mic."))
-				kind = MIC_HQ;
-		}
-
-		/* The raw feed into the HQ processing graph is not an app capture. */
-		recorder = g_strcmp0(klass, "Stream/Input/Audio") == 0 &&
-			   !g_str_has_prefix(name, "sgv2.mic.");
-		if (!kind && !recorder)
+		if (!is_audio_source(klass) && g_strcmp0(klass, "Video/Source") != 0 &&
+		    g_strcmp0(klass, "Stream/Input/Audio") != 0)
 			return;
 	}
 
 	obj = g_new0(struct object, 1);
 	obj->monitor = monitor;
-	obj->kind = kind;
-	obj->recorder = recorder;
+	if (!is_link)
+		classify_node(obj, props);
 	obj->is_link = is_link;
 	obj->proxy = pw_registry_bind(registry, id, type,
 				      MIN(version, is_link ? PW_VERSION_LINK : PW_VERSION_NODE), 0);

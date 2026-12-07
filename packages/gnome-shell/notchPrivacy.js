@@ -294,9 +294,7 @@ class NotchPrivacy {
             const actor = new St.Widget({reactive: false});
             actor.set_position(monitor.x + left, monitor.y + top);
             actor.set_size(right - left, bottom - top);
-            this._layout.addTopChrome(actor, {
-                affectsInputRegion: false, affectsStruts: false, trackFullscreen: false,
-            });
+            this._layout.addTopChrome(actor);
             this._actor = actor;
             this._shape = shape;
             this._update();
