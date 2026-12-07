@@ -122,17 +122,20 @@ static void classify_node(struct object *obj, const struct spa_dict *props)
 
 	if (is_audio_source(klass)) {
 		if (g_str_has_prefix(name, "sgv2.mic.raw.") ||
+		    (g_str_has_prefix(name, "alsa_input.platform-") && g_str_has_suffix(name, ".RawMics")) ||
 		    g_strcmp0(pcm, "lpai") == 0 || g_strcmp0(pcm, "hpai") == 0 ||
 		    (g_str_has_suffix(driver, "_aop_audio") &&
 		     g_strcmp0(pcm_name, "Microphone Array") == 0))
 			obj->kind = MIC_LQ;
-		else if (g_str_has_prefix(name, "sgv2.mic."))
+		else if (g_str_has_prefix(name, "sgv2.mic.") ||
+			 (g_str_has_prefix(name, "effect_output.") && g_str_has_suffix(name, "-mic")))
 			obj->kind = MIC_HQ;
 	}
 
 	/* The raw feed into the HQ processing graph is not an app capture. */
 	obj->recorder = g_strcmp0(klass, "Stream/Input/Audio") == 0 &&
-			!g_str_has_prefix(name, "sgv2.mic.");
+			!g_str_has_prefix(name, "sgv2.mic.") &&
+			!(g_str_has_prefix(name, "audio_effect.") && g_str_has_suffix(name, "-mic"));
 }
 
 static void node_info(void *data, const struct pw_node_info *info)
