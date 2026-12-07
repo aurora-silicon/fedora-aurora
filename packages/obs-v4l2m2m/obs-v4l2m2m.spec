@@ -10,6 +10,7 @@ Source2: meson.build
 Source3: README.md
 Source4: COPYING
 Source5: test_annexb.c
+Source6: params.h
 
 ExclusiveArch: aarch64
 
@@ -34,7 +35,7 @@ available.
 
 %prep
 %setup -c -T
-cp %{SOURCE0} %{SOURCE1} %{SOURCE2} %{SOURCE3} %{SOURCE4} %{SOURCE5} .
+cp %{SOURCE0} %{SOURCE1} %{SOURCE2} %{SOURCE3} %{SOURCE4} %{SOURCE5} %{SOURCE6} .
 
 %build
 %meson

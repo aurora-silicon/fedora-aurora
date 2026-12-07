@@ -10,6 +10,7 @@
 #include <string.h>
 
 #include "annexb.h"
+#include "params.h"
 
 struct collect_buf {
 	uint8_t data[128];
@@ -80,6 +81,37 @@ int main(void)
 	assert(run_extract(true, trunc_hevc, sizeof(trunc_hevc), out) == 0);
 	assert(run_extract(false, NULL, 0, out) == 0);
 	assert(run_extract(false, slice, 3, out) == 0);
+
+	/* Parameter bounds: out-of-range 64-bit bitrates & keyint must clamp without UB */
+	assert(obs_v4l2m2m_clamp_bitrate_kbps(INT64_MIN) ==
+	       V4L2M2M_BITRATE_DEFAULT_KBPS);
+	assert(obs_v4l2m2m_clamp_bitrate_kbps(-1) ==
+	       V4L2M2M_BITRATE_DEFAULT_KBPS);
+	assert(obs_v4l2m2m_clamp_bitrate_kbps(0) ==
+	       V4L2M2M_BITRATE_DEFAULT_KBPS);
+	assert(obs_v4l2m2m_clamp_bitrate_kbps(99) ==
+	       V4L2M2M_BITRATE_DEFAULT_KBPS);
+	assert(obs_v4l2m2m_clamp_bitrate_kbps(100) == 100);
+	assert(obs_v4l2m2m_clamp_bitrate_kbps(6000) == 6000);
+	assert(obs_v4l2m2m_clamp_bitrate_kbps(200000) == 200000);
+	assert(obs_v4l2m2m_clamp_bitrate_kbps(200001) ==
+	       V4L2M2M_BITRATE_MAX_KBPS);
+	assert(obs_v4l2m2m_clamp_bitrate_kbps(INT64_MAX) ==
+	       V4L2M2M_BITRATE_MAX_KBPS);
+	assert(obs_v4l2m2m_bitrate_bps(INT64_MAX) == 200000000LL);
+	assert(obs_v4l2m2m_rc_max_rate_bps(INT64_MAX) == 400000000LL);
+	assert(obs_v4l2m2m_bitrate_bps(INT64_MIN) == 6000000LL);
+	assert(obs_v4l2m2m_rc_max_rate_bps(INT64_MIN) == 12000000LL);
+
+	assert(obs_v4l2m2m_compute_gop_size(0, 30, 1) == 60);
+	assert(obs_v4l2m2m_compute_gop_size(-5, 60, 1) == 120);
+	assert(obs_v4l2m2m_compute_gop_size(INT64_MIN, 30, 1) == 60);
+	assert(obs_v4l2m2m_compute_gop_size(5, 30, 1) == 150);
+	assert(obs_v4l2m2m_compute_gop_size(INT64_MAX, 60, 1) == 1200);
+	assert(obs_v4l2m2m_compute_gop_size(INT64_MAX, (uint32_t)INT_MAX, 1) ==
+	       INT_MAX);
+	assert(obs_v4l2m2m_compute_gop_size(1, 1, 100) == 1);
+	assert(obs_v4l2m2m_compute_gop_size(2, 30, 0) == 1);
 
 	printf("test_annexb: PASS\n");
 	return 0;

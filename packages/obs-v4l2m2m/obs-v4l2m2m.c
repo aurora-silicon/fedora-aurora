@@ -8,6 +8,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <linux/videodev2.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -27,6 +28,7 @@
 #include <obs/util/darray.h>
 
 #include "annexb.h"
+#include "params.h"
 
 OBS_DECLARE_MODULE()
 
@@ -209,12 +211,14 @@ static void *v4l2m2m_create_common(obs_data_t *settings, obs_encoder_t *encoder,
 
 	video_t *video = obs_encoder_video(encoder);
 	const struct video_output_info *voi = video_output_get_info(video);
-	if (!voi || voi->fps_num == 0 || voi->fps_den == 0)
+	if (!voi || voi->fps_num == 0 || voi->fps_den == 0 ||
+	    voi->fps_num > (uint32_t)INT_MAX || voi->fps_den > (uint32_t)INT_MAX)
 		return NULL;
 
 	uint32_t width = obs_encoder_get_width(encoder);
 	uint32_t height = obs_encoder_get_height(encoder);
-	if (width < 16 || height < 16 || (width & 1) || (height & 1)) {
+	if (width < 16 || height < 16 || width > (uint32_t)INT_MAX ||
+	    height > (uint32_t)INT_MAX || (width & 1) || (height & 1)) {
 		blog(LOG_ERROR,
 		     "[v4l2m2m] unsupported NV12 dimensions %ux%u",
 		     width, height);
@@ -234,10 +238,9 @@ static void *v4l2m2m_create_common(obs_data_t *settings, obs_encoder_t *encoder,
 	if (!enc->ctx || !enc->frame || !enc->pkt)
 		goto fail;
 
-	int64_t bitrate_kbps = obs_data_get_int(settings, "bitrate");
-	if (bitrate_kbps < 100)
-		bitrate_kbps = 6000;
-	int keyint_sec = (int)obs_data_get_int(settings, "keyint_sec");
+	int64_t bitrate_kbps = obs_v4l2m2m_clamp_bitrate_kbps(
+		obs_data_get_int(settings, "bitrate"));
+	int64_t keyint_sec = obs_data_get_int(settings, "keyint_sec");
 	const char *profile = obs_data_get_string(settings, "profile");
 
 	enc->ctx->width = (int)enc->width;
@@ -247,18 +250,11 @@ static void *v4l2m2m_create_common(obs_data_t *settings, obs_encoder_t *encoder,
 					    (int)voi->fps_num };
 	enc->ctx->framerate = (AVRational){ (int)voi->fps_num,
 					    (int)voi->fps_den };
-	enc->ctx->bit_rate = bitrate_kbps * 1000;
-	enc->ctx->rc_max_rate = enc->ctx->bit_rate * 2;
+	enc->ctx->bit_rate = obs_v4l2m2m_bitrate_bps(bitrate_kbps);
+	enc->ctx->rc_max_rate = obs_v4l2m2m_rc_max_rate_bps(bitrate_kbps);
 	enc->ctx->max_b_frames = 0;
-
-	if (keyint_sec > 0)
-		enc->ctx->gop_size =
-			(int)((int64_t)keyint_sec * voi->fps_num / voi->fps_den);
-	else
-		enc->ctx->gop_size =
-			(int)((int64_t)2 * voi->fps_num / voi->fps_den);
-	if (enc->ctx->gop_size < 1)
-		enc->ctx->gop_size = 1;
+	enc->ctx->gop_size = obs_v4l2m2m_compute_gop_size(
+		keyint_sec, voi->fps_num, voi->fps_den);
 
 	if (!is_hevc && profile && *profile) {
 		if (strcmp(profile, "baseline") == 0)
@@ -327,16 +323,25 @@ static bool v4l2m2m_encode(void *data, struct encoder_frame *frame,
 
 	if (av_frame_make_writable(enc->frame) < 0)
 		return false;
+	if (enc->frame->linesize[0] < (int)enc->width ||
+	    enc->frame->linesize[1] < (int)enc->width) {
+		v4l2_log(LOG_ERROR, enc, "invalid destination NV12 stride");
+		return false;
+	}
 
 	/* Copy NV12 Y plane and interleaved UV plane respecting strides */
 	for (uint32_t y = 0; y < enc->height; y++) {
-		memcpy(enc->frame->data[0] + y * enc->frame->linesize[0],
-		       frame->data[0] + y * frame->linesize[0], enc->width);
+		memcpy(enc->frame->data[0] +
+			       (size_t)y * (size_t)enc->frame->linesize[0],
+		       frame->data[0] + (size_t)y * (size_t)frame->linesize[0],
+		       enc->width);
 	}
 	uint32_t uv_h = enc->height / 2;
 	for (uint32_t y = 0; y < uv_h; y++) {
-		memcpy(enc->frame->data[1] + y * enc->frame->linesize[1],
-		       frame->data[1] + y * frame->linesize[1], enc->width);
+		memcpy(enc->frame->data[1] +
+			       (size_t)y * (size_t)enc->frame->linesize[1],
+		       frame->data[1] + (size_t)y * (size_t)frame->linesize[1],
+		       enc->width);
 	}
 
 	enc->frame->pts = frame->pts;
@@ -429,15 +434,19 @@ static bool v4l2m2m_extra_data(void *data, uint8_t **extra_data, size_t *size)
 
 static void v4l2m2m_h264_defaults(obs_data_t *settings)
 {
-	obs_data_set_default_int(settings, "bitrate", 6000);
-	obs_data_set_default_int(settings, "keyint_sec", 2);
+	obs_data_set_default_int(settings, "bitrate",
+				 V4L2M2M_BITRATE_DEFAULT_KBPS);
+	obs_data_set_default_int(settings, "keyint_sec",
+				 V4L2M2M_KEYINT_DEFAULT_SEC);
 	obs_data_set_default_string(settings, "profile", "high");
 }
 
 static void v4l2m2m_hevc_defaults(obs_data_t *settings)
 {
-	obs_data_set_default_int(settings, "bitrate", 6000);
-	obs_data_set_default_int(settings, "keyint_sec", 2);
+	obs_data_set_default_int(settings, "bitrate",
+				 V4L2M2M_BITRATE_DEFAULT_KBPS);
+	obs_data_set_default_int(settings, "keyint_sec",
+				 V4L2M2M_KEYINT_DEFAULT_SEC);
 	obs_data_set_default_string(settings, "profile", "main");
 }
 
@@ -446,12 +455,13 @@ static obs_properties_t *v4l2m2m_properties_common(bool is_hevc)
 	obs_properties_t *props = obs_properties_create();
 	obs_property_t *p;
 
-	p = obs_properties_add_int(props, "bitrate", "Bitrate", 100, 200000,
-				   50);
+	p = obs_properties_add_int(props, "bitrate", "Bitrate",
+				   V4L2M2M_BITRATE_MIN_KBPS,
+				   V4L2M2M_BITRATE_MAX_KBPS, 50);
 	obs_property_int_set_suffix(p, " Kbps");
 
 	p = obs_properties_add_int(props, "keyint_sec", "Keyframe Interval", 0,
-				   20, 1);
+				   V4L2M2M_KEYINT_MAX_SEC, 1);
 	obs_property_int_set_suffix(p, " s");
 
 	if (!is_hevc) {
