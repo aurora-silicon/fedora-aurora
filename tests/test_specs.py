@@ -1085,6 +1085,12 @@ class SpecTests(unittest.TestCase):
             for name, value in (dt or {}).items():
                 (tmp / 'dt' / name).parent.mkdir(parents=True, exist_ok=True)
                 (tmp / 'dt' / name).write_bytes(value)
+            # Kernel 1 has its initramfs in /boot, kernel 2 has no boot files yet.
+            for kver in ('7.3.0-1', '7.3.0-2'):
+                (tmp / 'modules' / kver).mkdir(parents=True)
+                (tmp / 'modules' / kver / 'modules.dep').touch()
+            (tmp / 'boot').mkdir()
+            (tmp / 'boot/initramfs-7.3.0-1.img').touch()
             if removed:
                 (tmp / 'var/lib/aurora').mkdir(parents=True)
                 (tmp / 'var/lib/aurora/plymouth-serial-arg-removed').touch()
@@ -1098,7 +1104,8 @@ class SpecTests(unittest.TestCase):
                 return (script.replace('%{_bindir}', str(tmp / 'bin')).replace('%{_sbindir}', str(tmp / 'bin'))
                         .replace('%{_sysconfdir}', str(tmp / 'etc'))
                         .replace('%{_localstatedir}', str(tmp / 'var')).replace('/run/systemd/system', str(tmp))
-                        .replace('/sys/firmware/devicetree/base', str(tmp / 'dt')))
+                        .replace('/sys/firmware/devicetree/base', str(tmp / 'dt'))
+                        .replace('/usr/lib/modules/', str(tmp / 'modules') + '/').replace('/boot/', str(tmp / 'boot') + '/'))
             env = dict(os.environ, PATH=f"{tmp / 'bin'}:{os.environ['PATH']}")
             subprocess.run(['bash', '-euc', render(post)], check=True, env=env)
             self.posttrans = subprocess.run(['bash', '-euc', render(posttrans)], env=env,
@@ -1107,7 +1114,7 @@ class SpecTests(unittest.TestCase):
                 self.assertEqual(self.posttrans.returncode, 0, self.posttrans.stderr)
             self.grubby = (tmp / 'grubby.log').read_text() if (tmp / 'grubby.log').exists() else ''
             self.serial_arg_settled = (tmp / 'var/lib/aurora/plymouth-serial-arg-removed').exists()
-            return state.read_text(), log.read_text() if log.exists() else ''
+            return state.read_text(), log.read_text().replace(str(tmp / 'boot'), 'BOOT') if log.exists() else ''
 
     # Device trees as the kernel shows them under /sys/firmware/devicetree/base.
     # U-Boot's stdout-path leaves out the node's unit address (an M2's and an
@@ -1199,17 +1206,20 @@ class SpecTests(unittest.TestCase):
         self.assertEqual(self.grubby.strip(), '--update-kernel=ALL --remove-args=plymouth.ignore-serial-consoles')
         self.assertFalse(self.serial_arg_settled)
 
+    REBUILD = '-f BOOT/initramfs-7.3.0-1.img 7.3.0-1'
+
     def test_theme_replaces_only_a_stock_default_and_rebuilds_the_initramfs(self):
         for stock in ('', 'bgrt', 'spinner', 'charge'):
             theme, dracut = self.run_theme_post(stock)
             self.assertEqual(theme, 'aurora', stock)
-            self.assertEqual(dracut.strip(), '-f --regenerate-all', stock)
+            self.assertEqual(dracut.strip(), self.REBUILD, stock)
 
     def test_theme_reports_a_failed_initramfs_rebuild(self):
+        # Reported, but a theme never fails the package transaction.
         theme, dracut = self.run_theme_post('aurora', dracut_status=1)
-        self.assertEqual(dracut.strip(), '-f --regenerate-all')
-        self.assertNotEqual(self.posttrans.returncode, 0)
-        self.assertIn('rebuilding the initramfs failed', self.posttrans.stderr)
+        self.assertEqual(dracut.strip(), self.REBUILD)
+        self.assertEqual(self.posttrans.returncode, 0)
+        self.assertIn('could not rebuild the initramfs of kernel(s) 7.3.0-1', self.posttrans.stderr)
 
     def test_theme_keeps_the_owners_choice(self):
         for chosen in ('solar', 'details'):
@@ -1220,9 +1230,10 @@ class SpecTests(unittest.TestCase):
     def test_theme_update_rebuilds_the_initramfs(self):
         # The initramfs carries its own copy of the theme and plymouthd.conf, so an
         # update of the selected theme must reach it, not only a switch to it.
+        # Only existing images: kernel 7.3.0-2 has no boot files yet.
         theme, dracut = self.run_theme_post('aurora')
         self.assertEqual(theme, 'aurora')
-        self.assertEqual(dracut.strip(), '-f --regenerate-all')
+        self.assertEqual(dracut.strip(), self.REBUILD)
 
     def test_kernel_ships_the_page_size_launcher_from_its_own_source(self):
         spec = (ROOT / 'packages' / 'kernel-aurora' / 'kernel-aurora.spec').read_text()
