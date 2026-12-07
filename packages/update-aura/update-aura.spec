@@ -1,6 +1,6 @@
 Name: update-aura
 Version: 20261124
-Release: 7%{?dist}.aurora
+Release: 8%{?dist}.aurora
 Summary: Transactional Aurora Stage 2 updates with retained-kernel DTB checks
 License: MIT
 URL: https://github.com/aurora-silicon/fedora-aurora
@@ -118,6 +118,9 @@ if [ -f /run/update-aura/enabled-units ]; then
 fi
 mkdir -p /var/lib/update-aura && touch /var/lib/update-aura/repair-pending || :
 if [ -d /run/systemd/system ]; then
+    # systemd reloads changed units only after every %%posttrans: start the
+    # repair as this package ships it, not as the old one did.
+    systemctl daemon-reload || :
     systemctl --no-block start aurora-kernel-install-repair.service || :
 else
     %{_libexecdir}/aurora/kernel-install-repair || :
@@ -160,6 +163,12 @@ AURORA_RPM_TRANSACTION_PID=$PPID %{_sbindir}/update-aura --transaction-begin || 
 %config(noreplace) %{_sysconfdir}/sysconfig/update-m1n1
 
 %changelog
+* Tue Dec 08 2026 Ryan Murray <ryan@aurorasilicon.org> - 20261124-8
+- Reload systemd before %%posttrans starts aurora-kernel-install-repair.service.
+  systemd's own reload runs after every %%posttrans, so an upgrade started the
+  previous unit definition and systemctl warned that the unit file had
+  changed on disk.
+
 * Mon Dec 07 2026 Ryan Murray <ryan@aurorasilicon.org> - 20261124-7
 - Qualify /chosen/aurora,aura-stage1-version like asahi,m1n1-stage1-version:
   it carries the same, possibly stock m1n1, value, so it no longer marks a
