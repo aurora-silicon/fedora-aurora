@@ -126,8 +126,13 @@ jobs:
             RELEASE_TAG=$(git -C "$GITHUB_WORKSPACE" tag --list "$prefix*" | python3 scripts/next-tag.py "$prefix")
           fi
           python3 -c 'import os,sys; sys.path.insert(0,"scripts"); import fedoralib; fedoralib.snapshot(os.environ["RELEASE_TAG"], int(os.environ["FEDORA_RELEASE"]))'
-          if "$GITHUB_WORKSPACE/scripts/gh-retry" release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+          # A draft is what an interrupted release step leaves (it has no tag yet, so next-tag.py picks
+          # its name again); the release step resumes it. A published release is final.
+          draft=$("$GITHUB_WORKSPACE/scripts/gh-retry" release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null || true)
+          if [[ $draft == false ]]; then
             echo "Release $RELEASE_TAG already exists" >&2; exit 1
+          elif [[ $draft == true ]]; then
+            echo "Release $RELEASE_TAG is a draft left by an interrupted run; the release step resumes it" >&2
           fi
           echo "tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -176,15 +181,19 @@ jobs:
             for run in "${runs[@]}"; do
               "$GITHUB_WORKSPACE/scripts/gh-retry" api "repos/$GITHUB_REPOSITORY/actions/runs/$run" > "build-$run.json"
               names=()
-              while read -r name; do names+=(--name "$name"); done < <(
+              while read -r name; do names+=("$name"); done < <(
                 "$GITHUB_WORKSPACE/scripts/gh-retry" api "repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts?per_page=100" --paginate \
                   --jq '.artifacts[] | select(.expired == false) | .name' |
                   python3 -c 'import os,sys; names=sys.stdin.read().splitlines(); f=os.environ["FEDORA_RELEASE"]; print("\n".join(n for n in names if (n.startswith("rpm-f45-") if f == "45" else n.startswith("rpm-") and not n.startswith("rpm-f45-"))))'
               )
               ((${#names[@]}))
-              gh run download "$run" --repo "$GITHUB_REPOSITORY" "${names[@]}" --dir "downloaded/$run"
+              # One artifact per call: gh unpacks a lone artifact without its own
+              # directory, and import-rpm-build.py reads rpm-*/out/manifests.
+              for name in "${names[@]}"; do
+                gh run download "$run" --repo "$GITHUB_REPOSITORY" --name "$name" --dir "downloaded/$run/$name"
+              done
               python3 scripts/import-rpm-build.py --fedora-release "$FEDORA_RELEASE" --metadata "build-$run.json" --artifacts "downloaded/$run" \
-                --repository "$GITHUB_REPOSITORY" --output input-build --matching-only
+                --repository "$GITHUB_REPOSITORY" --output input-build --matching-only --verify-provenance
             done
           else
             python3 scripts/collect-builds.py --fedora-release "$FEDORA_RELEASE" --plan build-plan.json --repository "$GITHUB_REPOSITORY" \
@@ -494,9 +503,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ needs.plan.outputs.release-tag }}
         run: |
-          "$GITHUB_WORKSPACE/scripts/gh-retry" release create "$RELEASE_TAG" assets/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --prerelease --title "Fedora Aurora $RELEASE_TAG" \
-            --notes 'Signed development package set. Every asset carries a GitHub build provenance attestation (SHA256SUMS). Deploying it to a channel is a separate step; image installation qualification is recorded separately.'
+          # About 500 assets: upload them as a draft in paced batches, then publish (scripts/gh-release-paced).
+          "$GITHUB_WORKSPACE/scripts/gh-release-paced" "$RELEASE_TAG" assets "Fedora Aurora $RELEASE_TAG" \
+            'Signed development package set. Every asset carries a GitHub build provenance attestation (SHA256SUMS). Deploying it to a channel is a separate step; image installation qualification is recorded separately.'
           echo "Published [$RELEASE_TAG](https://github.com/$GITHUB_REPOSITORY/releases/tag/$RELEASE_TAG)." >> "$GITHUB_STEP_SUMMARY"
 
   deploy:

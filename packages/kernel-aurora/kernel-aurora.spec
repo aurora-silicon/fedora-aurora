@@ -1,4 +1,4 @@
-%global commit a851ca0edfc9bf1cc5e0a5cca8756f068e1d2e48
+%global commit f5f6446c02653b0458d25d8f89b6d3977944c492
 %global krel %{version}-%{release}.aarch64
 %global debug_package %{nil}
 # modules_install signs every module (CONFIG_MODULE_SIG_ALL) after
@@ -14,7 +14,7 @@
 %global ctxr_execmem 1
 Name: kernel-aurora
 Version: 7.3.0
-Release: 42%{?dist}.aurora
+Release: 56%{?dist}.aurora
 Summary: Aurora kernel for Apple Silicon Macs
 License: GPL-2.0-only
 URL: https://github.com/aurora-silicon/linux
@@ -47,12 +47,17 @@ Requires: update-m1n1 >= 20261107
 # sep-key interfaces 3 and 4 (linux#1506, #1544): aurora-fido before 0.2.0-2
 # speaks only 1 and 2 and crash-loops against this kernel.
 Conflicts: aurora-fido < 0.2.0-2
+# linux#3212 refuses the first speaker grant after another file wrote the mux.
+# The self-check of speakerguardd-v2 before 0.69 (without speakerguardd#269)
+# writes it that way and fails, and the speakers stay at the kernel's floor.
+Conflicts: speakerguardd-v2 < 1.0.0~alpha.2-0.69
 # SN012776 amp settings come from the DT that aura 1.0.0b5 fills in
 # (https://github.com/aurora-silicon/linux/pull/981,
 # https://github.com/aurora-silicon/aura/pull/75); under an older Stage 2
-# the speakers stay off. This pin's device trees were qualified with
-# aura 1.0.0b17 (the Stage 2 this repository ships), so require it.
-Requires: aura >= 1.0.0~b17
+# the speakers stay off. This pin's J473 device tree runs HDMI from the
+# primary display processor (linux#3405), which needs aura 1.0.0b18
+# (aura#544), so require it.
+Requires: aura >= 1.0.0~b18
 # apple-avd loads apple/avd-fw-v*.bin from /usr/lib/firmware; without the
 # images the decoder does not probe. Its queued transport needs queue ABI 2
 # with per-image codec VP pools (avd-fw 6756ca99), and the T8122 (M3) device
@@ -93,8 +98,8 @@ Requires: grubby
 The userpages launcher runs a program and its descendants with another
 userspace page size, such as 4K pages on the 16K Aurora kernel:
 userpages 4k COMMAND. It is built from the kernel source, whose private
-prctl interface it uses. Installing it adds user4k=on to the kernel command
-line; an owner's user4k=off is kept.
+prctl interface it uses. The kernel offers 4K userspace pages by default;
+user4k=off on the kernel command line turns them off.
 
 %prep
 %autosetup -p1 -n linux-%{commit}
@@ -159,10 +164,26 @@ if [ -x /usr/bin/kernel-install ]; then
 fi
 
 %posttrans -n aurora-userpages
-# Images are built with user4k=on; add it to an installed system's boot
-# entries and future kernels. Any user4k= the owner has set stays.
-if [ -f /etc/kernel/cmdline ] && ! grep -qE '(^|[[:space:]])user4k=' /etc/kernel/cmdline; then
-  grubby --update-kernel=ALL --args=user4k=on || :
+# The kernel offers 4K userspace pages without an argument now. Earlier
+# packages added user4k=on to every boot entry; take it out once. An owner's
+# user4k=off stays. The state file is written only after a checked read of
+# every boot entry shows the argument gone from them and from
+# /etc/kernel/cmdline, so a failed read or removal is retried next update.
+removed=/var/lib/aurora/user4k-arg-removed
+cmdline=/etc/kernel/cmdline
+carries() { grep -qE '(^|[[:space:]"])user4k=on([[:space:]"]|$)'; }
+if [ ! -e $removed ] && entries=$(grubby --info=ALL 2>/dev/null); then
+  present() {
+    { [ -f $cmdline ] && carries < $cmdline; } ||
+      echo "$entries" | grep -E '^args=' | carries
+  }
+  if present; then
+    grubby --update-kernel=ALL --remove-args=user4k=on || :
+    entries=$(grubby --info=ALL 2>/dev/null) || entries='args="user4k=on"'
+  fi
+  if ! present; then
+    mkdir -p "$(dirname $removed)" && touch $removed || :
+  fi
 fi
 
 %files
@@ -185,6 +206,94 @@ fi
 %{_docdir}/aurora-userpages/
 
 %changelog
+* Sun Dec 06 2026 Ryan Murray <ryan@aurorasilicon.org> - 7.3.0-56
+- aurora-userpages no longer adds user4k=on: the pinned kernel carries
+  linux#2731 (ffe545f4) and offers 4K userspace pages without it; user4k=off
+  still turns them off. %%posttrans takes the user4k=on that earlier
+  packages added out of the boot entries and /etc/kernel/cmdline once, and
+  writes /var/lib/aurora/user4k-arg-removed only after that removal worked
+  (or found nothing), so a failed one is retried by the next update. An
+  older kernel still installed (before 7.3.0-42) and booted as a fallback
+  then runs without 4K userspace pages until it is removed.
+
+* Sun Dec 06 2026 Ryan Murray <ryan@aurorasilicon.org> - 7.3.0-55
+- Pin aurora-silicon/linux main at f5f6446c for the Aurora Nightly
+  2026-12-06.2. It adds linux#2989: Apple NVMe sends every flush to the
+  drive and treats FUA as not durable, so fsync() survives a hard reset
+  (linux#4469, data loss). config and fedora.config are unchanged;
+  olddefconfig resolves the new options and validate-config.py passes.
+
+* Sat Dec 05 2026 Ryan Murray <ryan@aurorasilicon.org> - 7.3.0-54
+- Pin aurora-silicon/linux main at 43600d85 (merge of linux#4457), the
+  Aurora Nightly 2026-12-06 kernel. It includes linux#4256 (M5 boot panic
+  in apple_admac: hold the fw27 DCP idle-off until the DP audio DMA has
+  suspended). config and fedora.config are unchanged; olddefconfig
+  resolves the new options and validate-config.py passes.
+
+* Sat Dec 05 2026 Ryan Murray <ryan@aurorasilicon.org> - 7.3.0-53
+- Pin aurora-silicon/linux main at 1675a623 (merge of linux#3652), the
+  Aurora Nightly 2026-12-05 kernel. It stops one merge before linux#3685,
+  which lowers G17 GPU throughput on the A18 Pro (about 22% in glmark2).
+  config and fedora.config are unchanged; olddefconfig resolves the new
+  options and validate-config.py passes.
+
+* Wed Dec 02 2026 Aurora Silicon <hey@djdev.me> - 7.3.0-52
+- Enable CONFIG_TYPEC_TPS6598X_DEBUG_COMMANDS in kernel-aurora/config, the
+  root-only debugfs interface tuxvdmtool uses to reboot a Mac on a USB-C
+  cable from this one.
+- Conflict with speakerguardd-v2 before 1.0.0~alpha.2-0.69, whose silent
+  self-check fails on this kernel (linux#3212, speakerguardd#269).
+
+* Wed Dec 02 2026 Ryan Murray <ryan@aurorasilicon.org> - 7.3.0-51
+- Pin aurora-silicon/linux main at 9177b2d4 (merge of linux#3916), the
+  nightly freeze kernel. It carries linux#3886, which reverts linux#3668 and
+  eb64ee5f (they reset the M1 Pro/Max at s2idle), and linux#3907 (the M3
+  G16 GPU binds again).
+  config and fedora.config are unchanged; olddefconfig leaves the new
+  CONFIG_CPU_IDLE_GOV_TEO_DEFAULT unset.
+
+* Wed Dec 02 2026 Aurora Silicon <hey@djdev.me> - 7.3.0-50
+- Pin aurora-silicon/linux main at 6c83a2a6 for Edge qualification.
+
+* Wed Dec 02 2026 Aurora Silicon <hey@djdev.me> - 7.3.0-49
+- Track aurora-silicon/linux main at f53f2fe.
+
+* Tue Dec 01 2026 Ryan Murray <ryan@aurorasilicon.org> - 7.3.0-48
+- Pin aurora-silicon/linux main at ca5ea532 (merge of linux#2673, J713 USB-C
+  external display). Adds linux#2962, #3356, #3638, #3677, #3405 and #3689;
+  #3689 accepts the byte-sized OSLog buffer aura 1.0.0b18 hands the DCP over
+  with. config and fedora.config are unchanged; olddefconfig resolves the two
+  lines asahi.config gained (CONFIG_HID_APPLE_MTP_KIWI=m, CONFIG_USB_BILLBOARD=m).
+- Require aura 1.0.0b18, the Stage 2 these device trees need (aura#544).
+
+* Sat Nov 28 2026 Ryan Murray <ryan@aurorasilicon.org> - 7.3.0-47
+- Enable CONFIG_DRM_AMDGPU_SI, CONFIG_DRM_AMDGPU_CIK, and CONFIG_DRM_AMD_DC_SI
+  in kernel-aurora/config so GCN 1.0/1.1/1.2 eGPUs can bind amdgpu, matching
+  aurora_defconfig.
+- Pin published Linux 844781f1 with the Radeon and AMDGPU fixes in #3464 and #3466.
+
+* Sat Nov 28 2026 Ryan Murray <ryan@aurorasilicon.org> - 7.3.0-46
+- Pin aurora-silicon/linux main at 4a42f310. Adds the K114s dark-panel fix
+  (linux#3427: keep iBoot's refresh rate) and linux#3416, #3436, #3358 and
+  #3423 (ANE, AVD H.264, Thunderbolt).
+
+* Sat Nov 28 2026 Ryan Murray <ryan@aurorasilicon.org> - 7.3.0-45
+- Pin aurora-silicon/linux main at e25b4a0b. Adds the K boards' Touch ID
+  (linux#3376) and the other fixes merged since 94ea195b.
+
+* Sat Nov 28 2026 Ryan Murray <ryan@aurorasilicon.org> - 7.3.0-44
+- Pin aurora-silicon/linux main at 94ea195b, the frozen nightly SHA. Adds
+  the rest of the K-board set: the shared internal panel (linux#3350),
+  writable NVRAM (linux#3383), PMU RTC and SD reader (linux#3363), plus
+  the other fixes merged since dc7c873a.
+
+* Fri Nov 27 2026 Ryan Murray <ryan@aurorasilicon.org> - 7.3.0-43
+- Pin aurora-silicon/linux main at dc7c873a (merge of linux#3337). Adds the
+  K114s/K116c device trees (USB-C, N1, GPU, sound/AOP, ANE, MagSafe, USB4)
+  and the fixes merged since a851ca0e, among them linux#2818, linux#3252,
+  linux#3256 (SEP HDCP client), linux#3343 (J615 DP855), linux#2395 (T8132
+  MagSafe) and linux#3178.
+
 * Fri Nov 27 2026 Ryan Murray <ryan@aurorasilicon.org> - 7.3.0-42
 - Pin aurora-silicon/linux main at a851ca0e (merge of linux#3236). 9125b314
   was an 11-14 candidate outside main; its two G17 render-pool commits

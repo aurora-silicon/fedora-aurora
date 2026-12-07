@@ -19,7 +19,7 @@
 
 Name:          mutter
 Version:       50.6
-Release:       6%{?dist}.aurora
+Release:       9%{?dist}.aurora
 Summary:       Window and compositing manager based on Clutter
 
 # Automatically converted from old format: GPLv2+ - review is highly recommended.
@@ -44,6 +44,16 @@ Patch:         0004-renderer-native-Drop-power-save-page-flip-onscreens-on-dispo
 
 # Aurora: map linear sysfs backlights perceptually with CIE 1931 L* and a 1-nit floor
 Patch:         0005-backends-backlight-sysfs-Perceptual-CIE-1931-scale-for-linear-backlights.patch
+
+# Aurora: guard against outputs without a logical monitor during DRM lease reconfiguration
+Patch:         0006-drm-lease-ignore-outputs-without-a-monitor.patch
+
+# Aurora: backport upstream mutter 51 CRTC CTM Night Light fallback for outputs without GAMMA_LUT
+Patch:         0007-color-device-Fall-back-to-CTM-for-Night-Light.patch
+
+# Aurora: keep the GL viewport inside the view so wide multi-monitor stages
+# do not squash scaled panels (GL_MAX_VIEWPORT_DIMS clamp), linux#4736
+Patch:         0008-clutter-stage-Keep-the-GL-viewport-within-the-view-s-framebuffer.patch
 
 
 BuildRequires: cvt
@@ -229,6 +239,19 @@ Viewer for nested mutter instances.
 %{_libexecdir}/mutter-devkit
 
 %changelog
+* Mon Dec 07 2026 Ryan Murray <ryan@aurorasilicon.org> - 50.6-9.aurora
+- Keep the GL viewport within the stage view's framebuffer: with a scaled
+  built-in panel and several monitors the stage-wide viewport exceeded
+  GL_MAX_VIEWPORT_DIMS and the panel was squashed with a black strip.
+
+* Wed Dec 02 2026 Ryan Murray <ryan@aurorasilicon.org> - 50.6-8.aurora
+- Backport upstream mutter 51 CRTC CTM Night Light fallback so outputs without
+  GAMMA_LUT report NightLightSupported=true and apply Night Light / ambient
+  white point via CRTC CTM.
+
+* Sat Nov 28 2026 Ryan Murray <ryan@aurorasilicon.org> - 50.6-7.aurora
+- Guard meta_monitor_is_for_lease against outputs without a logical monitor.
+
 * Wed Nov 25 2026 Ryan Murray <ryan@aurorasilicon.org> - 50.6-6.aurora
 - Map sysfs backlights with scale=linear perceptually using CIE 1931 L*
   and lower their hardware floor to 1 nit instead of max/100.

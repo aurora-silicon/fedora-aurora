@@ -138,13 +138,18 @@ class ConfigureTests(unittest.TestCase):
                 self.assertIn("update-aura", names)
                 self.assertIn("kernel-aurora", names)
                 self.assertIn("mesa-aurora-vulkan-drivers", names)
+                self.assertIn("mesa-aurora-libOpenCL", names)
                 self.assertIn("aurora-flatpak-gl", names)
                 self.assertIn("libva-v4l2-request-avd", names)
+                self.assertIn("libavcodec-freeworld", names)
                 exclusions = {n.get("name") for p in out.rglob("*.xml")
                               for n in ET.parse(p).getroot().iter("ignore")}
                 self.assertTrue(set(configure.STOCK_FIRMWARE) <= exclusions)
                 self.assertFalse({"aurora-firmware", "aurora-wifi-firmware", "avd-fw"} & exclusions)
                 self.assertIn("dracut-config-rescue", exclusions)
+                # dnf5 fails on a requested package that matches only excluded ones.
+                self.assertFalse(names & exclusions, names & exclusions)
+                self.assertTrue({"amd-gpu-firmware", "intel-gpu-firmware", "nvidia-gpu-firmware"} <= names)
                 self.assertFalse((out / "repositories/asahi.xml").exists())
                 self.assertEqual((out / "root/etc/yum.repos.d/aurora.repo").read_text(), re.sub(
                     r"(?m)^baseurl=.*$", "baseurl=https://packages.example.org/fedora/$releasever/aarch64",
@@ -160,10 +165,9 @@ class ConfigureTests(unittest.TestCase):
         types = {path.stem: ET.parse(path).getroot().find("preferences/type")
                  for path in (out / "platforms").glob("*.xml")}
         self.assertEqual(types["workstation"].get("kernelcmdline"),
-                         "rhgb quiet loglevel=3 rd.udev.log_level=3 systemd.show_status=auto user4k=on "
-                         "plymouth.ignore-serial-consoles")
+                         "rhgb quiet loglevel=3 rd.udev.log_level=3 systemd.show_status=auto")
         self.assertEqual(types["minimal"].get("kernelcmdline"),
-                         "quiet loglevel=3 rd.udev.log_level=3 systemd.show_status=auto user4k=on")
+                         "quiet loglevel=3 rd.udev.log_level=3 systemd.show_status=auto")
         self.assertEqual(types["minimal"].get("rootfs_label"), "AURORA_ROOT")
 
     def test_every_profile_ships_the_page_size_launcher(self):
@@ -177,7 +181,8 @@ class ConfigureTests(unittest.TestCase):
                 arguments = {argument for p in (out / "platforms").glob("*.xml")
                              for node in ET.parse(p).getroot().iter("type")
                              for argument in node.get("kernelcmdline", "").split()}
-                self.assertIn("user4k=on", arguments)
+                # The kernel turns 4K userspace on by itself; no argument.
+                self.assertFalse({a for a in arguments if a.startswith("user4k=")})
         script = (self.root / "userpages-fedora-minimal/config.sh").read_text()
         check = script[script.index("# Every profile runs programs with 4K pages"):script.rindex("\nexit 0\n")]
         bindir = self.root / "userpages-bin"
@@ -222,6 +227,8 @@ class ConfigureTests(unittest.TestCase):
                 names = {n.get("name") for p in out.rglob("*.xml")
                          for n in ET.parse(p).getroot().iter("package")}
                 self.assertIn("openssh-server", names)
+                # USB4 and Thunderbolt PCIe tunnels need bolt on every profile.
+                self.assertIn("bolt", names)
         # Run the image's SSH check against stand-in rpm and systemctl.
         script = (self.root / "sshd-fedora-kde/config.sh").read_text()
         check = script[script.index("# Every profile ships the SSH server"):script.rindex("\nexit 0\n")]
@@ -278,7 +285,12 @@ class ConfigureTests(unittest.TestCase):
         self.prepare(out)
         repositories = {node.get("alias"): node for path in (out / "repositories").glob("*.xml")
                         for node in ET.parse(path).getroot().iter("repository")}
-        self.assertEqual(set(repositories), {"fedora", "updates", "aurora"})
+        self.assertEqual(set(repositories), {"fedora", "updates", configure.BUILD_REPOSITORY_ALIAS})
+        # No dnf5 override from aurora-repos may apply to a build repository:
+        # KIWI writes no gpgkey= line, so repo_gpgcheck=1 empties it.
+        overridden = set(re.findall(r"(?m)^\[([^\]]+)\]", configure.OVERRIDE_FILE.read_text()))
+        self.assertTrue(overridden)
+        self.assertFalse(overridden & set(repositories), overridden & set(repositories))
         for alias, node in repositories.items():
             with self.subTest(alias=alias):
                 self.assertEqual(node.get("package_gpgcheck"), "true")
@@ -423,6 +435,12 @@ class ConfigureTests(unittest.TestCase):
         dropin.parent.mkdir()
         dropin.touch()
         self.assertTrue(accepted())
+        (units / "kmsconvt@.service").touch()
+        self.assertFalse(accepted())
+        kmscon_dropin = units / "kmsconvt@tty1.service.d/aurora-firstboot.conf"
+        kmscon_dropin.parent.mkdir()
+        kmscon_dropin.touch()
+        self.assertTrue(accepted())
         # Desktop images boot to the Aurora splash, never to the Fedora default.
         config.write_text(config.read_text().replace("/usr/share/plymouth/themes",
                                                      str(image / "usr/share/plymouth/themes")))
@@ -443,6 +461,20 @@ class ConfigureTests(unittest.TestCase):
         self.assertLessEqual({"gamemode", "aurora-gamemode"}, desktop_packages)
         base = ET.parse(output / "components/base.xml").getroot()
         self.assertFalse({"gamemode", "aurora-gamemode"} & {n.get("name") for n in base.iter("package")})
+
+    def test_mpv_defaults_are_fedora_45_desktop_only(self):
+        component = "components/desktop-environments.xml"
+        for release in ("44", "45"):
+            with self.subTest(release=release):
+                output = self.root / f"mpv-{release}"
+                receipt = self.prepare(output, lock={**self.lock, "fedora_release": release})
+                groups = ET.parse(output / component).iter("packages")
+                profiles = [group.get("profiles") for group in groups
+                            if group.find("package[@name='aurora-mpv-defaults']") is not None]
+                self.assertEqual(profiles, ["DesktopCommon"] if release == "45" else [])
+                self.assertEqual("aurora-mpv-defaults" in receipt["packages"][component], release == "45")
+                base = ET.parse(output / "components/base.xml")
+                self.assertIsNone(base.find(".//package[@name='aurora-mpv-defaults']"))
 
     def test_image_rejects_a_stale_kernel_before_export(self):
         output = self.root / "kernel-gate"

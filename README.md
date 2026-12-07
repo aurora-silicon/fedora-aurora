@@ -33,15 +33,28 @@ An image must consume an exact tested package set. Building RPMs, resolving an i
 
 `aurora-firmware` 44-3 applies the peripheral service preset on first installation. Image builds reject a disabled peripheral admission service. Package updates preserve an administrator's disabled or masked service settings. Existing development images containing 44-2 need `sudo systemctl preset --now aurora-peripherals.service` after updating to adopt the default; this command is an explicit choice to apply that preset.
 
-`aurora-firstboot` 0.1.8 creates the owner with the desktop's own setup on KDE and GNOME images: the first boot asks for the disk password on the boot splash, replaces the temporary encryption key with it and destroys both copies of that key, then Plasma Setup or GNOME Initial Setup creates the account before the greeter. The minimal image keeps a full-screen text wizard, and `aurora.firstboot=text` on the kernel command line starts it for recovery while no owner exists. The package ships an SELinux policy module that labels Aurora's first-boot programs as ordinary executables, so systemd runs them in `unconfined_service_t` with SELinux enforcing; earlier images ran them in `init_t`, where `chpasswd` is denied. It also keeps GRUB's lookups on the startup disk and reapplies that after GRUB updates. Images boot with `quiet loglevel=3 rd.udev.log_level=3 systemd.show_status=auto user4k=on`, and image composition rejects a desktop image without its account setup.
+`aurora-firstboot` 0.1.8 creates the owner with the desktop's own setup on KDE and GNOME images: the first boot asks for the disk password on the boot splash, replaces the temporary encryption key with it and destroys both copies of that key, then Plasma Setup or GNOME Initial Setup creates the account before the greeter. The minimal image keeps a full-screen text wizard, and `aurora.firstboot=text` on the kernel command line starts it for recovery while no owner exists. The package ships an SELinux policy module that labels Aurora's first-boot programs as ordinary executables, so systemd runs them in `unconfined_service_t` with SELinux enforcing; earlier images ran them in `init_t`, where `chpasswd` is denied. It also keeps GRUB's lookups on the startup disk and reapplies that after GRUB updates. Images boot with `quiet loglevel=3 rd.udev.log_level=3 systemd.show_status=auto`, and image composition rejects a desktop image without its account setup.
 
 `aurora-remix-scripts` 44-5 retires Plasma Setup's generated automatic login once Aurora's text wizard has created the owner.
 
-Per-process 4K userspace pages are on by default. `userpages 4k COMMAND` runs a program and the programs it starts with 4K pages on the 16K kernel, for software that assumes 4K pages; everything else keeps 16K pages. The launcher is `aurora-userpages`, a subpackage built from the `kernel-aurora` source (its private prctl interface comes from that tree), and `kernel-aurora` requires it, so an ordinary `dnf upgrade` installs it. The feature needs `user4k=on` on the kernel command line (about 0.2% of RAM for the 4K page records, see `/usr/share/doc/aurora-userpages/README.rst`). Images are built with it, and on installed systems `aurora-userpages` adds it with `grubby --update-kernel=ALL --args=user4k=on` unless `/etc/kernel/cmdline` already sets `user4k=`. To turn it off, set `sudo grubby --update-kernel=ALL --args=user4k=off` and reboot; updates keep that choice. `userpages --status` shows the current process's page size and selection.
+Per-process 4K userspace pages are on by default. `userpages 4k COMMAND` runs a program and the programs it starts with 4K pages on the 16K kernel, for software that assumes 4K pages; everything else keeps 16K pages. The launcher is `aurora-userpages`, a subpackage built from the `kernel-aurora` source (its private prctl interface comes from that tree), and `kernel-aurora` requires it, so an ordinary `dnf upgrade` installs it. The kernel turns the feature on by itself (about 0.2% of RAM for the 4K page records, see `/usr/share/doc/aurora-userpages/README.rst`); no kernel argument is needed, and `aurora-userpages` removes the `user4k=on` that earlier releases added. To turn it off, set `sudo grubby --update-kernel=ALL --args=user4k=off` and reboot; updates keep that choice. `userpages --status` shows the current process's page size and selection.
 
 `fex-emu` is FEX from Aurora's fork (aurora-silicon/fex, pinned with its submodules in `sources.json`), built from Fedora's recipe with the same subpackages, so it replaces Fedora's build: the Aurora repository's `priority=1` makes `dnf install fex-emu` choose Aurora's. `fex` stays Fedora's unrelated field-extraction tool. `steam` (from `aurora-steam-native`) installs Valve's native ARM64 client for the user on the first start and runs it in a 4 KiB page process tree through `userpages`. Desktop images carry `gamemode` and `aurora-gamemode`, Plasma and GNOME installs get them on upgrade through a weak dependency of `aurora-platform`, and `steam` registers each game's processes with GameMode while the game runs: games then run on the P cores of Macs with at least four, with the `schedutil` governor kept. To opt out, set `AURORA_STEAM_GAMEMODE=0` in the environment (for example in `~/.config/environment.d/`), or remove both packages with `sudo dnf remove aurora-gamemode gamemode`. FEX needs 4 KiB pages as well: run it from such a tree, for example `userpages 4k FEXBash` (`/usr/share/doc/fex-emu/README.aurora`). On kernels with the memory-model prctl, FEX uses hardware TSO.
 
 ProRes video uses the ProRes engine of Apple silicon Macs through V4L2 mem2mem. `ffmpeg` (the `ffmpeg-free` and `libav*-free` packages) and `gstreamer1-plugins-good` are Fedora's dist-git recipes with Aurora's patches: FFmpeg gains the `prores_v4l2m2m` decoder and encoder, enabled in Fedora's codec lists, with the V4L2 buffer stride and raw format fixes they need (Fedora 44: 8.1.3-3.aurora1, the patches rebased onto 8.1.3; Fedora 45: 9.0.2-4.aurora1), and GStreamer's video4linux2 plugin gains `v4l2proresdec` and `v4l2proresenc`, and v4l2videodec switches to a supported capture format before acquiring it (1.28.9-1.aurora1 on both). `distgit.json` pins the Fedora commit; the archives come from Fedora's lookaside cache by their `sources` digests.
+
+Steam can use [native Aurora Proton](packages/aurora-proton/README.md)
+(`aurora-proton`, recommended by `aurora-steam-native`): Aurora's rebuilt ARM64
+ntdll for GE-Proton11-9 with the SME signal-frame fix. On first launch the
+launchers download and verify the pinned GE release (about 620 MiB) and prepare
+a writable per-user `Aurora-Proton11-9` tool without replacing personal
+settings; if that fails, Steam starts without it. Select `Aurora-Proton11-9` in
+a game's Steam Compatibility settings. A nonempty
+`STEAM_EXTRA_COMPAT_TOOLS_PATHS` takes precedence, and `AURORA_STEAM_PROTON=0`
+disables default preparation. Aurora Play discovers configured native tools;
+Stats is available only when a native MangoHud Vulkan layer is installed.
+If migrating a manual upstream install, use `/usr/bin/aurora-play` and review
+your own `~/.local/bin/aurora-play` or desktop overrides; packages leave them alone.
 
 Image builds run `scripts/check-basics.py` on the finished filesystems after `finalize-image`. The root is mounted read-only from `root.img`; the EFI files and `boot.img` are read as the installer writes them. The build fails unless the image has a generated UTF-8 default locale, its desktop's terminal (Ptyxis, Console or gnome-terminal; Konsole) with a launcher, GNOME's backgrounds with an existing default picture or Plasma's wallpapers, NetworkManager enabled with the desktop's network settings, logind's lid-close suspend left in place, no unit file or drop-in marked executable, and a GRUB stub that finds /boot by its UUID marker on the startup disk with hinted lookups only.
 
@@ -61,6 +74,20 @@ and common USB4/Thunderbolt PCIe networking, storage, USB audio and external GPU
 modules. Firmware for Intel Wi-Fi and AMD/Intel/NVIDIA GPUs is a hard platform
 dependency so minimal images do not silently omit it with weak dependencies
 disabled. Physical dock, storage and external GPU qualification remains pending.
+
+USB4 and Thunderbolt devices get their PCIe tunnel (an NVMe enclosure, the PCIe
+devices of a dock) only once userspace authorizes them: the kernel's USB4 domain
+is at security level `user`. `aurora-platform-core` requires `bolt` on every
+profile. boltd starts at the first Thunderbolt device and, where the domain
+reports `iommu_dma_protection` = 1, enrolls a new device itself with bolt's
+`iommu` policy (including on the lock screen and before login, with no prompt),
+so its tunnel comes up before a USB4 enclosure gives up and falls back to USB 3
+(about 10 s). `boltctl config auth-mode disabled` stops new enrolment.
+`boltctl list` shows the enrolled devices and `boltctl forget` removes one;
+Plasma's Thunderbolt settings and GNOME Settings (Privacy & Security) show the
+same list. A drive already plugged in at power-on may fall back before boltd
+runs, for example while the disk passphrase prompt waits; plug it in again after
+login and it comes up over USB4.
 
 SEP initialization is supplied by `aurora-sep` and the Aurora `libfprint` build.
 The boot timer defers probing until persistent state is available, extracts local

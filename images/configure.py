@@ -16,6 +16,8 @@ import xml.etree.ElementTree as ET
 HERE = Path(__file__).resolve().parent
 # The image keeps aurora-repos's file, so a later aurora-repos can replace it.
 REPOSITORY_FILE = HERE.parent / "packages/aurora-repos/aurora.repo"
+OVERRIDE_FILE = HERE.parent / "packages/aurora-repos/aurora-override.repo"
+BUILD_REPOSITORY_ALIAS = "aurora-image"
 PROFILES = {
     "fedora-kde": "Workstation-KDE",
     "fedora-gnome": "Workstation-GNOME",
@@ -36,18 +38,24 @@ PACKAGES = {
     ]),
     "components/base.xml": ("Common", [
         "aurora-release", "aurora-repos", "aurora-logos", "aurora-platform", "aurora-remix-scripts",
-        "aurora-firstboot", "aurora-secboot", "aurora-sep", "libfprint", "mesa-aurora-dri-drivers", "mesa-aurora-vulkan-drivers",
+        "aurora-firstboot", "aurora-secboot", "aurora-sep", "libfprint", "mesa-aurora-dri-drivers", "mesa-aurora-vulkan-drivers", "mesa-aurora-va-drivers",
+        "mesa-aurora-libOpenCL",
+        "amd-gpu-firmware", "intel-gpu-firmware", "nvidia-gpu-firmware",
         # Flatpak apps load GL and Vulkan from the runtime's GL extension, not
         # the host: without GL.aurora they run Flathub's GL.default Mesa.
         "aurora-flatpak-gl",
-        "aurora-firmware", "avd-fw", "libva-v4l2-request-avd", "upower", "alsa-ucm-conf-aurora", "aurora-audio", "speakerguardd",
-        "speakersafetyd-aurora-profiles",
+        "aurora-firmware", "avd-fw", "libva-v4l2-request-avd", "libavcodec-freeworld", "upower", "alsa-ucm-conf-aurora", "aurora-audio",
+        # The only speaker stack (aurora-audio and aurora-platform require it too).
+        "speakerguardd-v2", "aurora-speaker-upgrade",
         # Fedora's SSH server, on every profile; aurora-release presets it off.
         "openssh-server",
         # The Touch ID security key: installed, off until `aurora-fido enable`.
         "aurora-fido",
         # OpenSSH ecdsa-sk keys in the Secure Enclave, for members of sep-key.
         "aurora-sep-sk",
+        # USB4 and Thunderbolt devices get their PCIe tunnel once bolt
+        # authorizes them; aurora-platform-core requires it too.
+        "bolt",
     ]),
     # Desktop images boot to the Aurora splash: aura's logo, kept still, with a spinner.
     "components/desktop-environments.xml": ("DesktopCommon", [
@@ -57,15 +65,16 @@ PACKAGES = {
         "gamemode", "aurora-gamemode",
     ]),
 }
+INSTALLED = {name for _, names in PACKAGES.values() for name in names}
 # The Fedora hardware-support collection includes the stock firmware bundle.
 # The installer provisions firmware for the target Mac separately.
 STOCK_FIRMWARE = [
-    "linux-firmware", "amd-gpu-firmware", "amd-ucode-firmware",
+    "linux-firmware", "amd-ucode-firmware",
     "atheros-firmware", "brcmfmac-firmware", "cirrus-audio-firmware",
-    "intel-audio-firmware", "intel-gpu-firmware", "intel-npu-firmware",
+    "intel-audio-firmware", "intel-npu-firmware",
     "iwlbluetooth-firmware", "iwlegacy-firmware", "iwlwifi-dvm-firmware",
     "iwlwifi-mld-firmware", "iwlwifi-mvm-firmware", "libertas-firmware",
-    "mt7xxx-firmware", "nvidia-gpu-firmware", "nxpwireless-firmware",
+    "mt7xxx-firmware", "nxpwireless-firmware",
     "qcom-firmware", "qcom-wwan-firmware", "realtek-firmware", "tiwilink-firmware",
 ]
 EXCLUDED = {
@@ -80,15 +89,6 @@ EXCLUDED = {
 # Quiet by default: the splash (desktops) or a clean console, with failures
 # still reported. systemd shows status only when a unit fails or stalls.
 QUIET_BOOT = ["quiet", "loglevel=3", "rd.udev.log_level=3", "systemd.show_status=auto"]
-# Per-process 4K userspace pages. aurora-userpages adds the same argument on
-# installed systems; an owner turns it off with user4k=off.
-USER_PAGES = ["user4k=on"]
-# A graphical splash (rhgb) must not give way to a serial console. Without
-# console=, the kernel also takes the device tree's stdout-path as a console
-# (the Neo's DockChannel UART, ttyDC0), and Plymouth then forces its text
-# "details" view on every display, the disk passphrase prompt included.
-# The serial console keeps the kernel's messages.
-GRAPHICAL_SPLASH = ["plymouth.ignore-serial-consoles"]
 ESP_FSCK = '''
 # Check the ESP at boot (fsck pass 2), like Fedora's installer.
 gawk -i inplace '$2 == "/boot/efi" && $3 == "vfat" { if ($5 == "") $5 = 0; $6 = 2 } { print $0 }' /etc/fstab
@@ -98,7 +98,7 @@ REPLACED = {
     "asahi-platform-metapackage", "asahi-repos", "fedora-asahi-remix-scripts",
     "asahi-scripts", "dracut-asahi", "asahi-fwupdate", "python3-asahi_firmware",
     "linux-firmware-vendor", "update-m1n1",
-    "alsa-ucm-asahi", "mesa-dri-drivers", "mesa-vulkan-drivers",
+    "alsa-ucm-asahi", "mesa-dri-drivers", "mesa-vulkan-drivers", "mesa-va-drivers",
     "fedora-release", "fedora-release-workstation", "fedora-release-kde",
 }
 
@@ -199,7 +199,7 @@ def prepare(source, destination, profile, repository_url, key, fingerprint, lock
             if parent.tag == "type" and parent.get("image") == "oem":
                 parent.set("rootfs_label", "AURORA_ROOT")
                 arguments = parent.get("kernelcmdline", "").split()
-                extra = QUIET_BOOT + USER_PAGES + (GRAPHICAL_SPLASH if "rhgb" in arguments else [])
+                extra = QUIET_BOOT
                 arguments += [argument for argument in extra if argument not in arguments]
                 parent.set("kernelcmdline", " ".join(arguments))
             if parent.tag == "systemdisk":
@@ -218,7 +218,10 @@ def prepare(source, destination, profile, repository_url, key, fingerprint, lock
                 if node.tag == "ignore":
                     name = node.get("name", "")
                     # Apply the full Aurora list once to the Common profile.
-                    if name in {"generic-release*", "generic-logos*", *STOCK_FIRMWARE}:
+                    # Upstream also ignores packages Aurora installs (the PCIe
+                    # eGPU firmware); dnf5 refuses a request that matches only
+                    # excluded packages, so those ignores go.
+                    if name in {"generic-release*", "generic-logos*", *STOCK_FIRMWARE, *INSTALLED}:
                         parent.remove(node)
         write_xml(tree, path)
 
@@ -235,8 +238,13 @@ def prepare(source, destination, profile, repository_url, key, fingerprint, lock
             node.set("from", "this://./repositories/aurora.xml")
     write_xml(tree, destination / "config.xml")
 
+    packages_by_component = PACKAGES.copy()
+    if lock["fedora_release"] == "45":
+        component = "components/desktop-environments.xml"
+        desktop_profile, desktop_packages = packages_by_component[component]
+        packages_by_component[component] = (desktop_profile, [*desktop_packages, "aurora-mpv-defaults"])
     for (name, (selected_profile, packages)), tag in [
-            *((item, "package") for item in PACKAGES.items()),
+            *((item, "package") for item in packages_by_component.items()),
             *((item, "ignore") for item in EXCLUDED.items())]:
         path = destination / name
         tree = ET.parse(path)
@@ -259,8 +267,15 @@ def prepare(source, destination, profile, repository_url, key, fingerprint, lock
     (destination / key_name).write_bytes(key_bytes)
     repository = ET.Element("image")
     # Package signatures are checked as for the Fedora repositories above.
+    # The build repository has its own alias. aurora-repos ships a dnf5
+    # override for the [aurora] repository (repo_gpgcheck=1), and once that
+    # package is in the image root dnf5 applies it to a KIWI repository of the
+    # same name too. KIWI imports <signing> keys into the rpm database but
+    # writes no gpgkey= line, so the metadata check finds no key and dnf5
+    # leaves the repository empty: every Aurora package then has "no match".
+    # The installed system keeps the [aurora] repository file written below.
     node = ET.SubElement(repository, "repository", {
-        "type": "rpm-md", "alias": "aurora", "sourcetype": "baseurl", "priority": "1",
+        "type": "rpm-md", "alias": BUILD_REPOSITORY_ALIAS, "sourcetype": "baseurl", "priority": "1",
         "package_gpgcheck": "true",
     })
     origin = ET.SubElement(node, "source", {"path": kiwi_source})
@@ -319,6 +334,11 @@ fi
 if [[ -f /usr/lib/systemd/system/plymouth-quit.service &&
       ! -f /usr/lib/systemd/system/plymouth-quit.service.d/aurora-firstboot.conf ]]; then
     echo 'The boot splash must stay up for the first-boot disk-password prompt' >&2
+    exit 1
+fi
+if [[ -f /usr/lib/systemd/system/kmsconvt@.service &&
+      ! -f /usr/lib/systemd/system/kmsconvt@tty1.service.d/aurora-firstboot.conf ]]; then
+    echo 'kmsconvt@tty1.service must wait for Aurora first-boot setup in this image' >&2
     exit 1
 fi
 if [[ -f /usr/share/plymouth/themes/aurora/aurora.plymouth &&
@@ -397,7 +417,7 @@ exit 0
                    "root_label": "AURORA_ROOT",
                    "root_subvolume": "root", "home_subvolume": "home",
                    "boot_manager": "grub2", "initramfs": "dracut"},
-        "packages": {name: packages for name, (_, packages) in PACKAGES.items()},
+        "packages": {name: packages for name, (_, packages) in packages_by_component.items()},
         "excluded_packages": {name: packages for name, (_, packages) in EXCLUDED.items()},
         "build_command": ["kiwi-ng", "--target-arch=aarch64", "--type=oem", f"--profile={PROFILES[profile]}",
                           "system", "build", "--description", str(destination.resolve()),

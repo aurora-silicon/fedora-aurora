@@ -1,7 +1,7 @@
-%global commit fb366c1c3135e4a45cf52a754251ce61993c6357
+%global commit d9191e207c376c449a141251c0260e375acec01f
 Name: aurora-camera-denoise
 Version: 0.1.0
-Release: 10%{?dist}
+Release: 13%{?dist}
 Summary: Noise filter for the built-in camera on Apple silicon
 License: MIT
 URL: https://github.com/aurora-silicon/camera-denoise
@@ -54,6 +54,9 @@ install -Dm644 %{SOURCE1} %{buildroot}%{_userpresetdir}/80-aurora-camera-denoise
 %{_bindir}/aurora-camera-denoise-compare
 %{_bindir}/aurora-camera-denoise-metrics
 %{_datadir}/aurora-camera-denoise/
+%{_datadir}/wireplumber/wireplumber.conf.d/99-aurora-camera-denoise.conf
+%{_datadir}/wireplumber/scripts/monitors/v4l2/aurora-camera-names.lua
+%{_datadir}/wireplumber/scripts/node/aurora-hide-raw-camera.lua
 %dir %{_libdir}/aurora-camera-denoise
 %{_libdir}/aurora-camera-denoise/cdn-backend-ave.so
 %{_libdir}/aurora-camera-denoise/cdn-backend-ane.so
@@ -61,6 +64,17 @@ install -Dm644 %{SOURCE1} %{buildroot}%{_userpresetdir}/80-aurora-camera-denoise
 %{_userpresetdir}/80-aurora-camera-denoise.preset
 
 %changelog
+* Mon Dec 07 2026 Ryan Murray <ryan@aurorasilicon.org> - 0.1.0-13
+- Update to d9191e20: output geometry checks, macOS-style camera names,
+  raw camera hidden behind the filter, portal permissions kept on stop.
+
+* Thu Dec 03 2026 Ryan Murray <ryan@aurorasilicon.org> - 0.1.0-12
+- Restore the previous camera-denoise source to preserve portal camera access.
+
+* Thu Dec 03 2026 Ryan Murray <ryan@aurorasilicon.org> - 0.1.0-11
+- Update to camera-denoise 83a86919 (camera-denoise#23: ship WirePlumber rules
+  to hide raw V4L2 camera while filtered and strip " (V4L2)" suffix).
+
 * Wed Nov 25 2026 Ryan Murray <ryan@aurorasilicon.org> - 0.1.0-10
 - Refresh to camera-denoise fb366c1c.
 
