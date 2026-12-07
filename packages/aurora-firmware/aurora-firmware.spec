@@ -1,12 +1,12 @@
 Name: aurora-firmware
 Version: 44
-Release: 8%{?dist}
+Release: 9%{?dist}
 Summary: Aurora device firmware and peripheral ordering
 License: MIT
 URL: https://github.com/aurora-silicon/fedora-aurora
 BuildArch: noarch
 
-Requires: aurora-vendor-firmware bash kmod coreutils grep cpio findutils
+Requires: aurora-vendor-firmware >= 20261207 bash kmod coreutils grep cpio findutils
 BuildRequires: systemd-rpm-macros
 %{?systemd_requires}
 
@@ -49,6 +49,10 @@ install -Dm644 %{_sourcedir}/90-aurora-peripherals.preset %{buildroot}/usr/lib/s
 /usr/lib/systemd/system-preset/90-aurora-peripherals.preset
 
 %changelog
+* Mon Dec 07 2026 Ryan Murray <ryan@aurorasilicon.org> - 44-9
+- Depend on the renamed aurora-firmware dracut module from
+  aurora-vendor-firmware >= 20261207.
+
 * Sun Dec 06 2026 Ryan Murray <ryan@aurorasilicon.org> - 44-8
 - The vendor firmware hook takes /chosen/aurora,efi-system-partition as
   well as asahi,efi-system-partition (LEGACY-ASAHI(2027-02-28)).
