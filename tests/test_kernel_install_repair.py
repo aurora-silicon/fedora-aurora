@@ -2,6 +2,7 @@
 boot entry, newest last, and leaves everything else alone."""
 
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import tempfile
@@ -73,6 +74,40 @@ esac
             f'add 7.3.0-26.fc45.aurora.aarch64 {modules}/7.3.0-26.fc45.aurora.aarch64/vmlinuz',
             f'add 7.3.0-27.fc45.aurora.aarch64 {modules}/7.3.0-27.fc45.aurora.aarch64/vmlinuz',
         ])
+
+    def test_an_entry_with_a_wider_version_separator_counts(self):
+        # Fedora's stock BLS entries pad the key: "version    <krel>". Such an
+        # entry is the kernel's boot entry; it is not added again.
+        self.kernel('7.3.0-53.fc45.aurora.aarch64')
+        (self.entries / 'abc-7.3.0-53.fc45.aurora.aarch64.conf').write_text(
+            'title Aurora\nversion    7.3.0-53.fc45.aurora.aarch64\n')
+        self.kernel('7.3.0-52.fc45.aurora.aarch64')
+        (self.entries / 'abc-7.3.0-52.fc45.aurora.aarch64.conf').write_text(
+            'title Aurora\nversion\t7.3.0-52.fc45.aurora.aarch64 \n')
+        self.assertEqual(self.run_repair(), [])
+
+    def test_entries_are_read_without_awk(self):
+        # update-aura does not require gawk: the scan must work on a root
+        # with only the tools the spec pulls in (no awk on PATH at all).
+        tools = self.root / 'tools'
+        tools.mkdir()
+        for tool in ('sh', 'sort', 'tail', 'cut', 'rm', 'wc', 'sleep', 'cat'):
+            found = shutil.which(tool)
+            if found:
+                (tools / tool).symlink_to(found)
+        self.kernel('7.3.0-53.fc45.aurora.aarch64')
+        (self.entries / 'abc-7.3.0-53.fc45.aurora.aarch64.conf').write_text(
+            'title Aurora\nversion    7.3.0-53.fc45.aurora.aarch64')
+        (self.entries / 'dangling.conf').symlink_to(self.root / 'missing.conf')
+        self.kernel('7.3.0-54.fc45.aurora.aarch64')
+        self.assertEqual(self.run_repair(PATH=f'{self.bin}:{tools}'), [
+            f'add 7.3.0-54.fc45.aurora.aarch64 {self.modules}/7.3.0-54.fc45.aurora.aarch64/vmlinuz'])
+
+    def test_a_version_that_only_starts_the_same_is_no_entry(self):
+        self.kernel('7.3.0-53.fc45.aurora.aarch64')
+        (self.entries / 'abc-x.conf').write_text('version 7.3.0-53.fc45.aurora.aarch64.debug\n')
+        self.assertEqual(self.run_repair(), [
+            f'add 7.3.0-53.fc45.aurora.aarch64 {self.modules}/7.3.0-53.fc45.aurora.aarch64/vmlinuz'])
 
     def test_an_older_kernel_without_an_entry_does_not_take_the_default(self):
         self.kernel('7.3.0-26.fc45.aurora.aarch64')
