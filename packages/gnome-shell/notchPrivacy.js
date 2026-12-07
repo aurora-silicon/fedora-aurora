@@ -27,12 +27,16 @@ const BEZEL_CAMERA_PANELS = new Set([
     'apple,panel-j700',
 ]);
 
-// Provisional PROLED aperture estimates in native panel pixels. Optical
-// calibration is pending; the live DT supplies the number of reserved rows.
+// PROLED panel modes for the saved-kernel fallback.
 const PROLED_PANELS = new Map([
     ['apple,panel-k114', [3024, 1986]],
     ['apple,panel-k116', [3472, 2266]],
 ]);
+
+// The 14-inch and 16-inch MacBook Pro dimensional drawings (sheet 1, detail A)
+// put the centred 11.77 × 6.38 mm camera and sensor keep-out 1.60 mm below
+// the active screen edge. Convert at 254 ppi and verify the outline optically.
+const PROLED_KEEPOUT = {width: 118, y: 16, height: 64, radius: 32};
 
 export function readSavedPanelGeometry(root = Gio.File.new_for_path('/sys/firmware/devicetree/base')) {
     try {
@@ -60,7 +64,7 @@ export function readSavedPanelGeometry(root = Gio.File.new_for_path('/sys/firmwa
             return {notchRows};
 
         const [panelWidth, panelHeight] = PROLED_PANELS.get(proled);
-        const width = 112, y = 18, height = 56, radius = 28;
+        const {width, y, height, radius} = PROLED_KEEPOUT;
         if (notchRows < y + height || notchRows >= panelHeight)
             return null;
         return {panelWidth, panelHeight, x: (panelWidth - width) / 2, y, width, height,
