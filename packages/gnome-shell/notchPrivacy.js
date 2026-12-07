@@ -81,17 +81,17 @@ function savedConnectorGeometry(panel, directory) {
         return panel;
 
     // With reserved rows alone, position the bar below the camera band. Both
-    // modes have a 16:10 usable desktop and the same native width.
+    // modes have a 16:10 usable desktop. DRM lists the preferred native mode
+    // before larger scaled modes, whose rows are not physical panel rows.
     const [, bytes] = directory.get_child('modes').load_contents(null);
-    const modes = [...DECODER.decode(bytes).matchAll(/^(\d+)x(\d+)$/gm)];
-    const native = modes.sort((a, b) => Number(b[1]) - Number(a[1]))[0];
-    if (!native)
-        return null;
-    const panelWidth = Number(native[1]);
-    const panelHeight = Math.round(panelWidth * 10 / 16) + panel.notchRows;
-    if (Number(native[2]) !== panelHeight && Number(native[2]) !== panelHeight - panel.notchRows)
-        return null;
-    return {panelWidth, panelHeight, notchRows: panel.notchRows, bandOnly: true};
+    for (const [, width, height] of DECODER.decode(bytes).matchAll(/^(\d+)x(\d+)$/gm)) {
+        const panelWidth = Number(width);
+        const usableHeight = Math.round(panelWidth * 10 / 16);
+        const panelHeight = usableHeight + panel.notchRows;
+        if (Number(height) === panelHeight || Number(height) === usableHeight)
+            return {panelWidth, panelHeight, notchRows: panel.notchRows, bandOnly: true};
+    }
+    return null;
 }
 
 function readCutouts() {
