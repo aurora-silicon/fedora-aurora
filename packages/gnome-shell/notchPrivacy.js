@@ -98,45 +98,100 @@ export function projectCutout(cutout, monitorWidth, monitorHeight) {
     };
 }
 
-function outline(cr, shape) {
-    const offset = LINE_WIDTH;
-    const x0 = shape.x - offset;
-    const x1 = shape.x + shape.width + offset;
-    const y0 = shape.y - offset;
-    const y1 = shape.y + shape.height + offset;
-    const r1 = shape.bottomRadius + offset;
-
-    if (shape.attached)
-        cr.moveTo(x0, y0);
-    else
-        cr.moveTo(x0, y0 + shape.topRadius + offset);
-    cr.lineTo(x0, y1 - r1);
-    cr.arcNegative(x0 + r1, y1 - r1, r1, Math.PI, Math.PI / 2);
-    cr.lineTo(x1 - r1, y1);
-    cr.arcNegative(x1 - r1, y1 - r1, r1, Math.PI / 2, 0);
-
-    if (shape.attached) {
-        cr.lineTo(x1, y0);
-        return;
-    }
-
-    const r0 = shape.topRadius + offset;
-    cr.lineTo(x1, y0 + r0);
-    cr.arcNegative(x1 - r0, y0 + r0, r0, 0, -Math.PI / 2);
-    cr.lineTo(x0 + r0, y0);
-    cr.arcNegative(x0 + r0, y0 + r0, r0, -Math.PI / 2, -Math.PI);
-    cr.closePath();
+function straight(x, y, endX, endY) {
+    const length = Math.hypot(endX - x, endY - y);
+    return {length, x, y, dx: (endX - x) / length, dy: (endY - y) / length};
 }
 
-function drawOutline(cr, shape, colour) {
+function quarterArc(x, y, radius, start) {
+    return {length: radius * Math.PI / 2, x, y, radius, start};
+}
+
+// The left half runs from the top edge (Notch) or the top centre
+// (Cutout, PROLED) to the bottom centre. The right half is its reflection.
+export function outlineHalf(shape) {
+    const left = shape.x - LINE_WIDTH;
+    const middle = shape.x + shape.width / 2;
+    const top = shape.y - LINE_WIDTH;
+    const bottom = shape.y + shape.height + LINE_WIDTH;
+    const topRadius = shape.topRadius + LINE_WIDTH;
+    const bottomRadius = shape.bottomRadius + LINE_WIDTH;
+    const pieces = [];
+
+    if (!shape.attached) {
+        pieces.push(straight(middle, top, left + topRadius, top));
+        pieces.push(quarterArc(left + topRadius, top + topRadius, topRadius, -Math.PI / 2));
+    }
+    pieces.push(straight(left, shape.attached ? 0 : top + topRadius, left, bottom - bottomRadius));
+    pieces.push(quarterArc(left + bottomRadius, bottom - bottomRadius, bottomRadius, Math.PI));
+    pieces.push(straight(left + bottomRadius, bottom, middle, bottom));
+    return pieces.filter(piece => piece.length > 1e-7);
+}
+
+export function outlineSections(shape, state) {
+    const pieces = outlineHalf(shape);
+    const length = pieces.reduce((sum, piece) => sum + piece.length, 0);
+    const camera = state & CAMERA;
+    const hq = state & MIC_HQ;
+    const lq = state & MIC_LQ;
+    const sections = [];
+    const add = (colour, from, to, right = false) => sections.push({colour, from, to, right});
+
+    if (camera && hq && lq) {
+        if (shape.attached) {
+            const split = 2 * length / 3;
+            add(RED, 0, split);
+            add(ORANGE, split, length);
+            add(ORANGE, split, length, true);
+            add(GREEN, 0, split, true);
+        } else {
+            const margin = length / 6;
+            add(ORANGE, 0, margin);
+            add(ORANGE, length - margin, length);
+            add(ORANGE, 0, margin, true);
+            add(ORANGE, length - margin, length, true);
+            add(RED, margin, length - margin);
+            add(GREEN, margin, length - margin, true);
+        }
+    } else {
+        add(hq ? RED : lq ? ORANGE : GREEN, 0, length);
+        add(camera ? GREEN : lq ? ORANGE : RED, 0, length, true);
+    }
+    return {pieces, sections};
+}
+
+function traceSection(cr, pieces, from, to) {
+    let position = 0;
+    let started = false;
+
+    for (const piece of pieces) {
+        const a = Math.max(0, from - position);
+        const b = Math.min(piece.length, to - position);
+        position += piece.length;
+        if (a >= b)
+            continue;
+
+        if (piece.radius) {
+            cr.arcNegative(piece.x, piece.y, piece.radius,
+                piece.start - a / piece.radius, piece.start - b / piece.radius);
+        } else {
+            if (!started)
+                cr.moveTo(piece.x + a * piece.dx, piece.y + a * piece.dy);
+            cr.lineTo(piece.x + b * piece.dx, piece.y + b * piece.dy);
+        }
+        started = true;
+    }
+}
+
+function drawSection(cr, pieces, {colour, from, to}) {
     // Approximate a Gaussian blur in the cached drawing-area texture.
     for (let blur = GLOW_RADIUS; blur >= 1; blur--) {
-        outline(cr, shape);
+        traceSection(cr, pieces, from, to);
         cr.setLineWidth(LINE_WIDTH + 2 * blur);
         cr.setSourceRGBA(...colour, 0.13 * Math.exp(-(blur ** 2) / 14));
         cr.stroke();
     }
-    outline(cr, shape);
+    traceSection(cr, pieces, from, to);
     cr.setLineWidth(LINE_WIDTH);
     cr.setSourceRGBA(...colour, 0.98);
     cr.stroke();
@@ -180,15 +235,7 @@ function paintBar(cr, shape, state) {
     cr.mask(taper);
 }
 
-function paintSegment(cr, shape, colour, left, top, right, bottom) {
-    cr.save();
-    cr.rectangle(left, top, right - left, bottom - top);
-    cr.clip();
-    drawOutline(cr, shape, colour);
-    cr.restore();
-}
-
-export function paintOutline(cr, width, height, shape, state) {
+export function paintOutline(cr, shape, state) {
     if (!state)
         return;
     if (shape.bar) {
@@ -196,23 +243,15 @@ export function paintOutline(cr, width, height, shape, state) {
         return;
     }
 
-    const camera = state & CAMERA;
-    const hq = state & MIC_HQ;
-    const lq = state & MIC_LQ;
-    const middle = shape.x + shape.width / 2;
-
-    if (camera && hq && lq) {
-        const corner = shape.x + Math.max(shape.bottomRadius, shape.topRadius);
-        const midY = shape.y + shape.height / 2;
-        paintSegment(cr, shape, RED, 0, 0, corner, height);
-        paintSegment(cr, shape, RED, corner, 0, middle, midY);
-        paintSegment(cr, shape, ORANGE, corner, midY, middle, height);
-        paintSegment(cr, shape, GREEN, middle, 0, width, height);
-    } else if ((camera && (hq || lq)) || (hq && lq)) {
-        paintSegment(cr, shape, hq ? RED : ORANGE, 0, 0, middle, height);
-        paintSegment(cr, shape, camera ? GREEN : ORANGE, middle, 0, width, height);
-    } else {
-        drawOutline(cr, shape, camera ? GREEN : hq ? RED : ORANGE);
+    const {pieces, sections} = outlineSections(shape, state);
+    for (const section of sections) {
+        cr.save();
+        if (section.right) {
+            cr.translate(2 * shape.x + shape.width, 0);
+            cr.scale(-1, 1);
+        }
+        drawSection(cr, pieces, section);
+        cr.restore();
     }
 }
 
@@ -291,8 +330,7 @@ class NotchPrivacy {
             layer.set_size(...actor.get_size());
             layer.connect('repaint', () => {
                 const cr = layer.get_context();
-                const [width, height] = layer.get_surface_size();
-                paintOutline(cr, width, height, shape, state);
+                paintOutline(cr, shape, state);
                 cr.$dispose();
             });
             actor.add_child(layer);
