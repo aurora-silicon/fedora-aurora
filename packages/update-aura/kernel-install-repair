@@ -42,8 +42,21 @@ own=$(rpm -q --qf '%{INSTALLTID}\n' update-aura 2>/dev/null | sort -n | tail -n 
 kernels=$(rpm -q --qf '%{INSTALLTID} %{VERSION}-%{RELEASE}.%{ARCH}\n' kernel-aurora-core |
     sort -k2,2V)
 
+# BLS separates a key from its value with any run of spaces or tabs: the
+# stock entries Fedora writes use several ("version    7.3.0-53..."). read
+# splits on that run, so this needs nothing beyond the shell; an unreadable or
+# dangling entry is skipped rather than ending the scan.
 has_entry() {
-    grep -qsxF "version $1" "$entries"/*.conf
+    for conf in "$entries"/*.conf; do
+        [ -f "$conf" ] && [ -r "$conf" ] || continue
+        while read -r key value rest || [ -n "${key:-}" ]; do
+            if [ "$key" = version ] && [ "$value" = "$1" ] && [ -z "$rest" ]; then
+                return 0
+            fi
+            key=
+        done < "$conf"
+    done
+    return 1
 }
 
 newest=

@@ -65,6 +65,7 @@ jobs:
           from pathlib import Path
           sys.path.insert(0, 'scripts')
           import fedoralib
+          from gstreamer_rpm_pair import group_native_rows
           names = fedoralib.package_names('.')
           marked = lambda kind: {n for n in names if f'# aurora-builder: {kind}' in Path(f'packages/{n}/{n}.spec').read_text().splitlines()}
           x86, heavy = marked('x86_64'), marked('heavy')
@@ -89,6 +90,7 @@ jobs:
                   kernels = [row for row in rows if row['package'] == 'kernel-aurora']
                   print('kernel-builds=' + json.dumps(kernels))
                   rows = [row for row in rows if row['package'] != 'kernel-aurora']
+                  rows = group_native_rows(rows, set(all_names))
               print(key + '=' + json.dumps(rows))
           PYCODE
   rpm:
@@ -98,11 +100,13 @@ jobs:
     # the Flatpak GL builder (privileged bubblewrap sandbox), libva's
     # ThreadSanitizer test (SIGILL on the pool) and mil-hwx-compiler (its
     # Objective-C configure check fails there); .github/ci/build-rpm-on-gcp.sh
-    # refuses the same three.
+    # refuses the same three. The GStreamer pair (a row with a producer) builds
+    # the producer first and installs it, which only the hosted step does.
     runs-on: >-
       ${{ vars.AURORA_FEDORA_GCP_ARM64 == 'on' && github.repository == 'aurora-silicon/fedora-aurora' &&
           github.ref == 'refs/heads/main' && github.event_name != 'pull_request' &&
           !contains(fromJSON('["aurora-flatpak-gl", "libva-v4l2-request-avd", "mil-hwx-compiler"]'), matrix.package) &&
+          !matrix.producer &&
           fromJSON('{"group":"aurora-gcp-arm64","labels":"aurora-gcp-arm64"}') || 'ubuntu-24.04-arm' }}
     timeout-minutes: 180
     permissions:
@@ -128,6 +132,8 @@ jobs:
           test "$(df --output=avail -B1 "$RUNNER_TEMP" | tail -1)" -ge 21474836480
       - name: Build Fedora ${{ matrix.release }} RPMs natively
         if: runner.environment == 'github-hosted'
+        env:
+          RPM_PRODUCER: ${{ matrix.producer }}
         run: |
           set -euo pipefail
           # bubblewrap needs namespaces/mounts for the unprivileged GL builder.
@@ -144,8 +150,20 @@ jobs:
                 runuser -u glbuilder -- bash scripts/build-flatpak-gl-repo /src/out/flatpak-gl/repo.tar
                 export AURORA_FLATPAK_GL_REPO_TAR=/src/out/flatpak-gl/repo.tar
               fi
-              AURORA_INSTALL_BUILDDEPS=1 AURORA_BUILD_JOBS=4 bash scripts/build-rpm "$1"
-            ' build '${{ matrix.package }}' 2>&1 | tee build.log
+              export AURORA_INSTALL_BUILDDEPS=1 AURORA_BUILD_JOBS=4
+              if [[ -n $2 ]]; then
+                bash scripts/build-rpm "$2"
+                shopt -s nullglob
+                runtime=(/src/out/rpms/"$2"-[0-9]*.aarch64.rpm)
+                devel=(/src/out/rpms/"$2"-devel-[0-9]*.aarch64.rpm)
+                test "${#runtime[@]}:${#devel[@]}" = 1:1
+                dnf install -y "${runtime[0]}" "${devel[0]}"
+              fi
+              bash scripts/build-rpm "$1"
+              if [[ -n $2 ]]; then
+                python3 scripts/gstreamer_rpm_pair.py out "$AURORA_FEDORA_RELEASE"
+              fi
+            ' build '${{ matrix.package }}' "$RPM_PRODUCER" 2>&1 | tee build.log
       - name: Build Fedora ${{ matrix.release }} RPMs on the 32-vCPU pool
         if: runner.environment == 'self-hosted'
         env:
@@ -166,7 +184,7 @@ jobs:
             out/rpms/*.rpm
             out/srpms/*.rpm
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        if: success()
+        if: success() && matrix.producer == ''
         with:
           name: ${{ matrix.release == '44' && 'rpm-' || 'rpm-f45-' }}${{ matrix.package }}
           path: |
@@ -174,6 +192,22 @@ jobs:
             out/srpms/*.rpm
             out/manifests/*.json
             build.log
+          if-no-files-found: error
+          compression-level: ${{ inputs.gcp_f44_candidate && '0' || '6' }}
+          retention-days: 30
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: success() && matrix.producer != ''
+        with:
+          name: ${{ matrix.release == '44' && 'rpm-' || 'rpm-f45-' }}${{ matrix.producer }}
+          path: out/paired/${{ matrix.release == '44' && 'rpm-' || 'rpm-f45-' }}${{ matrix.producer }}/
+          if-no-files-found: error
+          compression-level: ${{ inputs.gcp_f44_candidate && '0' || '6' }}
+          retention-days: 30
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: success() && matrix.producer != ''
+        with:
+          name: ${{ matrix.release == '44' && 'rpm-' || 'rpm-f45-' }}${{ matrix.package }}
+          path: out/paired/${{ matrix.release == '44' && 'rpm-' || 'rpm-f45-' }}${{ matrix.package }}/
           if-no-files-found: error
           compression-level: ${{ inputs.gcp_f44_candidate && '0' || '6' }}
           retention-days: 30

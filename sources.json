@@ -7,14 +7,6 @@
     "archive_root": "aurora-installer-28e555818bb232d0c707d60e7f5909331e88498f",
     "sha256": "b5302b43dbf3f5ea442a66cb2b91abfb73bdbafaa7e74639f1f513ee1760c8bc"
   },
-  "aurora-vendor-firmware": {
-    "repository": "https://github.com/AsahiLinux/asahi-scripts",
-    "commit": "800400dcf9612edd10f00d306a39a499313cefe3",
-    "version": "20250713",
-    "source_url": "https://codeload.github.com/AsahiLinux/asahi-scripts/tar.gz/800400dcf9612edd10f00d306a39a499313cefe3",
-    "archive_root": "asahi-scripts-800400dcf9612edd10f00d306a39a499313cefe3",
-    "sha256": "6c4cd2d7059f16eb3bde8ef1e2b1e6d2b642f0a911d1ed56e662925a99b8805f"
-  },
   "kernel-aurora": {
     "repository": "https://github.com/aurora-silicon/linux",
     "commit": "f5f6446c02653b0458d25d8f89b6d3977944c492",
@@ -41,11 +33,11 @@
   },
   "mesa-aurora": {
     "repository": "https://github.com/aurora-silicon/mesa",
-    "commit": "932669a560f1ffbcb5b00a3d3ca546f6d2759eec",
+    "commit": "73256d5c5e0b4b68b30fd657dd789994744019ec",
     "version": "26.3.0",
-    "source_url": "https://codeload.github.com/aurora-silicon/mesa/tar.gz/932669a560f1ffbcb5b00a3d3ca546f6d2759eec",
-    "archive_root": "mesa-932669a560f1ffbcb5b00a3d3ca546f6d2759eec",
-    "sha256": "5edb1d878cc8222a0a08f802c172e1d89bc2cf0eb3a6c0ff0859882ab3f1f884",
+    "source_url": "https://codeload.github.com/aurora-silicon/mesa/tar.gz/73256d5c5e0b4b68b30fd657dd789994744019ec",
+    "archive_root": "mesa-73256d5c5e0b4b68b30fd657dd789994744019ec",
+    "sha256": "86346f143630109e187bb2e1469d33d2bfab2a2f725369b59976740079f90ad2",
     "extra_sources": {
       "syn": {
         "source_url": "https://static.crates.io/crates/syn/2.0.87/download",
@@ -151,11 +143,11 @@
   },
   "aurora-firstboot": {
     "repository": "https://github.com/aurora-silicon/aurora-platform",
-    "commit": "0d07f1ba78b15a54afa0aa9fbb616609fa7f3db7",
+    "commit": "b3018bb4893e9bb785c2ebe19e80b8c0b8a27605",
     "version": "0.1.13",
-    "source_url": "https://codeload.github.com/aurora-silicon/aurora-platform/tar.gz/0d07f1ba78b15a54afa0aa9fbb616609fa7f3db7",
-    "archive_root": "aurora-platform-0d07f1ba78b15a54afa0aa9fbb616609fa7f3db7",
-    "sha256": "b2b54bf53d87cbeda1c13e14ae6bc14b79238c7cdcbf8548bdf107969bd0f15d"
+    "source_url": "https://codeload.github.com/aurora-silicon/aurora-platform/tar.gz/b3018bb4893e9bb785c2ebe19e80b8c0b8a27605",
+    "archive_root": "aurora-platform-b3018bb4893e9bb785c2ebe19e80b8c0b8a27605",
+    "sha256": "45d17e7f5408d2e69950206f64a66e32ad8759be3ce2ee99d6e58a67c70361a9"
   },
   "avd-fw": {
     "repository": "https://github.com/aurora-silicon/avd-fw",
@@ -200,11 +192,11 @@
   },
   "mesa-aurora-fex-guest": {
     "repository": "https://github.com/aurora-silicon/mesa",
-    "commit": "932669a560f1ffbcb5b00a3d3ca546f6d2759eec",
+    "commit": "73256d5c5e0b4b68b30fd657dd789994744019ec",
     "version": "26.3.0",
-    "source_url": "https://codeload.github.com/aurora-silicon/mesa/tar.gz/932669a560f1ffbcb5b00a3d3ca546f6d2759eec",
-    "archive_root": "mesa-932669a560f1ffbcb5b00a3d3ca546f6d2759eec",
-    "sha256": "5edb1d878cc8222a0a08f802c172e1d89bc2cf0eb3a6c0ff0859882ab3f1f884",
+    "source_url": "https://codeload.github.com/aurora-silicon/mesa/tar.gz/73256d5c5e0b4b68b30fd657dd789994744019ec",
+    "archive_root": "mesa-73256d5c5e0b4b68b30fd657dd789994744019ec",
+    "sha256": "86346f143630109e187bb2e1469d33d2bfab2a2f725369b59976740079f90ad2",
     "extra_sources": {
       "syn": {
         "source_url": "https://static.crates.io/crates/syn/2.0.87/download",
@@ -366,11 +358,11 @@
   },
   "aurora-camera-denoise": {
     "repository": "https://github.com/aurora-silicon/camera-denoise",
-    "commit": "fb366c1c3135e4a45cf52a754251ce61993c6357",
+    "commit": "7dbd80373c72d74871818c62734049896e57cafa",
     "version": "0.1.0",
-    "source_url": "https://codeload.github.com/aurora-silicon/camera-denoise/tar.gz/fb366c1c3135e4a45cf52a754251ce61993c6357",
-    "archive_root": "camera-denoise-fb366c1c3135e4a45cf52a754251ce61993c6357",
-    "sha256": "9661762615de08ad271b930245f71e93bb08040c09e773b883d8771cea61e4c2"
+    "source_url": "https://codeload.github.com/aurora-silicon/camera-denoise/tar.gz/7dbd80373c72d74871818c62734049896e57cafa",
+    "archive_root": "camera-denoise-7dbd80373c72d74871818c62734049896e57cafa",
+    "sha256": "82fac63a20e85a27df09aa2b368b644897f63410eb5e817ec31f079fc8c1f533"
   },
   "aurora-kbd-light": {
     "repository": "https://github.com/aurora-silicon/kbd-light",
@@ -585,19 +577,19 @@
   },
   "aurora-speaker-upgrade": {
     "repository": "https://github.com/aurora-silicon/speakerguardd",
-    "commit": "30876bef408c9584142252796cdc44fdf9d389eb",
+    "commit": "c147e6f6b276911660291bc34ce33c988243da15",
     "version": "0.1",
-    "source_url": "https://codeload.github.com/aurora-silicon/speakerguardd/tar.gz/30876bef408c9584142252796cdc44fdf9d389eb",
-    "archive_root": "speakerguardd-30876bef408c9584142252796cdc44fdf9d389eb",
-    "sha256": "13c538905f27bd8ef491ab107837f8812fba77420111001292851c42e13ac05c"
+    "source_url": "https://codeload.github.com/aurora-silicon/speakerguardd/tar.gz/c147e6f6b276911660291bc34ce33c988243da15",
+    "archive_root": "speakerguardd-c147e6f6b276911660291bc34ce33c988243da15",
+    "sha256": "c1801b3df6a66d2f86f2dfe8ae7343afa9a87643abc0bafe27a0917952b8eafe"
   },
   "speakerguardd-v2": {
     "repository": "https://github.com/aurora-silicon/speakerguardd",
-    "commit": "30876bef408c9584142252796cdc44fdf9d389eb",
+    "commit": "c147e6f6b276911660291bc34ce33c988243da15",
     "version": "1.0.0-alpha.2",
-    "source_url": "https://codeload.github.com/aurora-silicon/speakerguardd/tar.gz/30876bef408c9584142252796cdc44fdf9d389eb",
-    "archive_root": "speakerguardd-30876bef408c9584142252796cdc44fdf9d389eb",
-    "sha256": "13c538905f27bd8ef491ab107837f8812fba77420111001292851c42e13ac05c"
+    "source_url": "https://codeload.github.com/aurora-silicon/speakerguardd/tar.gz/c147e6f6b276911660291bc34ce33c988243da15",
+    "archive_root": "speakerguardd-c147e6f6b276911660291bc34ce33c988243da15",
+    "sha256": "c1801b3df6a66d2f86f2dfe8ae7343afa9a87643abc0bafe27a0917952b8eafe"
   },
   "aurora-sep-luks": {
     "repository": "https://github.com/aurora-silicon/aurora-sep-userspace",
@@ -633,6 +625,15 @@
     "archive_root": "gnome-shell-50.6",
     "archive_file": "gnome-shell-50.6.tar.xz",
     "sha256": "e9ad99948c7f50eb4f6b307b241b5e60ad8383aeddf908139e4601dc46637ae2"
+  },
+  "kpipewire": {
+    "repository": "https://invent.kde.org/plasma/kpipewire",
+    "commit": "fc3434f7e02db388d30b6df24880c621fc1d7082",
+    "version": "6.8.4",
+    "source_url": "https://download.kde.org/stable/plasma/6.8.4/kpipewire-6.8.4.tar.xz",
+    "archive_root": "kpipewire-6.8.4",
+    "archive_file": "kpipewire-6.8.4.tar.xz",
+    "sha256": "46ac2f7ddb4e2b4ea7580174cc52341b0702904a4e40edfc6e3aad5d859f52ce"
   },
   "kwin": {
     "repository": "https://invent.kde.org/plasma/kwin",

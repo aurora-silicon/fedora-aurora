@@ -5,7 +5,7 @@
 %global lib %{_libexecdir}/aurora-steam-native
 Name: aurora-steam-native
 Version: 0
-Release: 5.git9054e3a%{?dist}
+Release: 6.git9054e3a%{?dist}
 Summary: Valve's native ARM64 Steam client in a 4 KiB page process tree
 License: MIT
 URL: https://github.com/aurora-silicon/aurora-steam-native
@@ -63,7 +63,7 @@ Recommends: aurora-gamemode
 `steam` for Aurora on Apple Silicon. The first start installs Valve's native
 ARM64 Linux client for the current user from Valve's CDN, checked against
 Valve's manifest, then starts it in a 4 KiB page process tree. The kernel
-must be booted with user4k=on (the default on Aurora images).
+must not be booted with user4k=off.
 Games it starts run under GameMode when gamemoded is available; set
 AURORA_STEAM_GAMEMODE=0 in the environment to start them without it.
 
@@ -71,7 +71,7 @@ AURORA_STEAM_GAMEMODE=0 in the environment to start them without it.
 %autosetup -p1 -n aurora-steam-native-%{commit}
 find . -name __pycache__ -prune -exec rm -rf {} +
 sed -e 's,@LIBDIR@,%{lib},' -e 's,@USERPAGES@,%{_bindir}/userpages,' \
-    -e 's|@USER4K_HINT@|turn it on with sudo grubby --update-kernel=ALL --args=user4k=on and reboot|' %{SOURCE1} > steam
+    -e 's|@USER4K_HINT@|remove user4k=off with sudo grubby --update-kernel=ALL --remove-args=user4k=off and reboot|' %{SOURCE1} > steam
 sed 's|@LIBDIR@|%{lib}|g' %{SOURCE3} > aurora-play
 sed 's|@PROTON@|%{_datadir}/aurora-proton/current|g' %{SOURCE7} > prepare-proton
 
@@ -125,6 +125,10 @@ python3 %{SOURCE6} install-steam-arm64.py
 %{_datadir}/applications/steam.desktop
 
 %changelog
+* Sat Dec 05 2026 Ryan Murray <ryan@aurorasilicon.org> - 0-6.git9054e3a
+- The kernel offers 4 KiB process pages by default; the hint now names
+  user4k=off as the thing to remove.
+
 * Sun Nov 29 2026 Aurora Silicon <hey@djdev.me> - 0-5.git9054e3a
 - Prepare a writable native Aurora Proton tool when aurora-proton is installed
   (Recommends, not Requires), retain owner compatibility-tool overrides and
