@@ -169,6 +169,19 @@ class FirefoxRecipeTests(unittest.TestCase):
     def test_tracker_pull_request_ignores_unrelated_proposal_failures(self):
         workflow = (ROOT / '.github/workflows/track-firefox.yml').read_text()
         self.assertIn(
+            "- name: Merge a proposal that passed\n"
+            "        id: merge\n"
+            "        if: github.event_name != 'pull_request'",
+            workflow,
+        )
+        self.assertIn(
+            "- name: Propose Fedora's current Firefox\n"
+            "        run: |\n"
+            "          set -euo pipefail\n"
+            "          git config user.name 'github-actions[bot]'",
+            workflow,
+        )
+        self.assertIn(
             "if: steps.merge.outputs.failed == '1' && github.event_name != 'pull_request'",
             workflow,
         )
