@@ -1800,6 +1800,19 @@ class SpecTests(unittest.TestCase):
         self.assertIn('%{_libdir}/aurora-camera-denoise/cdn-backend-ave.so', files)
         self.assertIn('%{_libdir}/aurora-camera-denoise/cdn-backend-ane.so', files)
         self.assertIn('%{_datadir}/aurora-camera-denoise/', files)
+    def test_camera_denoise_framing_is_its_own_subpackage(self):
+        # camera-denoise#25: the OpenCV-backed Center Stage plugin and its
+        # model ship in -framing, which the main package only recommends.
+        spec = (ROOT / 'packages/aurora-camera-denoise/aurora-camera-denoise.spec').read_text()
+        self.assertIn('-Dframing=enabled', spec.split('%build', 1)[1].split('%check', 1)[0])
+        self.assertIn('BuildRequires: pkgconfig(opencv4)', spec)
+        self.assertRegex(spec, r'(?m)^Recommends: %\{name\}-framing')
+        main_files = spec.split('%files\n', 1)[1].split('%files framing', 1)[0]
+        framing_files = spec.split('%files framing', 1)[1].split('%changelog', 1)[0]
+        self.assertIn('%exclude %{_datadir}/aurora-camera-denoise/framing/', main_files)
+        self.assertNotIn('libaurora-camera-framing.so', main_files)
+        self.assertIn('%{_libdir}/aurora-camera-denoise/libaurora-camera-framing.so', framing_files)
+        self.assertIn('%{_datadir}/aurora-camera-denoise/framing/', framing_files)
     def test_diagnostics_are_opt_in_and_follow_their_pin(self):
         text = (ROOT / 'packages/aurora-diag/aurora-diag.spec').read_text()
         pin = json.loads((ROOT / 'sources.json').read_text())['aurora-diag']
