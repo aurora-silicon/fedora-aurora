@@ -1273,6 +1273,20 @@ class ImageProofTests(unittest.TestCase):
         self.assertEqual(result['files']['kernelImageSHA256'], 'sha256:' + hashlib.sha256(b'kernel image').hexdigest())
         self.assertEqual(result['files']['mesaDsoSHA256'], 'sha256:' + hashlib.sha256(b'mesa dso').hexdigest())
 
+    def test_proof_records_the_renamed_vulkan_driver_first(self):
+        # Mesa renamed libvulkan_asahi.so to libvulkan_aurora.so.
+        (self.root / 'usr/lib64/libvulkan_aurora.so').write_bytes(b'renamed mesa dso')
+        result = proof.proof(self.root, 'fedora-gnome', 'edge-20261121.1', self.sources)
+        self.assertEqual(result['files']['mesaDsoSHA256'], 'sha256:' + hashlib.sha256(b'renamed mesa dso').hexdigest())
+        (self.root / 'usr/lib64/libvulkan_asahi.so').unlink()
+        result = proof.proof(self.root, 'fedora-gnome', 'edge-20261121.1', self.sources)
+        self.assertEqual(result['files']['mesaDsoSHA256'], 'sha256:' + hashlib.sha256(b'renamed mesa dso').hexdigest())
+
+    def test_image_without_a_vulkan_driver_has_no_proof(self):
+        (self.root / 'usr/lib64/libvulkan_asahi.so').unlink()
+        with self.assertRaises(FileNotFoundError):
+            proof.proof(self.root, 'fedora-gnome', 'edge-20261121.1', self.sources)
+
     def test_an_image_that_follows_another_feed_has_no_proof(self):
         for text in ('[aurora]\nbaseurl=https://aurorasilicon.org/fedora-aurora/$releasever/testing/aarch64\nenabled=1\n',
                      '[aurora]\nbaseurl=https://aurorasilicon.org/fedora-aurora/$releasever/edge/aarch64\nenabled=0\n'):

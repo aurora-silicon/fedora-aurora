@@ -155,6 +155,11 @@ FEDORA_TREE = {'.aurora-mesa-commit': b'', 'usr/lib64/ld-linux-x86-64.so.2': ELF
                'usr/lib64/libvulkan_asahi.so': ELF64, 'usr/lib/libvulkan_asahi.so': ELF32}
 
 
+def renamed(tree):
+    """The same layer from a Mesa that names its Vulkan driver libvulkan_aurora.so."""
+    return {k.replace('libvulkan_asahi.so', 'libvulkan_aurora.so'): v for k, v in tree.items()}
+
+
 class FexRootfsTests(unittest.TestCase):
     """aurora-fex-rootfs points FEX's global RootFS at the provider only while
     it is a usable tree, through a bind that FEX's programs can keep busy."""
@@ -224,6 +229,27 @@ class FexRootfsTests(unittest.TestCase):
         _, _, cfg, _, _, _ = self.run_select(mounts=[('provider', 'ovl1', 0)], files={
             '.aurora-mesa-commit': b'', 'usr/lib/ld-linux-x86-64.so.2': ELF64,
             'usr/lib/libvulkan_asahi.so': ELF32, 'usr/lib64/libvulkan_asahi.so': ELF64}, config=True)
+        self.assertIsNone(cfg)
+
+    def test_renamed_vulkan_driver_layer_is_usable(self):
+        for files in (renamed(FEDORA_TREE), renamed({
+                '.aurora-mesa-commit': b'', 'usr/lib/ld-linux-x86-64.so.2': ELF64,
+                'usr/lib/libvulkan_asahi.so': ELF64, 'usr/lib32/libvulkan_asahi.so': ELF32})):
+            with self.subTest(files=sorted(files)):
+                _, _, cfg, _, rootfs, _ = self.run_select(mounts=[('provider', 'ovl1', 0)], files=files)
+                self.assert_selected(cfg, rootfs)
+
+    def test_renamed_vulkan_driver_is_the_one_checked(self):
+        # The new name wins: a stale x86-64 asahi file beside an i686
+        # libvulkan_aurora.so does not make the layer usable.
+        tree = dict(renamed(FEDORA_TREE), **{'usr/lib64/libvulkan_aurora.so': ELF32,
+                                             'usr/lib64/libvulkan_asahi.so': ELF64})
+        _, _, cfg, _, _, _ = self.run_select(mounts=[('provider', 'ovl1', 0)], files=tree, config=True)
+        self.assertIsNone(cfg)
+
+    def test_renamed_layer_without_its_x86_64_driver_is_not_used(self):
+        tree = {k: v for k, v in renamed(FEDORA_TREE).items() if k != 'usr/lib64/libvulkan_aurora.so'}
+        _, _, cfg, _, _, _ = self.run_select(mounts=[('provider', 'ovl1', 0)], files=tree)
         self.assertIsNone(cfg)
 
     def test_layer_without_its_x86_64_driver_is_not_used(self):
