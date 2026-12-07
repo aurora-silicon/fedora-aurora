@@ -166,8 +166,10 @@ fi
 %pre
 if [ $1 -gt 1 ] && [ -d /run/systemd/system ]; then
   if systemctl -q is-active aurora-fex-mesa.service; then
-    # Abort before unpacking if an in-use overlay cannot be unmounted.
-    systemctl stop aurora-fex-mesa.service || exit 1
+    # Abort before unpacking if an in-use overlay cannot be unmounted. Its
+    # units may have changed on disk earlier in this transaction (fex-emu's
+    # drop-in); stopping the loaded unit is what is meant, without a warning.
+    systemctl --no-warn stop aurora-fex-mesa.service || exit 1
     if mountpoint -q /usr/share/guestos/aurora-fex-mesa; then
       echo 'FEX overlay remains mounted after stopping its service' >&2
       exit 1
@@ -189,6 +191,9 @@ fi
 %systemd_postun_with_restart aurora-fex-mesa.service
 %posttrans
 if [ -e /run/aurora-fex-mesa.upgrade ]; then
+  # systemd reloads changed units only after every %%posttrans; start the new
+  # unit, not the definition loaded before this upgrade.
+  systemctl daemon-reload || :
   # Keep the marker on failure so a failed remount remains visible.
   systemctl start aurora-fex-mesa.service || exit 1
   rm -f /run/aurora-fex-mesa.upgrade
