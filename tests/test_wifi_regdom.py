@@ -232,7 +232,7 @@ class WifiRegdomTests(unittest.TestCase):
         self.assertIn('%{_unitdir}/multi-user.target.wants/aurora-wifi-regdom.service', spec)
         self.assertIn('%{_unitdir}/multi-user.target.wants/aurora-wifi-regdom.path', spec)
         self.assertIn('%{_udevrulesdir}/65-aurora-wifi-regdom.rules', spec)
-        self.assertIn('PathChanged=/etc/localtime', (PLATFORM / 'aurora-wifi-regdom.path').read_text())
+        self.assertIn('PathChanged=/etc', (PLATFORM / 'aurora-wifi-regdom.path').read_text().splitlines())
         self.assertIn(
             'ConditionFirmware=device-tree-compatible(apple,arm-platform)',
             (PLATFORM / 'aurora-wifi-regdom.service').read_text(),

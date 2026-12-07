@@ -6,5 +6,6 @@ ConditionFirmware=device-tree-compatible(apple,arm-platform)
 After=local-fs.target
 
 [Path]
-PathChanged=/etc/localtime
+# Watch the parent so an atomic replacement of the localtime symlink wakes the service.
+PathChanged=/etc
 Unit=aurora-wifi-regdom.service

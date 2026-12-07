@@ -384,8 +384,8 @@ fi
 %changelog
 * Mon Dec 07 2026 Ryan Murray <ryan@aurorasilicon.org> - 44-65
 - Set the cfg80211 Wi-Fi regulatory country from /etc/localtime when global
-  regdom is still world 00 (aurora-wifi-regdom service, path unit on
-  /etc/localtime, and ieee80211 udev rule), so Ethernet-only Macs in
+  regdom is still world 00 (aurora-wifi-regdom service, path unit for
+  timezone changes, and ieee80211 udev rule), so Ethernet-only Macs in
   VLP-permitting countries discover 6 GHz VLP networks (#652).
 
 * Mon Dec 07 2026 Ryan Murray <ryan@aurorasilicon.org> - 44-64
