@@ -9,6 +9,4 @@ After=local-fs.target
 
 [Service]
 Type=oneshot
-RuntimeDirectory=aurora-wifi-regdom
-RuntimeDirectoryPreserve=yes
 ExecStart=/usr/libexec/aurora/aurora-wifi-regdom

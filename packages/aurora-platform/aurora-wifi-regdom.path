@@ -1,4 +1,4 @@
-# Re-evaluate the Wi-Fi regulatory domain whenever the system timezone changes
+# Fill an unset Wi-Fi regulatory domain when a geographic timezone is selected
 # (for example during first boot or via timedatectl).
 [Unit]
 Description=Watch system timezone for Wi-Fi regulatory domain updates

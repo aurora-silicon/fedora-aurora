@@ -13,11 +13,9 @@ Precedence:
    single-country entries in zone1970.tab). Ambiguous or non-geographic zones
    such as UTC leave the regulatory domain untouched.
 
-When driven by the timezone (not an explicit override), this only calls
-`iw reg set` if the global regulatory domain is currently 00 or still matches
-the country this helper previously applied (recorded in
-/run/aurora-wifi-regdom/country). An explicit kernel parameter, modprobe option,
-AP 802.11d country hint, or manual `iw reg set` is never overwritten.
+Timezone-based selection fills in the world domain (00). Once a country is
+set, it stays in effect until cfg80211 returns to 00 or the administrator
+selects a country explicitly.
 """
 
 from __future__ import annotations
@@ -27,13 +25,11 @@ from pathlib import Path
 import re
 import subprocess
 import sys
-import tempfile
 
 SYS_IEEE80211 = Path('/sys/class/ieee80211')
 LOCALTIME = Path('/etc/localtime')
 ZONEINFO = Path('/usr/share/zoneinfo')
 OVERRIDE = Path('/etc/aurora/wifi-regdom')
-STATE_FILE = Path('/run/aurora-wifi-regdom/country')
 IW_BIN = 'iw'
 
 COUNTRY_RE = re.compile(r'^[A-Z]{2}$')
@@ -180,46 +176,12 @@ def parse_global_regdom(iw_output: str) -> str | None:
     return None
 
 
-def read_state(state_file: Path = STATE_FILE) -> str | None:
-    """Read the country code previously applied by this helper, if any."""
-    try:
-        value = state_file.read_text(encoding='utf-8').strip()
-    except OSError:
-        return None
-    return value if COUNTRY_RE.fullmatch(value) else None
-
-
-def write_state(country: str, state_file: Path = STATE_FILE) -> None:
-    """Atomically persist the country code applied by this helper."""
-    state_file.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_path = tempfile.mkstemp(prefix='.country.', dir=state_file.parent)
-    try:
-        with os.fdopen(fd, 'w', encoding='utf-8') as handle:
-            handle.write(f'{country}\n')
-        os.chmod(tmp_path, 0o644)
-        os.replace(tmp_path, state_file)
-    except OSError:
-        try:
-            os.unlink(tmp_path)
-        except OSError:
-            pass
-        raise
-
-
-def clear_state(state_file: Path = STATE_FILE) -> None:
-    try:
-        state_file.unlink()
-    except OSError:
-        pass
-
-
 def run(
     *,
     sys_ieee80211: Path = SYS_IEEE80211,
     localtime: Path = LOCALTIME,
     zoneinfo: Path = ZONEINFO,
     override: Path = OVERRIDE,
-    state_file: Path = STATE_FILE,
     iw_bin: str = IW_BIN,
 ) -> int:
     if not has_wifi_phy(sys_ieee80211):
@@ -227,7 +189,6 @@ def run(
 
     explicit, country = read_override(override)
     if explicit and country is None:
-        clear_state(state_file)
         return 0
     if not explicit:
         country = timezone_to_country(localtime, zoneinfo)
@@ -257,12 +218,10 @@ def run(
     if current is None:
         return 0
 
-    previous = read_state(state_file)
     if current == country:
         return 0
 
-    if not explicit and current != '00' and current != previous:
-        clear_state(state_file)
+    if not explicit and current != '00':
         return 0
 
     try:
@@ -283,12 +242,7 @@ def run(
             f'aurora-wifi-regdom: {iw_bin} reg set {country} failed ({reg_set.returncode}): {err}',
             file=sys.stderr,
         )
-        return 0
 
-    try:
-        write_state(country, state_file)
-    except OSError as exc:
-        print(f'aurora-wifi-regdom: failed to write {state_file}: {exc}', file=sys.stderr)
     return 0
 
 

@@ -94,7 +94,6 @@ class WifiRegdomTests(unittest.TestCase):
         self.etc.mkdir()
         self.sys_wifi = self.root / 'sys_ieee80211'
         (self.sys_wifi / 'phy0').mkdir(parents=True)
-        self.state = self.root / 'run' / 'aurora-wifi-regdom' / 'country'
         self.override = self.etc / 'aurora' / 'wifi-regdom'
         self.log = self.root / 'iw.log'
 
@@ -116,12 +115,10 @@ class WifiRegdomTests(unittest.TestCase):
             localtime=lt,
             zoneinfo=self.zi,
             override=self.override,
-            state_file=self.state,
             iw_bin=iw,
         )
         self.assertEqual(rc, 0)
         self.assertEqual(self.log.read_text().splitlines(), ['reg get', 'reg set AU'])
-        self.assertEqual(self.state.read_text().strip(), 'AU')
 
     def test_preserves_link_timezone_country_before_realpath(self):
         # Europe/Stockholm symlinks to Europe/Berlin; zone.tab maps it to SE, not DE.
@@ -148,66 +145,51 @@ class WifiRegdomTests(unittest.TestCase):
             localtime=lt,
             zoneinfo=self.zi,
             override=self.override,
-            state_file=self.state,
             iw_bin=iw,
         )
         self.assertEqual(rc, 0)
         self.assertEqual(self.log.read_text().splitlines(), ['reg get'])
-        self.assertFalse(self.state.exists())
 
-    def test_updates_regdom_on_timezone_change_when_we_set_previous(self):
-        self.state.parent.mkdir(parents=True)
-        self.state.write_text('US\n', encoding='utf-8')
+    def test_preserves_manual_country_matching_previous_helper_value(self):
         lt = self.set_localtime('../usr/share/zoneinfo/Australia/Sydney')
-        iw = make_fake_iw(self.root, 'US', self.log)
-        rc = self.mod.run(
+        iw = make_fake_iw(self.root, '00', self.log)
+        self.assertEqual(self.mod.run(
             sys_ieee80211=self.sys_wifi,
             localtime=lt,
             zoneinfo=self.zi,
             override=self.override,
-            state_file=self.state,
             iw_bin=iw,
-        )
-        self.assertEqual(rc, 0)
+        ), 0)
         self.assertEqual(self.log.read_text().splitlines(), ['reg get', 'reg set AU'])
-        self.assertEqual(self.state.read_text().strip(), 'AU')
 
-    def test_respects_ap_change_after_previous_timezone_set(self):
-        self.state.parent.mkdir(parents=True)
-        self.state.write_text('US\n', encoding='utf-8')
-        lt = self.set_localtime('../usr/share/zoneinfo/Australia/Sydney')
-        # Global was changed externally to GB (e.g. AP 802.11d or manual iw reg set).
-        iw = make_fake_iw(self.root, 'GB', self.log)
-        rc = self.mod.run(
+        # A manual selection of AU is indistinguishable from the helper's AU.
+        lt = self.set_localtime('../usr/share/zoneinfo/Europe/Berlin')
+        iw = make_fake_iw(self.root, 'AU', self.log)
+        self.assertEqual(self.mod.run(
             sys_ieee80211=self.sys_wifi,
             localtime=lt,
             zoneinfo=self.zi,
             override=self.override,
-            state_file=self.state,
             iw_bin=iw,
-        )
-        self.assertEqual(rc, 0)
-        self.assertEqual(self.log.read_text().splitlines(), ['reg get'])
-        self.assertFalse(self.state.exists())
+        ), 0)
+        self.assertEqual(self.log.read_text().splitlines(), ['reg get', 'reg set AU', 'reg get'])
 
     def test_override_file_explicit_country_and_disable(self):
         lt = self.set_localtime('../usr/share/zoneinfo/Etc/UTC')
         self.override.parent.mkdir(parents=True)
         self.override.write_text('# explicit override\ngb\n', encoding='utf-8')
-        iw = make_fake_iw(self.root, '00', self.log)
+        iw = make_fake_iw(self.root, 'AU', self.log)
         rc = self.mod.run(
             sys_ieee80211=self.sys_wifi,
             localtime=lt,
             zoneinfo=self.zi,
             override=self.override,
-            state_file=self.state,
             iw_bin=iw,
         )
         self.assertEqual(rc, 0)
         self.assertEqual(self.log.read_text().splitlines(), ['reg get', 'reg set GB'])
-        self.assertEqual(self.state.read_text().strip(), 'GB')
 
-        # Disabling via "none" clears state and skips iw entirely.
+        # Disabling via "none" skips iw entirely.
         self.log.unlink()
         self.override.write_text('none\n', encoding='utf-8')
         lt = self.set_localtime('../usr/share/zoneinfo/Australia/Sydney')
@@ -216,12 +198,10 @@ class WifiRegdomTests(unittest.TestCase):
             localtime=lt,
             zoneinfo=self.zi,
             override=self.override,
-            state_file=self.state,
             iw_bin=iw,
         )
         self.assertEqual(rc, 0)
         self.assertFalse(self.log.exists())
-        self.assertFalse(self.state.exists())
 
     def test_no_wifi_phy_is_noop(self):
         empty_sys = self.root / 'no_wifi'
@@ -233,7 +213,6 @@ class WifiRegdomTests(unittest.TestCase):
             localtime=lt,
             zoneinfo=self.zi,
             override=self.override,
-            state_file=self.state,
             iw_bin=iw,
         )
         self.assertEqual(rc, 0)
