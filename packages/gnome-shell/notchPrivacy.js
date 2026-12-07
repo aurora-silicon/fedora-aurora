@@ -27,6 +27,13 @@ const BEZEL_CAMERA_PANELS = new Set([
     'apple,panel-j700',
 ]);
 
+// Provisional PROLED aperture estimates in native panel pixels. Optical
+// calibration is pending; the live DT supplies the number of reserved rows.
+const PROLED_PANELS = new Map([
+    ['apple,panel-k114', [3024, 1986]],
+    ['apple,panel-k116', [3472, 2266]],
+]);
+
 export function readSavedPanelGeometry(root = Gio.File.new_for_path('/sys/firmware/devicetree/base')) {
     try {
         const [, alias] = root.resolve_relative_path('aliases/dcp').load_contents(null);
@@ -37,14 +44,50 @@ export function readSavedPanelGeometry(root = Gio.File.new_for_path('/sys/firmwa
         const dcp = root.resolve_relative_path(dcpPath.slice(1));
         const [, bytes] = dcp.resolve_relative_path('panel/compatible').load_contents(null);
         const compatible = DECODER.decode(bytes).split('\0');
-        if (compatible.some(name => BEZEL_CAMERA_PANELS.has(name)) &&
-            !dcp.get_child('apple,notch-height').query_exists(null))
-            return {edge: true};
+        const notchHeight = dcp.get_child('apple,notch-height');
+        if (compatible.some(name => BEZEL_CAMERA_PANELS.has(name)))
+            return notchHeight.query_exists(null) ? null : {edge: true};
+
+        const [, rows] = notchHeight.load_contents(null);
+        if (rows.length !== 4)
+            return null;
+        const notchRows = new DataView(rows.buffer, rows.byteOffset, rows.byteLength).getUint32(0);
+        if (!notchRows)
+            return null;
+
+        const proled = compatible.find(name => PROLED_PANELS.has(name));
+        if (!proled)
+            return {notchRows};
+
+        const [panelWidth, panelHeight] = PROLED_PANELS.get(proled);
+        const width = 112, y = 18, height = 56, radius = 28;
+        if (notchRows < y + height || notchRows >= panelHeight)
+            return null;
+        return {panelWidth, panelHeight, x: (panelWidth - width) / 2, y, width, height,
+            topRadius: radius, bottomRadius: radius, notchRows};
     } catch (e) {
         if (!e.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.NOT_FOUND))
             logError(e);
     }
     return null;
+}
+
+function savedConnectorGeometry(panel, directory) {
+    if (panel.edge || panel.panelWidth)
+        return panel;
+
+    // With reserved rows alone, position the bar below the camera band. Both
+    // modes have a 16:10 usable desktop and the same native width.
+    const [, bytes] = directory.get_child('modes').load_contents(null);
+    const modes = [...DECODER.decode(bytes).matchAll(/^(\d+)x(\d+)$/gm)];
+    const native = modes.sort((a, b) => Number(b[1]) - Number(a[1]))[0];
+    if (!native)
+        return null;
+    const panelWidth = Number(native[1]);
+    const panelHeight = Math.round(panelWidth * 10 / 16) + panel.notchRows;
+    if (Number(native[2]) !== panelHeight && Number(native[2]) !== panelHeight - panel.notchRows)
+        return null;
+    return {panelWidth, panelHeight, notchRows: panel.notchRows, bandOnly: true};
 }
 
 function readCutouts() {
@@ -60,9 +103,9 @@ function readCutouts() {
             if (!connector)
                 continue;
             const id = connector[1];
+            const directory = drm.get_child(name);
 
             try {
-                const directory = drm.get_child(name);
                 if (directory.get_child('camera_above_active_area').query_exists(null)) {
                     cutouts.set(id, cutouts.has(id) ? null : {edge: true});
                     continue;
@@ -84,8 +127,10 @@ function readCutouts() {
                 });
             } catch (e) {
                 if (e.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.NOT_FOUND)) {
-                    if (savedGeometry)
-                        cutouts.set(id, cutouts.has(id) ? null : savedGeometry);
+                    if (savedGeometry) {
+                        const geometry = savedConnectorGeometry(savedGeometry, directory);
+                        cutouts.set(id, cutouts.has(id) ? null : geometry);
+                    }
                 } else {
                     logError(e);
                 }
@@ -100,9 +145,9 @@ function readCutouts() {
     return cutouts;
 }
 
-function projectBar(monitorWidth) {
+function projectBar(monitorWidth, y = 0) {
     const width = monitorWidth * 0.14;
-    return {bar: true, x: (monitorWidth - width) / 2, y: 0, width, height: LINE_WIDTH};
+    return {bar: true, x: (monitorWidth - width) / 2, y, width, height: LINE_WIDTH};
 }
 
 export function projectCutout(cutout, monitorWidth, monitorHeight) {
@@ -118,6 +163,8 @@ export function projectCutout(cutout, monitorWidth, monitorHeight) {
 
     if (hidden)
         return projectBar(monitorWidth);
+    if (cutout.bandOnly)
+        return projectBar(monitorWidth, cutout.notchRows * scale);
 
     return {
         x: cutout.x * scale,
