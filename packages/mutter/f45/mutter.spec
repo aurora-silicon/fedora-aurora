@@ -20,7 +20,7 @@
 
 Name:          mutter
 Version:       51.1
-Release:       27%{?dist}.aurora
+Release:       28%{?dist}.aurora
 Summary:       Window and compositing manager based on Clutter
 
 # Automatically converted from old format: GPLv2+ - review is highly recommended.
@@ -97,6 +97,10 @@ Patch60:       0060-backlight-ref-white-Fix-use-after-free-on-monitor-hotplug.pa
 
 # Aurora: guard against outputs without a logical monitor during DRM lease reconfiguration
 Patch61:       0061-drm-lease-ignore-outputs-without-a-monitor.patch
+
+# Aurora: keep the GL viewport inside the view so wide multi-monitor stages
+# do not squash scaled panels (GL_MAX_VIEWPORT_DIMS clamp), linux#4736
+Patch62:       0062-clutter-stage-Keep-the-GL-viewport-within-the-view-s-framebuffer.patch
 
 BuildRequires: cvt
 BuildRequires: desktop-file-utils
@@ -315,6 +319,11 @@ xvfb-run -a meson test -C %{_vpath_builddir} --no-rebuild --print-errorlogs --nu
 %{_libexecdir}/mutter-devkit
 
 %changelog
+* Mon Dec 07 2026 Ryan Murray <ryan@aurorasilicon.org> - 51.1-28.aurora
+- Keep the GL viewport within the stage view's framebuffer: with a scaled
+  built-in panel and several monitors the stage-wide viewport exceeded
+  GL_MAX_VIEWPORT_DIMS and the panel was squashed with a black strip.
+
 * Sat Nov 28 2026 Ryan Murray <ryan@aurorasilicon.org> - 51.1-27.aurora
 - Guard meta_monitor_is_for_lease against outputs without a logical monitor.
 
