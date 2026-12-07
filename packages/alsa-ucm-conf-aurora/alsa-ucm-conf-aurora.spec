@@ -1,11 +1,15 @@
 %global commit efcf20d5e72af5d7f65b422483c5aef251f0b975
 Name: alsa-ucm-conf-aurora
 Version: 10
-Release: 10%{?dist}
+Release: 11%{?dist}
 Summary: Aurora ALSA use-case profiles
 License: BSD-3-Clause
 URL: https://github.com/aurora-silicon/alsa-ucm-conf-asahi
 Source0: alsa-ucm-conf-aurora-%{commit}.tar.gz
+# alsa-ucm-conf-asahi#43 (34522588, on main after this pin): the jack-only
+# profile that board-less macaudio cards (K114) fall back to parks the
+# speaker mux, so headphone audio never reaches unprotected speakers.
+Patch0: 0001-macaudio-cs42l84-HiFi-jack-park-the-speaker-mux-on-Secondary.patch
 BuildArch: noarch
 Provides: alsa-ucm-asahi
 Conflicts: alsa-ucm-asahi
@@ -15,9 +19,12 @@ Requires: alsa-ucm
 Aurora ALSA use-case profiles. Built from the recorded Aurora source revision.
 
 %prep
-%autosetup -n alsa-ucm-conf-asahi-%{commit}
+%autosetup -p1 -n alsa-ucm-conf-asahi-%{commit}
 
 %build
+
+%check
+grep -q "cset \"name='Speaker Playback Mux' 'Secondary'\"" ucm2/conf.d/macaudio/cs42l84/HiFi-jack.conf
 
 %install
 mkdir -p %{buildroot}%{_datadir}/alsa
@@ -28,6 +35,12 @@ cp -a ucm2 %{buildroot}%{_datadir}/alsa/
 %{_datadir}/alsa/ucm2/*
 
 %changelog
+* Mon Dec 07 2026 Ryan Murray <ryan@aurorasilicon.org> - 10-11
+- Backport alsa-ucm-conf-asahi#43 (34522588): cs42l84/HiFi-jack.conf parks the
+  speaker mux on Secondary when the card has one, so a macaudio card without
+  a board file (K114) no longer plays headphone audio on its unprotected
+  speakers.
+
 * Thu Dec 03 2026 Ryan Murray <ryan@aurorasilicon.org> - 10-10
 - Move to alsa-ucm-conf-asahi efcf20d5 (alsa-ucm-conf-asahi#38: macOS-style
   External Microphone jack and desktop Speakers labels).

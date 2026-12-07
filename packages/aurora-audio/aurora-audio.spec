@@ -1,7 +1,7 @@
 %global commit a7e71f78d45f919e3e75f720f13320fa1989ff62
 Name: aurora-audio
 Version: 4.1
-Release: 22%{?dist}
+Release: 23%{?dist}
 Summary: Aurora Apple Silicon audio profiles
 License: MIT
 URL: https://github.com/aurora-silicon/asahi-audio
@@ -18,6 +18,10 @@ Source8: 0002-legacy-speakers-restore-plan-a-boards.patch
 # lock. The opt-in aurora-audio-legacy-speakers carries them, cut from the
 # same tree, for a user who selects speakersafetyd.
 Patch0: 0001-install-no-speaker-graphs.patch
+# asahi-audio#57 (d99f45c, on main after this pin): the jack switches the
+# default output again on every plug, not only the first one after login, and
+# a stored "off" card profile no longer keeps the jack dead on plug.
+Patch1: 0003-wireplumber-never-restore-a-stored-off-profile.patch
 BuildArch: noarch
 BuildRequires: make python3
 # Fedora Asahi installs carry asahi-audio, which ships the same files.
@@ -90,6 +94,8 @@ fi
 test ! -e check-root/usr/share/wireplumber/scripts/device/asahi-lock-volume.lua
 test ! -e check-root/usr/share/wireplumber/scripts/device/asahi-keep-profile.lua
 test -s check-root/usr/share/wireplumber/scripts/device/asahi-jack-switch.lua
+grep -q 'session.dont-restore-off-profile = true' "$wp"
+grep -q 'event:get_properties () \["node.name"\]' check-root/usr/share/wireplumber/scripts/device/asahi-jack-switch.lua
 # Every filter the rules create is installed: the microphone graphs.
 for f in $(grep -o '/usr/share/asahi-audio/[^"]*' "$wp"); do
     test -s "check-root$f"
@@ -139,6 +145,13 @@ cp -a legacy-speakers/. %{buildroot}/
 %{_datadir}/aurora-audio/
 
 %changelog
+* Mon Dec 07 2026 Ryan Murray <ryan@aurorasilicon.org> - 4.1-23
+- Backport asahi-audio#57 (d99f45c): asahi-jack-switch.lua's node-removed hook
+  no longer fails on every unplug, so the headphone jack becomes the default
+  output (and a headset the default input) on every plug, not only the first
+  one after login; WirePlumber no longer restores a stored "off" profile on
+  the Mac cards, which kept the jack dead on plug.
+
 * Thu Dec 03 2026 Ryan Murray <ryan@aurorasilicon.org> - 4.1-22
 - Add the opt-in aurora-audio-legacy-speakers subpackage: the Asahi speaker
   graphs, FIRs and raw speaker volume lock (cut from the same asahi-audio

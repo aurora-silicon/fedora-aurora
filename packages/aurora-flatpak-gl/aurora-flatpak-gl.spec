@@ -17,9 +17,9 @@
 #
 # Source10 is mandatory. scripts/build-rpm builds it for both supported
 # runtimes (or consumes AURORA_FLATPAK_GL_REPO_TAR). Never publish settings alone.
-%{!?commit:%global commit 932669a560f1ffbcb5b00a3d3ca546f6d2759eec}
+%{!?commit:%global commit 73256d5c5e0b4b68b30fd657dd789994744019ec}
 %{!?host_version:%global host_version 26.3.0}
-%{!?host_release:%global host_release 41%{?dist}.aurora}
+%{!?host_release:%global host_release 42%{?dist}.aurora}
 %global shortcommit %{sub %{commit} 1 12}
 %global debug_package %{nil}
 %global __requires_exclude_from ^%{_datadir}/aurora-flatpak-gl/
@@ -84,8 +84,8 @@ fi
 %{_datadir}/aurora-flatpak-gl/
 
 %changelog
-* Sun Dec 06 2026 Ryan Murray <ryan@aurorasilicon.org> - 26.3.0-41
-- Move with mesa-aurora 26.3.0-41. The Flatpak Vulkan override names
+* Mon Dec 07 2026 Ryan Murray <ryan@aurorasilicon.org> - 26.3.0-42
+- Move with mesa-aurora 26.3.0-42. The Flatpak Vulkan override names
   aurora_icd.aarch64.json when the installed GL.aurora ships it, else
   asahi_icd.aarch64.json; x86_64 lists both names. disable removes either.
   The payload check accepts libvulkan_aurora.so, aurora_icd and
