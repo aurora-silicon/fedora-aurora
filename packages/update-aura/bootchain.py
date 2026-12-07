@@ -1369,18 +1369,22 @@ class Update:
                 images.append(trial)
         return images
 
-    def loaded_dtb(self, image, board):
-        """The device tree aura hands Linux from a Stage 2: the last one for this board."""
-        loaded = None
+    def board_dtbs(self, image, board):
+        """Every distinct device tree for this board in a Stage 2, in image order.
+
+        aura may carry several trees for one board and picks among them by the
+        firmware's payload profile, so any of them can be the one Linux gets.
+        """
+        found = []
         for blob in stage2_dtbs(image):
             with tempfile.NamedTemporaryFile(suffix='.dtb') as stream:
                 stream.write(blob)
                 stream.flush()
-                found = subprocess.run(['fdtget', '-t', 's', stream.name, '/', 'compatible'],
-                                       capture_output=True, text=True)
-            if not found.returncode and board in found.stdout.split():
-                loaded = blob
-        return loaded
+                compatible = subprocess.run(['fdtget', '-t', 's', stream.name, '/', 'compatible'],
+                                            capture_output=True, text=True)
+            if not compatible.returncode and board in compatible.stdout.split() and blob not in found:
+                found.append(blob)
+        return found
 
     def finish_add(self):
         """Whether kernel-install may finish adding a kernel whose Stage 2 update was refused.
@@ -1413,13 +1417,18 @@ class Update:
                 name = self.esp_relative(image)
                 if image.is_symlink() or not image.is_file():
                     raise Refused(f'{name} is not a regular file')
-                loaded = self.loaded_dtb(image.read_bytes(), board)
-                if loaded is None:
+                trees = self.board_dtbs(image.read_bytes(), board)
+                if not trees:
                     raise Refused(f'{name} has no {board} device tree')
-                if loaded not in shipped:
+                # Which tree aura hands Linux depends on the firmware's payload
+                # profile: every one of them must be shipped, or none is proven.
+                if any(tree not in shipped for tree in trees):
+                    some = 'every' if len(trees) > 1 else 'the'
                     raise Refused(f'no installed kernel of DT ABI generation {generation} '
-                                  f'ships the {board} device tree in {name}')
-                sources.append(f'{name} carries the {board} device tree of kernel {shipped[loaded]}')
+                                  f'ships {some} {board} device tree in {name}')
+                kernels = sorted({shipped[tree] for tree in trees})
+                sources.append(f'{name} carries the {board} device tree'
+                               f'{"s" if len(trees) > 1 else ""} of kernel {", ".join(kernels)}')
         except (Refused, OSError, ValueError, subprocess.SubprocessError) as error:
             print(f'update-aura: kernel-install stops before kernel {self.version} gets an initramfs '
                   f'and a boot entry: it cannot be shown to boot the kept Stage 2 ({error}). '

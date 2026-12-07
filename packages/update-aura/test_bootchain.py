@@ -2322,6 +2322,27 @@ class RefusedAddTests(unittest.TestCase):
         self.assert_stopped(status, log, self.NEW)
         self.assert_no_trial()
 
+    def test_kept_trees_of_several_payload_profiles_must_all_be_shipped(self):
+        # aura can rank an earlier tree for the board above a later one by the
+        # firmware's payload profile, so the last tree is not necessarily the
+        # loaded one: an unshipped tree anywhere in the image stops kernel-install.
+        self.boot_setup()
+        self.stale_kernel()
+        self.install(self.NEW, 6)
+        shipped = self.trees[self.DEFAULT]
+        for live in (self.dtb('j413', 9) + shipped, shipped + self.dtb('j413', 9)):
+            with self.subTest(unshipped_first=live.startswith(self.dtb('j413', 9))):
+                self.target.write_bytes(b'AURA' + live + gzip.compress(b'U-BOOT', mtime=0))
+                status, log = self.kernel_install_add(self.NEW)
+                self.assertIn('no installed kernel of DT ABI generation 1 ships every apple,j413 device '
+                              'tree in m1n1/boot.bin', log)
+                self.assert_stopped(status, log, self.NEW)
+        # Two shipped profiles prove it.
+        self.target.write_bytes(b'AURA' + shipped + self.trees[self.NEW] + gzip.compress(b'U-BOOT', mtime=0))
+        status, log = self.kernel_install_add(self.NEW)
+        self.assertEqual(status, 0, log)
+        self.assertIn(f'm1n1/boot.bin carries the apple,j413 device trees of kernel {self.DEFAULT}, {self.NEW}', log)
+
     def test_an_armed_trial_must_carry_shipped_trees_too(self):
         self.boot_setup()
         self.install(self.NEW, 6)
@@ -2359,9 +2380,10 @@ class Stage2TreeTests(unittest.TestCase):
         aura = b'AURA' + bootchain.FDT_MAGIC + b'\xff' * 60  # A magic inside aura is not a tree.
         image = aura + first + other + second + gzip.compress(b'U-BOOT', mtime=0) + b'display=1\n'
         self.assertEqual(bootchain.stage2_dtbs(image), [first, other, second])
-        # aura keeps the last tree for the board, as its payload loader does.
-        self.assertEqual(bootchain.Update(Path('/'), {}).loaded_dtb(image, 'apple,j413'), second)
-        self.assertIsNone(bootchain.Update(Path('/'), {}).loaded_dtb(image, 'apple,j316c'))
+        # Every tree for the board counts: aura picks one by the payload profile.
+        self.assertEqual(bootchain.Update(Path('/'), {}).board_dtbs(image, 'apple,j413'), [first, second])
+        self.assertEqual(bootchain.Update(Path('/'), {}).board_dtbs(image + first, 'apple,j413'), [first, second])
+        self.assertEqual(bootchain.Update(Path('/'), {}).board_dtbs(image, 'apple,j316c'), [])
         self.assertEqual(bootchain.stage2_dtbs(b'GOOD-STAGE2'), [])
         self.assertEqual(bootchain.stage2_dtbs(aura + first), [])
 
