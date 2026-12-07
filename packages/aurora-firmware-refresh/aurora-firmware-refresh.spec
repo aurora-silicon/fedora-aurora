@@ -3,7 +3,7 @@
 
 Name: aurora-firmware-refresh
 Version: 20261205
-Release: 1%{?dist}
+Release: 2%{?dist}
 Summary: Refresh the firmware supplied by the Aurora installer
 License: MIT
 URL: https://github.com/aurora-silicon/fedora-aurora
@@ -54,6 +54,11 @@ PYTHONPATH=%{buildroot}%{refreshdir} %{python3} -B %{SOURCE2}
 %{refreshdir}/
 
 %changelog
+* Tue Dec 08 2026 Ryan Murray <ryan@aurorasilicon.org> - 20261205-2
+- Read aurora/all_firmware.tar.gz on the ESP ahead of legacy
+  asahi/all_firmware.tar.gz and name the actual archive path in secure-boot
+  refusal messages.
+
 * Sat Dec 05 2026 Ryan Murray <ryan@aurorasilicon.org> - 20261205-1
 - Track aurora-installer main at 28e55581: ProRes initialization rows for
   the M4 (T8132) from the Mac's own kernelcache (aurora-installer#320), so a
