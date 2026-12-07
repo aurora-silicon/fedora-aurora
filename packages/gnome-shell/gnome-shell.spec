@@ -9,7 +9,7 @@
 
 Name:           gnome-shell
 Version:        50.6
-Release:        1%{?dist}.aurora9
+Release:        1%{?dist}.aurora10
 Summary:        Window management and application launching for GNOME
 
 License:        GPL-2.0-or-later
@@ -278,6 +278,9 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/org.gnome.Shell.Porta
 %{_datadir}/glib-2.0/schemas/*.xml
 
 %changelog
+* Tue Dec 08 2026 Ryan Murray <ryan@aurorasilicon.org> - 50.6-1.aurora10
+- Yield the capture privacy overlay when the kernel owns all capture classes
+
 * Tue Dec 08 2026 Ryan Murray <ryan@aurorasilicon.org> - 50.6-1.aurora9
 - Blend capture colours along nine percent of the outline at each split.
 

@@ -95,10 +95,20 @@ function savedConnectorGeometry(panel, directory) {
     return null;
 }
 
-function readCutouts() {
+function kernelOwnsIndicator(directory) {
+    try {
+        const [, bytes] = directory.get_child('capture_privacy_indicator').load_contents(null);
+        return DECODER.decode(bytes).trim() === 'kernel';
+    } catch (e) {
+        if (!e.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.NOT_FOUND))
+            logError(e);
+        return false;
+    }
+}
+
+export function readCutouts(drm = Gio.File.new_for_path('/sys/class/drm'),
+    savedGeometry = readSavedPanelGeometry()) {
     const cutouts = new Map();
-    const drm = Gio.File.new_for_path('/sys/class/drm');
-    const savedGeometry = readSavedPanelGeometry();
     let connectors;
     try {
         connectors = drm.enumerate_children('standard::name', Gio.FileQueryInfoFlags.NONE, null);
@@ -108,11 +118,23 @@ function readCutouts() {
             if (!connector)
                 continue;
             const id = connector[1];
+            // Mutter's connector name does not distinguish DRM devices.
+            if (cutouts.has(id)) {
+                cutouts.set(id, null);
+                continue;
+            }
+            cutouts.set(id, null);
             const directory = drm.get_child(name);
+
+            // A kernel-owned layer covers all capture classes on this panel.
+            if (kernelOwnsIndicator(directory)) {
+                cutouts.set(id, {kernelOwned: true});
+                continue;
+            }
 
             try {
                 if (directory.get_child('camera_above_active_area').query_exists(null)) {
-                    cutouts.set(id, cutouts.has(id) ? null : {edge: true});
+                    cutouts.set(id, {edge: true});
                     continue;
                 }
                 const [, bytes] = directory.get_child('cutout_geometry').load_contents(null);
@@ -126,15 +148,14 @@ function readCutouts() {
                     x + width > panelWidth || y + height > notchRows || notchRows >= panelHeight ||
                     2 * Math.max(topRadius, bottomRadius) > width || topRadius + bottomRadius > height)
                     continue;
-                // A duplicate connector name is ambiguous across DRM devices.
-                cutouts.set(id, cutouts.has(id) ? null : {
+                cutouts.set(id, {
                     panelWidth, panelHeight, x, y, width, height, topRadius, bottomRadius, notchRows,
                 });
             } catch (e) {
                 if (e.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.NOT_FOUND)) {
                     if (savedGeometry) {
                         const geometry = savedConnectorGeometry(savedGeometry, directory);
-                        cutouts.set(id, cutouts.has(id) ? null : geometry);
+                        cutouts.set(id, geometry);
                     }
                 } else {
                     logError(e);
@@ -407,7 +428,7 @@ class NotchPrivacy {
             if (monitors.length !== 1 || !monitors[0].is_builtin())
                 continue;
             const cutout = cutouts.get(monitors[0].get_connector());
-            if (!cutout)
+            if (!cutout || cutout.kernelOwned)
                 continue;
 
             const monitor = global.display.get_monitor_geometry(logical.get_number());
