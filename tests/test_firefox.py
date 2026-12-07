@@ -166,6 +166,13 @@ class FirefoxRecipeTests(unittest.TestCase):
         self.assertIn('git merge -q --no-ff', workflow)
         self.assertEqual(importer.RELEASES, {44: 'f44', 45: 'f45'})
 
+    def test_tracker_pull_request_ignores_unrelated_proposal_failures(self):
+        workflow = (ROOT / '.github/workflows/track-firefox.yml').read_text()
+        self.assertIn(
+            "if: steps.merge.outputs.failed == '1' && github.event_name != 'pull_request'",
+            workflow,
+        )
+
 
 if __name__ == '__main__':
     unittest.main()
