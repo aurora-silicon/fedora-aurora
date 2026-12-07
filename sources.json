@@ -33,11 +33,11 @@
   },
   "mesa-aurora": {
     "repository": "https://github.com/aurora-silicon/mesa",
-    "commit": "932669a560f1ffbcb5b00a3d3ca546f6d2759eec",
+    "commit": "73256d5c5e0b4b68b30fd657dd789994744019ec",
     "version": "26.3.0",
-    "source_url": "https://codeload.github.com/aurora-silicon/mesa/tar.gz/932669a560f1ffbcb5b00a3d3ca546f6d2759eec",
-    "archive_root": "mesa-932669a560f1ffbcb5b00a3d3ca546f6d2759eec",
-    "sha256": "5edb1d878cc8222a0a08f802c172e1d89bc2cf0eb3a6c0ff0859882ab3f1f884",
+    "source_url": "https://codeload.github.com/aurora-silicon/mesa/tar.gz/73256d5c5e0b4b68b30fd657dd789994744019ec",
+    "archive_root": "mesa-73256d5c5e0b4b68b30fd657dd789994744019ec",
+    "sha256": "86346f143630109e187bb2e1469d33d2bfab2a2f725369b59976740079f90ad2",
     "extra_sources": {
       "syn": {
         "source_url": "https://static.crates.io/crates/syn/2.0.87/download",
@@ -143,11 +143,11 @@
   },
   "aurora-firstboot": {
     "repository": "https://github.com/aurora-silicon/aurora-platform",
-    "commit": "0d07f1ba78b15a54afa0aa9fbb616609fa7f3db7",
+    "commit": "b3018bb4893e9bb785c2ebe19e80b8c0b8a27605",
     "version": "0.1.13",
-    "source_url": "https://codeload.github.com/aurora-silicon/aurora-platform/tar.gz/0d07f1ba78b15a54afa0aa9fbb616609fa7f3db7",
-    "archive_root": "aurora-platform-0d07f1ba78b15a54afa0aa9fbb616609fa7f3db7",
-    "sha256": "b2b54bf53d87cbeda1c13e14ae6bc14b79238c7cdcbf8548bdf107969bd0f15d"
+    "source_url": "https://codeload.github.com/aurora-silicon/aurora-platform/tar.gz/b3018bb4893e9bb785c2ebe19e80b8c0b8a27605",
+    "archive_root": "aurora-platform-b3018bb4893e9bb785c2ebe19e80b8c0b8a27605",
+    "sha256": "45d17e7f5408d2e69950206f64a66e32ad8759be3ce2ee99d6e58a67c70361a9"
   },
   "avd-fw": {
     "repository": "https://github.com/aurora-silicon/avd-fw",
@@ -192,11 +192,11 @@
   },
   "mesa-aurora-fex-guest": {
     "repository": "https://github.com/aurora-silicon/mesa",
-    "commit": "932669a560f1ffbcb5b00a3d3ca546f6d2759eec",
+    "commit": "73256d5c5e0b4b68b30fd657dd789994744019ec",
     "version": "26.3.0",
-    "source_url": "https://codeload.github.com/aurora-silicon/mesa/tar.gz/932669a560f1ffbcb5b00a3d3ca546f6d2759eec",
-    "archive_root": "mesa-932669a560f1ffbcb5b00a3d3ca546f6d2759eec",
-    "sha256": "5edb1d878cc8222a0a08f802c172e1d89bc2cf0eb3a6c0ff0859882ab3f1f884",
+    "source_url": "https://codeload.github.com/aurora-silicon/mesa/tar.gz/73256d5c5e0b4b68b30fd657dd789994744019ec",
+    "archive_root": "mesa-73256d5c5e0b4b68b30fd657dd789994744019ec",
+    "sha256": "86346f143630109e187bb2e1469d33d2bfab2a2f725369b59976740079f90ad2",
     "extra_sources": {
       "syn": {
         "source_url": "https://static.crates.io/crates/syn/2.0.87/download",
@@ -358,11 +358,11 @@
   },
   "aurora-camera-denoise": {
     "repository": "https://github.com/aurora-silicon/camera-denoise",
-    "commit": "d9191e207c376c449a141251c0260e375acec01f",
+    "commit": "7dbd80373c72d74871818c62734049896e57cafa",
     "version": "0.1.0",
-    "source_url": "https://codeload.github.com/aurora-silicon/camera-denoise/tar.gz/d9191e207c376c449a141251c0260e375acec01f",
-    "archive_root": "camera-denoise-d9191e207c376c449a141251c0260e375acec01f",
-    "sha256": "ee73601bbe11ac00372aad1d013983bcd9729d9cab0f5beea76f0c90fdc0207e"
+    "source_url": "https://codeload.github.com/aurora-silicon/camera-denoise/tar.gz/7dbd80373c72d74871818c62734049896e57cafa",
+    "archive_root": "camera-denoise-7dbd80373c72d74871818c62734049896e57cafa",
+    "sha256": "82fac63a20e85a27df09aa2b368b644897f63410eb5e817ec31f079fc8c1f533"
   },
   "aurora-kbd-light": {
     "repository": "https://github.com/aurora-silicon/kbd-light",
