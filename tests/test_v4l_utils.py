@@ -33,6 +33,7 @@ class V4lUtilsRecipeTests(unittest.TestCase):
         self.assertIn('utils/libcecutil/cec-info.cpp', patch_text)
         self.assertIn('if (s.length() == 1)', patch_text)
         self.assertIn('return "";', patch_text)
+        self.assertIn('%{_unitdir}/systemd-udevd.service.d/50-rc_keymap.conf', spec)
 
 
 if __name__ == '__main__':

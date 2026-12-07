@@ -280,6 +280,8 @@ desktop-file-validate $RPM_BUILD_ROOT%{_datadir}/applications/qvidcap.desktop
 %config(noreplace) %{_sysconfdir}/rc_maps.cfg
 %{_udevrulesdir}/70-infrared.rules
 %{_udevrulesdir}/../rc_keymaps/*
+%dir %{_unitdir}/systemd-udevd.service.d
+%{_unitdir}/systemd-udevd.service.d/50-rc_keymap.conf
 %{_bindir}/ir-ctl
 %{_bindir}/ir-keytable
 %{_mandir}/man1/ir*.1*
