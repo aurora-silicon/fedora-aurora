@@ -1831,13 +1831,12 @@ class SpecTests(unittest.TestCase):
     def test_firstboot_holds_kmsconvt_on_minimal_images(self):
         d = ROOT / 'packages/aurora-firstboot'
         spec = (d / 'aurora-firstboot.spec').read_text()
-        self.assertRegex(spec, r'(?m)^Patch1:\s+aurora-platform-firstboot-kmscon\.patch$')
+        self.assertNotIn('aurora-platform-firstboot-kmscon.patch', spec)
+        self.assertFalse((d / 'aurora-platform-firstboot-kmscon.patch').exists())
         files = spec.split('%files\n', 1)[1].split('%files -n', 1)[0]
-        self.assertIn('%{_unitdir}/kmsconvt@tty1.service.d/aurora-firstboot.conf', files)
-        patch = (d / 'aurora-platform-firstboot-kmscon.patch').read_text()
-        self.assertIn('kmsconvt@tty1.service.d/aurora-firstboot.conf', patch)
-        self.assertIn('Before=display-manager.service getty@tty1.service kmsconvt@tty1.service', patch)
-        self.assertIn('systemctl start --no-block kmsconvt@tty1.service', patch)
+        self.assertIn('%{_unitdir}/kmsconvt@.service.d/aurora-firstboot.conf', files)
+        self.assertIn('%{_unitdir}/kmscon.service.d/aurora-firstboot.conf', files)
+        self.assertIn('%{_unitdir}/console-getty.service.d/aurora-firstboot.conf', files)
     def test_aurora_platform_mte_scriptlets_guard_missing_dt(self):
         spec = (ROOT / 'packages/aurora-platform/aurora-platform.spec').read_text()
         self.assertNotIn("tr '\\0' '\\n' < /proc/device-tree/compatible 2>/dev/null", spec)
