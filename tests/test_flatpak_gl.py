@@ -71,12 +71,16 @@ class FlatpakGlHelperTests(unittest.TestCase):
 
     def test_enable_installs_every_packaged_branch(self):
         self.package_repo('25.08', '26.08')
+        self.deploy('25.08', 'aurora_icd.aarch64.json')
+        self.deploy('26.08', 'aurora_icd.aarch64.json')
         self.assertEqual(self.run_helper('enable').returncode, 0)
         self.assertEqual(self.installed(), [f'{ID}/aarch64/25.08', f'{ID}/aarch64/26.08'])
         self.assertIn('LIBGL_DRIVERS_PATH=', self.overrides.read_text())
 
     def test_enable_drops_a_branch_the_repository_no_longer_carries(self):
         self.package_repo('25.08', '26.08')
+        self.deploy('25.08', 'aurora_icd.aarch64.json')
+        self.deploy('26.08', 'aurora_icd.aarch64.json')
         self.run_helper('enable')
         self.package_repo('26.08')
         self.assertEqual(self.run_helper('enable').returncode, 0)
@@ -89,13 +93,11 @@ class FlatpakGlHelperTests(unittest.TestCase):
 
     def test_overrides_cover_both_sandbox_architectures_and_disable_cleanly(self):
         # Mesa renamed asahi_icd to aurora_icd: the aarch64 entry names the one
-        # the installed extension ships (asahi without a deployment to look at);
-        # x86_64 lists both, the new name first.
-        for shipped, driver in ((None, 'asahi'), ('asahi', 'asahi'), ('aurora', 'aurora')):
+        # the installed extension ships; x86_64 lists both, the new name first.
+        for shipped, driver in (('asahi', 'asahi'), ('aurora', 'aurora')):
             with self.subTest(shipped=shipped):
                 shutil.rmtree(self.state / 'deploy', ignore_errors=True)
-                if shipped:
-                    self.deploy('26.08', shipped + '_icd.aarch64.json')
+                self.deploy('26.08', shipped + '_icd.aarch64.json')
                 self.check_overrides(driver)
 
     def check_overrides(self, driver):
@@ -123,6 +125,7 @@ class FlatpakGlHelperTests(unittest.TestCase):
         # An upgrade to a build without --with repo removes the older package's
         # repository; its GL.aurora (an older Mesa) must not stay active.
         self.package_repo('25.08')
+        self.deploy('25.08', 'aurora_icd.aarch64.json')
         self.run_helper('enable')
         self.overrides.write_text(self.overrides.read_text() + 'MY_SETTING=1\n')
         shutil.rmtree(self.repo)
@@ -135,6 +138,8 @@ class FlatpakGlHelperTests(unittest.TestCase):
         # A stale GL.aurora left running beside the new host Mesa must not be
         # reported as success, neither by enable nor by disable.
         self.package_repo('25.08', '26.08')
+        self.deploy('25.08', 'aurora_icd.aarch64.json')
+        self.deploy('26.08', 'aurora_icd.aarch64.json')
         self.run_helper('enable')
         self.package_repo('26.08')
         self.env['FAKE_FLATPAK_FAIL'] = 'uninstall'
@@ -146,6 +151,7 @@ class FlatpakGlHelperTests(unittest.TestCase):
         # A failed query is not an empty installation: disable must stop before
         # it touches the overrides, the runtimes or the remote, and a retry works.
         self.package_repo('25.08')
+        self.deploy('25.08', 'aurora_icd.aarch64.json')
         self.assertEqual(self.run_helper('enable').returncode, 0)
         before = (self.overrides.read_text(), self.installed(), (self.state / 'remotes').read_text())
         for query in ('list', 'remotes'):
@@ -180,8 +186,8 @@ class FlatpakGlHelperTests(unittest.TestCase):
         gl = '/usr/lib/aarch64-linux-gnu/GL'
         x86_gl = '/usr/lib/x86_64-linux-gnu/GL'
         expected_mixed = (
-            f'VK_DRIVER_FILES={gl}/aurora/vulkan/icd.d/aurora_icd.aarch64.json:'
-            f'{gl}/aurora/vulkan/icd.d/asahi_icd.aarch64.json:'
+            f'VK_DRIVER_FILES={gl}/vulkan/icd.d/aurora_icd.aarch64.json:'
+            f'{gl}/vulkan/icd.d/asahi_icd.aarch64.json:'
             f'{gl}/vulkan/icd.d/lvp_icd.aarch64.json:'
             f'{x86_gl}/vulkan/icd.d/aurora_icd.x86_64.json:'
             f'{x86_gl}/vulkan/icd.d/asahi_icd.x86_64.json:'
@@ -193,6 +199,23 @@ class FlatpakGlHelperTests(unittest.TestCase):
         self.env.pop('FAKE_FLATPAK_FAIL_REF')
         self.assertEqual(self.run_helper('disable').returncode, 0)
         self.assertFalse(self.overrides.exists())
+
+    def test_failed_location_query_preserves_existing_override(self):
+        self.package_repo('25.08', '26.08')
+        self.deploy('25.08', 'asahi_icd.aarch64.json')
+        self.deploy('26.08', 'asahi_icd.aarch64.json')
+        self.assertEqual(self.run_helper('enable').returncode, 0)
+        before = self.overrides.read_text()
+        self.env['FAKE_FLATPAK_FAIL'] = 'info'
+        result = self.run_helper('enable')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.overrides.read_text(), before)
+        # Missing manifest on one branch also refuses to guess a global selection.
+        self.env.pop('FAKE_FLATPAK_FAIL')
+        (self.state / 'deploy' / ID / 'aarch64' / '26.08' / 'files/vulkan/icd.d/asahi_icd.aarch64.json').unlink()
+        result = self.run_helper('enable')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.overrides.read_text(), before)
 
     def test_zero_installed_branches_after_failed_install_writes_no_override(self):
         self.package_repo('25.08', '26.08')

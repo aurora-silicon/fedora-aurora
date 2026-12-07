@@ -37,8 +37,8 @@ def vulkan_value(name):
 CURRENT = (
     vulkan_value('aurora'),
     vulkan_value('asahi'),
-    (f'VK_DRIVER_FILES={GL}/aurora/vulkan/icd.d/aurora_icd.aarch64.json:'
-     f'{GL}/aurora/vulkan/icd.d/asahi_icd.aarch64.json:{GL}/vulkan/icd.d/lvp_icd.aarch64.json:'
+    (f'VK_DRIVER_FILES={GL}/vulkan/icd.d/aurora_icd.aarch64.json:'
+     f'{GL}/vulkan/icd.d/asahi_icd.aarch64.json:{GL}/vulkan/icd.d/lvp_icd.aarch64.json:'
      f'{X86_GL}/vulkan/icd.d/aurora_icd.x86_64.json:{X86_GL}/vulkan/icd.d/asahi_icd.x86_64.json:'
      f'{X86_GL}/vulkan/icd.d/lvp_icd.x86_64.json'),
 )
@@ -275,8 +275,16 @@ class OverrideCleanupTests(unittest.TestCase):
     def test_enable_keeps_the_asahi_driver_name_for_older_mesa(self):
         self.assertEqual(self.enable('asahi_icd.aarch64.json'), CURRENT[1])
 
-    def test_enable_falls_back_to_the_asahi_name_without_a_deployment(self):
-        self.assertEqual(self.enable(None), CURRENT[1])
+    def test_enable_refuses_to_guess_without_a_deployment(self):
+        refs = self.root / 'repo/refs/heads/runtime/org.freedesktop.Platform.GL.aurora/aarch64'
+        refs.mkdir(parents=True)
+        (refs / '25.08').write_text('0' * 64 + '\n')
+        (self.root / 'repo/objects').mkdir()
+        result = subprocess.run(['bash', str(HELPER), 'enable'], env=self.env,
+                                capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        calls = [c for c in (self.state / 'calls').read_text().splitlines() if c.startswith('override ')]
+        self.assertEqual(calls, [])
 
     def test_readonly_original_keeps_restrictive_permissions(self):
         # Replacement needs directory access; the destination mode stays read-only.
