@@ -1,4 +1,4 @@
-%global commit 9177b2d474f8796f237c7429a0770ff55ca6e1cd
+%global commit 84734bd09c79f298a478c7483a1ba611621d6964
 %global krel %{version}-%{release}.aarch64
 %global debug_package %{nil}
 # modules_install signs every module (CONFIG_MODULE_SIG_ALL) after
@@ -14,7 +14,7 @@
 %global ctxr_execmem 1
 Name: kernel-aurora
 Version: 7.3.0
-Release: 52%{?dist}.aurora
+Release: 57%{?dist}.aurora
 Summary: Aurora kernel for Apple Silicon Macs
 License: GPL-2.0-only
 URL: https://github.com/aurora-silicon/linux
@@ -98,8 +98,8 @@ Requires: grubby
 The userpages launcher runs a program and its descendants with another
 userspace page size, such as 4K pages on the 16K Aurora kernel:
 userpages 4k COMMAND. It is built from the kernel source, whose private
-prctl interface it uses. Installing it adds user4k=on to the kernel command
-line; an owner's user4k=off is kept.
+prctl interface it uses. The kernel offers 4K userspace pages by default;
+user4k=off on the kernel command line turns them off.
 
 %prep
 %autosetup -p1 -n linux-%{commit}
@@ -164,10 +164,26 @@ if [ -x /usr/bin/kernel-install ]; then
 fi
 
 %posttrans -n aurora-userpages
-# Images are built with user4k=on; add it to an installed system's boot
-# entries and future kernels. Any user4k= the owner has set stays.
-if [ -f /etc/kernel/cmdline ] && ! grep -qE '(^|[[:space:]])user4k=' /etc/kernel/cmdline; then
-  grubby --update-kernel=ALL --args=user4k=on || :
+# The kernel offers 4K userspace pages without an argument now. Earlier
+# packages added user4k=on to every boot entry; take it out once. An owner's
+# user4k=off stays. The state file is written only after a checked read of
+# every boot entry shows the argument gone from them and from
+# /etc/kernel/cmdline, so a failed read or removal is retried next update.
+removed=/var/lib/aurora/user4k-arg-removed
+cmdline=/etc/kernel/cmdline
+carries() { grep -qE '(^|[[:space:]"])user4k=on([[:space:]"]|$)'; }
+if [ ! -e $removed ] && entries=$(grubby --info=ALL 2>/dev/null); then
+  present() {
+    { [ -f $cmdline ] && carries < $cmdline; } ||
+      echo "$entries" | grep -E '^args=' | carries
+  }
+  if present; then
+    grubby --update-kernel=ALL --remove-args=user4k=on || :
+    entries=$(grubby --info=ALL 2>/dev/null) || entries='args="user4k=on"'
+  fi
+  if ! present; then
+    mkdir -p "$(dirname $removed)" && touch $removed || :
+  fi
 fi
 
 %files
@@ -190,6 +206,45 @@ fi
 %{_docdir}/aurora-userpages/
 
 %changelog
+* Tue Dec 08 2026 Ryan Murray <ryan@aurorasilicon.org> - 7.3.0-57
+- Pin aurora-silicon/linux main at 84734bd09c79 for the Aurora Nightly
+  2026-12-08 (530 first-parent PRs after f5f6446c: HDCP transmitter
+  reland, DCP hardware scaling, M4 Air DCP piodma fix #4938, M4/M5/G18
+  sleep and power fixes, M5 GPU TA/3D overlap, AVE HDR10/26B123 MCTF).
+  olddefconfig resolves the new options (CONFIG_DRM_APPLE_HDCP=y) and
+  validate-config.py passes.
+
+* Sun Dec 06 2026 Ryan Murray <ryan@aurorasilicon.org> - 7.3.0-56
+- aurora-userpages no longer adds user4k=on: the pinned kernel carries
+  linux#2731 (ffe545f4) and offers 4K userspace pages without it; user4k=off
+  still turns them off. %%posttrans takes the user4k=on that earlier
+  packages added out of the boot entries and /etc/kernel/cmdline once, and
+  writes /var/lib/aurora/user4k-arg-removed only after that removal worked
+  (or found nothing), so a failed one is retried by the next update. An
+  older kernel still installed (before 7.3.0-42) and booted as a fallback
+  then runs without 4K userspace pages until it is removed.
+
+* Sun Dec 06 2026 Ryan Murray <ryan@aurorasilicon.org> - 7.3.0-55
+- Pin aurora-silicon/linux main at f5f6446c for the Aurora Nightly
+  2026-12-06.2. It adds linux#2989: Apple NVMe sends every flush to the
+  drive and treats FUA as not durable, so fsync() survives a hard reset
+  (linux#4469, data loss). config and fedora.config are unchanged;
+  olddefconfig resolves the new options and validate-config.py passes.
+
+* Sat Dec 05 2026 Ryan Murray <ryan@aurorasilicon.org> - 7.3.0-54
+- Pin aurora-silicon/linux main at 43600d85 (merge of linux#4457), the
+  Aurora Nightly 2026-12-06 kernel. It includes linux#4256 (M5 boot panic
+  in apple_admac: hold the fw27 DCP idle-off until the DP audio DMA has
+  suspended). config and fedora.config are unchanged; olddefconfig
+  resolves the new options and validate-config.py passes.
+
+* Sat Dec 05 2026 Ryan Murray <ryan@aurorasilicon.org> - 7.3.0-53
+- Pin aurora-silicon/linux main at 1675a623 (merge of linux#3652), the
+  Aurora Nightly 2026-12-05 kernel. It stops one merge before linux#3685,
+  which lowers G17 GPU throughput on the A18 Pro (about 22% in glmark2).
+  config and fedora.config are unchanged; olddefconfig resolves the new
+  options and validate-config.py passes.
+
 * Wed Dec 02 2026 Aurora Silicon <hey@djdev.me> - 7.3.0-52
 - Enable CONFIG_TYPEC_TPS6598X_DEBUG_COMMANDS in kernel-aurora/config, the
   root-only debugfs interface tuxvdmtool uses to reboot a Mac on a USB-C

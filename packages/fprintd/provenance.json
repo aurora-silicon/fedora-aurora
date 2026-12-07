@@ -8,5 +8,6 @@
     "fprintd.spec": "8ebcce78640b1a75579894f0859af1799fae798e13cf15ea7c3665cfb29eb9da",
     "0003-say-why-the-reader-needs-the-password.patch": "f2c7836e20ab07610c04ecc6a5bad61230b2ea1bc6b71e950521cadddbb7a914",
     "0004-dont-ask-for-a-finger-the-reader-will-not-take.patch": "a516efa31d15557846b8c6fe09a28f7e36c862391cb85cfa8f92839e84cf94d5"
-  }
+  },
+  "adaptations": "Local Patch4 (0005) skips DATA_FULL garbage collection for apple-sep and explains storage exhaustion in fprintd-enroll. The aurora5 package provides fprintd(aurora-no-enroll-gc) = 1 and compiles test_enroll_capacity.py against its patched source during %check."
 }

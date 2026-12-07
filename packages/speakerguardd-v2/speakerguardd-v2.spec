@@ -1,6 +1,6 @@
-%global commit 5144ca722ba007bace65991f79718b6e03bae859
+%global commit c147e6f6b276911660291bc34ce33c988243da15
 %global shortcommit %{lua:print(string.sub(rpm.expand("%{commit}"), 1, 12))}
-%global snapdate 20261203
+%global snapdate 20261207
 %global selinuxtype targeted
 %global modulename speakerguardd
 # The crates this package ships; the rig and benchmark crates stay out.
@@ -8,7 +8,7 @@
 
 Name: speakerguardd-v2
 Version: 1.0.0~alpha.2
-Release: 0.69.%{snapdate}git%{shortcommit}%{?dist}
+Release: 0.71.%{snapdate}git%{shortcommit}%{?dist}
 Summary: In-graph speaker protection for Apple Silicon Macs (speakerguardd 1.0)
 # aurora-speaker-tuning is based on aurora-audio-dsp by saku, also MIT.
 License: MIT
@@ -242,6 +242,12 @@ fi
 %ghost %verify(not md5 size mode mtime) %{_sharedstatedir}/selinux/%{selinuxtype}/active/modules/200/%{modulename}
 
 %changelog
+* Mon Dec 07 2026 Ryan Murray <ryan@aurorasilicon.org> - 1.0.0~alpha.2-0.71.20261207gitc147e6f6b276
+- Co-pin to speakerguardd main c147e6f6: #356 (one "<Mac> Speakers" sink, with 7.1.4 spatial audio behind it when the bound blob compiles), #342, #357, #354, #359, #204.
+
+* Sun Dec 06 2026 Ryan Murray <ryan@aurorasilicon.org> - 1.0.0~alpha.2-0.70.20261206git30876bef408c
+- Co-pin to speakerguardd main 30876bef: #353 (the built-in microphone follows the lid's Internal Mic Jack: a closed lid takes it out of the input list), #301, #347, #350, #348, #345, #340, #338, #337, #336, #330, #332, #333, #331.
+
 * Thu Dec 03 2026 Ryan Murray <ryan@aurorasilicon.org> - 1.0.0~alpha.2-0.69.20261203git5144ca722ba0
 - Co-pin to speakerguardd main 5144ca72: #269 (mux grant hold), #326/#327/#328 (7.1.4 spatial audio), #329 (macOS-style runtime device names and hidden raw mic array).
 

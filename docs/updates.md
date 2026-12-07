@@ -71,6 +71,15 @@ Older Stage 1 installations keep the direct atomic replacement and `<target>.old
 On a trial boot, `aurora-stage2-commit.service` runs once after the system reaches `multi-user.target`.
 It checks that the root filesystem is mounted on NVMe, no DT-described device remains in deferred
 probe, and every enabled DCP has a bound driver. Debugfs must expose `devices_deferred` for that check.
+A DT device can still be deferred when the service starts and bind moments later: apple-mcc waits
+for the DCP to retire the boot framebuffer, a hot-enumerated PCIe function for its supplier. So
+before it takes the updater's lock, the service waits until no DT device is deferred, rechecking
+each time a deferred device binds or goes away (kernel uevents) and logging the devices it waits
+for. Each bind also takes every deferred device off the kernel's list while it is probed again, and
+one that defers again goes back without a uevent. The kernel shows no sign of a retry still running,
+so a device seen deferred is waited for until it binds or goes away, looking again after five seconds
+without a uevent. A device that never binds, one whose probe ended in an error included, leaves the
+trial uncommitted, to the guard below.
 The service also checks that the candidate still matches its recorded hash and that the booted trial
 path names that candidate. It saves `<target>.prev`, atomically renames `.next` over the live image,
 flushes the ESP, verifies the live image's SHA-256, and removes the marker. The backup remains available
@@ -180,6 +189,15 @@ GRUB cannot boot it; such entries outlive a kernel removed while an older update
 Stage 2 and `/boot/dtb`, lists the older kernels, and suggests an explicit removal command. First
 verify a working compatible fallback. No fallback is deleted automatically, and failed erase-time
 refreshes still allow the erased kernel's own boot files to be cleaned up.
+
+kernel-install stops at the first plugin that fails, before dracut's initramfs and GRUB's boot entry.
+So when Stage 2 is refused for a kernel being added, for example over a hand-installed kernel whose
+boot entry has no device trees, the hook checks whether the new kernel boots the Stage 2 it keeps. It
+does when every image the next boot can start (the live Stage 2, and an armed or running trial) hands
+this Mac only device trees that an installed kernel of the new kernel's DT ABI generation ships, byte
+for byte: every tree for its board, since aura picks among them by the firmware's payload profile. The kernel is then installed with a warning to fix the
+refusal and run `sudo update-aura`. Otherwise the hook fails as before, with the
+`kernel-install add` command that finishes the kernel once the refusal is fixed.
 
 ## Checking updater changes
 

@@ -157,7 +157,7 @@ jobs:
             [[ auto/$old == "$branch" ]] || act git push origin --delete "auto/$old"
           done
           say "proposed $branch"
-      - if: steps.merge.outputs.failed == '1'
+      - if: steps.merge.outputs.failed == '1' && github.event_name != 'pull_request'
         run: exit 1
   security-sla:
     runs-on: ubuntu-24.04

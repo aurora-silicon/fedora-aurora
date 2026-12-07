@@ -3,7 +3,7 @@
 
 Name: aurora-platform
 Version: 44
-Release: 57%{?dist}
+Release: 64%{?dist}
 Summary: Aurora Apple Silicon hardware stack
 License: MIT
 URL: https://github.com/aurora-silicon/fedora-aurora
@@ -23,6 +23,10 @@ Requires: kernel-aurora aura uboot-aurora aurora-release aurora-logos aurora-fir
 # upgraded (images also list both). Weak: `dnf remove aurora-gamemode gamemode`
 # keeps them off.
 Recommends: (aurora-gamemode if (plasma-workspace or gnome-shell))
+Recommends: (aurora-avd-codecs if libva-v4l2-request-avd)
+%if 0%{?fedora} >= 45
+Recommends: (aurora-mpv-defaults = %{version}-%{release} if (plasma-workspace or gnome-shell))
+%endif
 
 Source100: README
 Source101: aurora-platform-core.conf
@@ -56,11 +60,12 @@ Source128: aurora-irq-steerable
 Source129: 60_aurora-apple-keys.gschema.override
 Source130: 70-aurora-accel.rules
 Source131: aurora-accel.sysusers
-Source132: force-click-preview-extension.js
-Source133: force-click-preview-metadata.json
-Source134: org.gnome.shell.extensions.force-click-preview.gschema.xml
-Source135: 60_aurora-force-click.gschema.override
 Source136: 60-aurora-gpu-switcheroo.hwdb
+Source137: 50-aurora-oomd.conf
+Source138: 50-aurora-user-slice-protect.conf
+Source139: 50-aurora-session-protect-user-service.conf
+Source140: 50-aurora-session-protect.conf
+Source141: mpv.conf
 
 %description
 Aurora Apple Silicon hardware stack.
@@ -94,7 +99,13 @@ Requires: aurora-wifi-firmware
 # use VA-API decode in hardware (images install it; this brings it to Macs
 # that update with dnf).
 Requires: avd-fw libva-v4l2-request-avd
+# Rusticl OpenCL for the Apple GPU (images install it; this brings it to
+# Macs that update with dnf, which otherwise keep running without an ICD).
+Requires: mesa-aurora-libOpenCL
 Requires: aurora-kbd-light
+# Files previews the item under a force click (XF86Info from the trackpad's
+# Force Click device) only in the Aurora build; pull it in where Files is.
+Requires: (nautilus(force-click-preview) if nautilus)
 # One built-in panel brightness, shared with the boot loader and macOS
 # through NVRAM backlight-nits.
 Requires: aurora-panel-nits
@@ -104,6 +115,13 @@ Requires: aurora-nvram aurora-btsync
 # The Aurora repository with its key and dnf vendor policies, so a Fedora
 # Asahi Remix system with these services keeps following Aurora's builds.
 Requires: aurora-repos
+# USB4 and Thunderbolt PCIe tunnels: the kernel's domain is at security level
+# user, so a device's PCIe tunnel (an NVMe enclosure, a dock's PCIe devices)
+# is built only once userspace authorizes it. boltd does that: it enrolls a
+# new device by itself only where the domain reports IOMMU DMA protection
+# (bolt's iommu policy); elsewhere it waits for the owner. Plasma and GNOME
+# installs already have bolt; this brings it to minimal ones.
+Requires: bolt
 Requires: tuned
 Requires: aurora-power-budget
 # Wake for network access (magic packet) follows the power adapter.
@@ -160,6 +178,16 @@ Requires: mt7xxx-firmware realtek-firmware
 Firmware for optional wireless network and Bluetooth adapters. Built-in Mac
 Wi-Fi and Bluetooth use firmware provisioned for the target Mac by Aurora.
 
+%if 0%{?fedora} >= 45
+%package -n aurora-mpv-defaults
+Summary: mpv hardware decoding defaults for Aurora desktops
+Requires: mpv
+
+%description -n aurora-mpv-defaults
+Install mpv with automatic selection of a safe hardware decoder.
+System and user configuration can override the default.
+%endif
+
 %prep
 %setup -q -c -T
 cp -p %{SOURCE109} .
@@ -172,6 +200,9 @@ bzip2 -9 %{modulename}.pp
 install -Dpm0644 %{modulename}.pp.bz2 \
     %{buildroot}%{_datadir}/selinux/packages/%{selinuxtype}/%{modulename}.pp.bz2
 install -Dm644 %{SOURCE100} %{buildroot}%{_docdir}/aurora-platform/README
+%if 0%{?fedora} >= 45
+install -Dm644 %{SOURCE141} %{buildroot}%{_sysconfdir}/mpv/mpv.conf
+%endif
 install -Dm644 %{SOURCE101} %{buildroot}%{_sysconfdir}/dnf/protected.d/aurora-platform-core.conf
 install -Dm644 %{SOURCE102} %{buildroot}%{_unitdir}/var-swap-swapfile2.swap.d/50-after-swapfile.conf
 install -Dm644 %{SOURCE110} %{buildroot}%{_unitdir}/irqbalance.service.d/50-aurora-irqbalance.conf
@@ -198,13 +229,6 @@ install -Dm644 %{SOURCE130} %{buildroot}%{_udevrulesdir}/70-aurora-accel.rules
 install -Dm644 %{SOURCE131} %{buildroot}%{_sysusersdir}/aurora-accel.conf
 install -Dm644 %{SOURCE126} %{buildroot}%{_datadir}/libinput/60-aurora-t6041-trackpad.quirks
 install -Dm644 %{SOURCE129} %{buildroot}%{_datadir}/glib-2.0/schemas/60_aurora-apple-keys.gschema.override
-# Force click in Files opens the preview: the GNOME Shell extension that turns
-# hid-magicmouse's force-click key (XF86Info) into Files' preview, its schema,
-# and the default that enables it.
-install -Dm644 %{SOURCE132} %{buildroot}%{_datadir}/gnome-shell/extensions/force-click-preview@aurorasilicon.org/extension.js
-install -Dm644 %{SOURCE133} %{buildroot}%{_datadir}/gnome-shell/extensions/force-click-preview@aurorasilicon.org/metadata.json
-install -Dm644 %{SOURCE134} %{buildroot}%{_datadir}/glib-2.0/schemas/org.gnome.shell.extensions.force-click-preview.gschema.xml
-install -Dm644 %{SOURCE135} %{buildroot}%{_datadir}/glib-2.0/schemas/60_aurora-force-click.gschema.override
 install -Dm644 %{SOURCE127} %{buildroot}%{_unitdir}/aurora-power-defaults.service
 # Wanted by sysinit.target itself: a preset would not reach Macs that
 # already have aurora-platform-core. ConditionFirmware skips machines that
@@ -212,6 +236,11 @@ install -Dm644 %{SOURCE127} %{buildroot}%{_unitdir}/aurora-power-defaults.servic
 install -d %{buildroot}%{_unitdir}/sysinit.target.wants
 ln -s ../aurora-power-defaults.service %{buildroot}%{_unitdir}/sysinit.target.wants/aurora-power-defaults.service
 install -Dm644 %{SOURCE118} %{buildroot}%{_prefix}/lib/systemd/system.conf.d/90-aurora-reboot-watchdog.conf
+install -Dm644 %{SOURCE137} %{buildroot}%{_prefix}/lib/systemd/user/app.slice.d/50-aurora-oomd.conf
+install -Dm644 %{SOURCE138} %{buildroot}%{_unitdir}/user.slice.d/50-aurora-session-protect.conf
+install -Dm644 %{SOURCE138} %{buildroot}%{_unitdir}/user-.slice.d/50-aurora-session-protect.conf
+install -Dm644 %{SOURCE139} %{buildroot}%{_unitdir}/user@.service.d/50-aurora-session-protect.conf
+install -Dm644 %{SOURCE140} %{buildroot}%{_prefix}/lib/systemd/user/session.slice.d/50-aurora-session-protect.conf
 install -Dm644 %{SOURCE121} %{buildroot}%{_prefix}/lib/kdump/dracut.conf.d/99-zz-aurora.conf
 install -Dm644 %{SOURCE122} %{buildroot}%{_unitdir}/kdump.service.d/50-aurora-kdump.conf
 install -Dm755 %{SOURCE123} %{buildroot}%{_libexecdir}/aurora/aurora-kdump-setup
@@ -236,7 +265,7 @@ fi
 # MTE stays off on the M5 (T8142) until it is qualified there. The M5 Pro
 # and Max (T6050) run with MTE: aura reserves the tag storage, and without
 # that reservation the kernel keeps MTE off by itself.
-if tr '\0' '\n' < /proc/device-tree/compatible 2>/dev/null | grep -qx 'apple,t8142' &&
+if [ -r /proc/device-tree/compatible ] && tr '\0' '\n' < /proc/device-tree/compatible | grep -qx 'apple,t8142' &&
     ! grep -qE '(^|[[:space:]])arm64\.nomte([[:space:]]|$)' /etc/kernel/cmdline 2>/dev/null; then
   grubby --update-kernel=ALL --args=arm64.nomte || :
 fi
@@ -245,7 +274,7 @@ fi
 # writes it to every boot entry, /etc/default/grub and /etc/kernel/cmdline.
 # Take it back out once, on the update from one of those releases.
 %triggerpostun core -- aurora-platform-core < 44-45
-if tr '\0' '\n' < /proc/device-tree/compatible 2>/dev/null | grep -qx 'apple,t6050' &&
+if [ -r /proc/device-tree/compatible ] && tr '\0' '\n' < /proc/device-tree/compatible | grep -qx 'apple,t6050' &&
     grep -qsE '(^|[[:space:]"])arm64\.nomte([[:space:]"]|$)' /etc/kernel/cmdline /etc/default/grub /boot/loader/entries/*.conf; then
   grubby --update-kernel=ALL --remove-args=arm64.nomte || :
 fi
@@ -298,12 +327,14 @@ fi
 %{_sysusersdir}/aurora-accel.conf
 %{_datadir}/libinput/60-aurora-t6041-trackpad.quirks
 %{_datadir}/glib-2.0/schemas/60_aurora-apple-keys.gschema.override
-%{_datadir}/gnome-shell/extensions/force-click-preview@aurorasilicon.org/
-%{_datadir}/glib-2.0/schemas/org.gnome.shell.extensions.force-click-preview.gschema.xml
-%{_datadir}/glib-2.0/schemas/60_aurora-force-click.gschema.override
 %{_udevhwdbdir}/60-aurora-dmi-vendor.hwdb
 %{_udevhwdbdir}/60-aurora-gpu-switcheroo.hwdb
 %{_prefix}/lib/systemd/system.conf.d/90-aurora-reboot-watchdog.conf
+%{_prefix}/lib/systemd/user/app.slice.d/50-aurora-oomd.conf
+%{_unitdir}/user.slice.d/50-aurora-session-protect.conf
+%{_unitdir}/user-.slice.d/50-aurora-session-protect.conf
+%{_unitdir}/user@.service.d/50-aurora-session-protect.conf
+%{_prefix}/lib/systemd/user/session.slice.d/50-aurora-session-protect.conf
 %{_prefix}/lib/dracut/modules.d/91aurora-usb4/
 %{_prefix}/lib/dracut/modules.d/91aurora-early-kms/
 %{_prefix}/lib/dracut/dracut.conf.d/90-aurora-ane.conf
@@ -327,7 +358,71 @@ fi
 
 %files -n aurora-extra-hardware-firmware
 
+%if 0%{?fedora} >= 45
+%files -n aurora-mpv-defaults
+%dir %{_sysconfdir}/mpv
+%config(noreplace) %{_sysconfdir}/mpv/mpv.conf
+%endif
+
 %changelog
+* Mon Dec 07 2026 Ryan Murray <ryan@aurorasilicon.org> - 44-64
+- Recommend the AVD codec overlay (aurora-avd-codecs) wherever the AVD VA-API
+  driver is installed.
+- Fedora 45: add aurora-mpv-defaults (/etc/mpv/mpv.conf, hwdec=auto-safe),
+  recommended on GNOME and Plasma desktops.
+
+* Sat Dec 05 2026 Ryan Murray <ryan@aurorasilicon.org> - 44-63
+- 91aurora-early-kms: the pre-pivot hook waits for appledrm's card with one
+  "udevadm wait" on /dev/dri/by-path/platform-<display subsystem>-card
+  (2 s at most) instead of a 50 ms sleep loop, and the module installs
+  60-drm.rules so the link exists in the initramfs. With no driver bound
+  yet, it waits when one can bind: a module of the initramfs matches the
+  subsystem's modalias and is not blacklisted (modprobe.d,
+  modprobe.blacklist=, rd.driver.blacklist=, module_blacklist=). The loop
+  gave that case 1 s; without the display subsystem or a driver for it
+  there is no wait.
+- The initramfs carries every Apple PHY driver (drivers/phy/apple) instead
+  of phy-apple-atc by name: T6041's external display processors also need
+  phy-apple-t6040-usb2 and phy-apple-dptx.
+
+* Sat Dec 05 2026 Ryan Murray <ryan@aurorasilicon.org> - 44-62
+- Guard /proc/device-tree/compatible with [ -r /proc/device-tree/compatible ]
+  in %posttrans core and %triggerpostun core so installs and upgrades in
+  containers or image builds without device-tree emit no redirection error.
+
+* Sat Dec 05 2026 Ryan Murray <ryan@aurorasilicon.org> - 44-61
+- Require mesa-aurora-libOpenCL in aurora-platform-core. Images have
+  installed it since #509, but Macs that update with dnf never got it, so
+  OpenCL found no ICD on the Apple GPU (#636).
+
+* Sat Dec 05 2026 Diljit Singh <hey@djdev.me> - 44-60
+- Require bolt in aurora-platform-core. A USB4 or Thunderbolt device gets
+  its PCIe tunnel only once userspace authorizes it (the domain's security
+  level is user); without bolt nothing does, and a USB4 NVMe enclosure falls
+  back to USB 3 at 10 Gb/s after about 10 s. boltd starts from its udev rule
+  at the first Thunderbolt device and enrolls new devices itself where the
+  domain reports iommu_dma_protection=1 (its iommu policy). Plasma and GNOME
+  installs already had it through their desktop groups; minimal ones did not.
+
+* Fri Dec 04 2026 Ryan Murray <ryan@aurorasilicon.org> - 44-59
+- Drop the force-click-preview GNOME Shell extension: Files previews the
+  item under a force click itself now (nautilus 1.aurora1). GNOME turns
+  every extension off after a shell crash at login
+  (org.gnome.Shell-disable-extensions.service), which left force click
+  doing nothing until the user found the Extensions switch.
+- aurora-platform-core requires the Files build that previews on a force
+  click wherever Files is installed.
+
+* Thu Dec 03 2026 Ryan Murray <ryan@aurorasilicon.org> - 44-58
+- Add user app.slice.d/50-aurora-oomd.conf (ManagedOOMMemoryPressure=kill,
+  ManagedOOMSwap=kill, without MemoryHigh=) and session.slice MemoryMin=256M
+  / MemoryLow=512M protection propagated from user.slice through
+  user-.slice and user@.service so systemd-oomd kills memory hogs in
+  app.slice without throttling normal apps or starving the compositor.
+- SELinux (aurora-platform-selinux): allow systemd_oomd_t capability
+  dac_override and cgroup_t:file write so systemd-oomd can write
+  user.oomd_ooms and cgroup.kill on user.slice cgroups on Fedora 44/45.
+
 * Sun Nov 29 2026 Ryan Murray <ryan@aurorasilicon.org> - 44-57
 - speakerguardd v2 is the only speaker protection: stop requiring
   speakersafetyd and speakerguardd 0.1, and require aurora-audio 4.1-18,

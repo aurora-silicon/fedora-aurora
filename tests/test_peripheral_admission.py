@@ -9,57 +9,180 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = ROOT / "packages/aurora-firmware"
+MT7932_FIRMWARE = (
+    'mediatek/mt7932/IZUBA_WIFI_MT7932_patch_mcu_1_2_hdr.bin', 'mediatek/mt7932/IZUBA_W7932_2.bin',
+    'mediatek/mt7932/ppr.bin', 'mediatek/mt7932/oca2.bin', 'mediatek/mt7932/wcal.bin',
+    'mediatek/mt7932/config-original.bin', 'mediatek/MT7932B0_OS_TypeB_0.1.44.0_241001003711.bin',
+    'mediatek/MT7932B1_OS_TypeB_0.1.133.0_260128190103.bin',
+    'mediatek/MT7932_PTB_IzubaA_0.1.0.0_20251021141303.ptx', 'mediatek/j700-mt7932-btcal.bin',
+    'mediatek/j700-mt7932-bdaddr.bin', 'mediatek/mt7932/policy/world-XZ.bin',
+)
+
+
+
+
+NEO = 'apple,j700\0apple,t8140\0'
+M2 = 'apple,j413\0apple,t8112\0'
+
+
+def device_tree(root, compatible, radio='pci14e4,4433', als_calibration=None, trackpad=True,
+                trackpad_firmware=None):
+    """A device tree in the shape of the live one: the parts the admission reads."""
+    dt = root / 'dt'
+    dt.mkdir(parents=True, exist_ok=True)
+
+    def node(path, compatible, **properties):
+        directory = dt / path
+        directory.mkdir(parents=True, exist_ok=True)
+        (directory / 'compatible').write_bytes(compatible.encode())
+        for name, value in properties.items():
+            (directory / name.replace('_', '-')).write_bytes(value.encode())
+        return directory
+
+    (dt / 'compatible').write_bytes(compatible.encode())
+    soc = compatible.split('\0')[1].removeprefix('apple,')
+    node('soc', 'simple-bus\0')
+    wifi = '/soc/pcie@1cb0000000/pci@0,0/wifi@0,0'
+    node(wifi.lstrip('/'), radio + '\0')
+    (dt / 'aliases').mkdir(exist_ok=True)
+    (dt / 'aliases/wifi0').write_bytes(wifi.encode() + b'\0')
+    node('soc/aop@310c00000', f'apple,{soc}-aop\0')
+    als = {} if als_calibration is None else {'firmware_name': als_calibration + '\0'}
+    node('soc/aop@310c00000/als', f'apple,{soc}-aop-als\0apple,aop-als\0', **als)
+    if trackpad:
+        hid = node('soc/fifo@314b14000/input@8000', 'apple,dockchannel-hid\0')
+        (hid / 'multi-touch').mkdir()
+        if trackpad_firmware is not None:
+            (hid / 'multi-touch/firmware-name').write_bytes(trackpad_firmware.encode() + b'\0')
+    return dt
 
 
 class PeripheralAdmissionTests(unittest.TestCase):
-    def admit(self, root, compatible):
-        (root / "compatible").write_bytes(compatible)
-        modprobe = root / "modprobe"
+    def admit(self, root, compatible, bluetooth=False, **tree):
+        dt = root / 'dt'
+        if not dt.exists():
+            device_tree(root, compatible, **tree)
+        modprobe = root / 'modprobe'
         modprobe.write_text('#!/bin/sh\nprintf "%s\\n" "$1" >> "$AURORA_TEST_CALLS"\n')
         modprobe.chmod(0o755)
-        calls = root / "module-calls"
+        calls = root / 'module-calls'
         calls.unlink(missing_ok=True)
         env = dict(
             os.environ,
-            AURORA_DT_COMPATIBLE=str(root / "compatible"),
-            AURORA_FIRMWARE_ROOT=str(root / "firmware"),
+            AURORA_DT_ROOT=str(dt),
+            AURORA_FIRMWARE_ROOT=str(root / 'firmware'),
             AURORA_MODPROBE=str(modprobe),
             AURORA_TEST_CALLS=str(calls),
+            AURORA_ADMIT_BLUETOOTH='1' if bluetooth else '0',
         )
-        script = PACKAGE / "aurora-peripheral-firmware.sh"
-        result = subprocess.run(["bash", str(script)], check=True, env=env, capture_output=True)
+        script = PACKAGE / 'aurora-peripheral-firmware.sh'
+        result = subprocess.run(['bash', str(script)], check=True, env=env, capture_output=True)
         return calls.read_text().splitlines(), result.stderr
+
+    @staticmethod
+    def firmware(root, *names):
+        for name in names:
+            path = root / 'firmware' / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b'fixture')
+
+    def neo(self, root):
+        device_tree(root, NEO, radio='pci14c3,7932', als_calibration='apple/j700-aop-als-cal.bin',
+                    trackpad_firmware='apple/tpmtfw-j700.bin')
 
     def test_neo_keyboard_probe_follows_firmware_admission(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            trackpad = root / "firmware/vendor/apple/tpmtfw-j700.bin"
-            trackpad.parent.mkdir(parents=True)
-            trackpad.write_bytes(b"fixture")
-            calls, stderr = self.admit(root, b"apple,j700\0apple,t8140\0")
-            self.assertEqual(calls, ["dockchannel-hid"])
-            self.assertNotIn(b"trackpad firmware missing", stderr)
+            self.neo(root)
+            self.firmware(root, 'apple/tpmtfw-j700.bin')
+            calls, stderr = self.admit(root, NEO)
+            self.assertEqual(calls, ['dockchannel-hid'])
+            self.assertNotIn(b'trackpad firmware', stderr)
+            self.assertIn(b'ALS calibration apple/j700-aop-als-cal.bin missing', stderr)
 
-            trackpad.unlink()
-            calls, stderr = self.admit(root, b"apple,j700\0apple,t8140\0")
-            self.assertIn(b"trackpad firmware missing", stderr)
-            self.assertEqual(calls, ["dockchannel-hid"])
+            (root / 'firmware/apple/tpmtfw-j700.bin').unlink()
+            calls, stderr = self.admit(root, NEO)
+            self.assertIn(b'trackpad firmware apple/tpmtfw-j700.bin missing', stderr)
+            self.assertEqual(calls, ['dockchannel-hid'])
+
+    def test_neo_admits_aop_and_radio_once_their_firmware_is_in_place(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            self.neo(root)
+            self.firmware(root, 'apple/tpmtfw-j700.bin', 'apple/j700-aop-als-cal.bin', *MT7932_FIRMWARE)
+            calls, stderr = self.admit(root, NEO)
+            self.assertEqual(calls, ['dockchannel-hid', 'aop', 'mt7932-fullmac'], stderr)
+            calls, stderr = self.admit(root, NEO, bluetooth=True)
+            self.assertEqual(calls, ['dockchannel-hid', 'aop', 'mt7932-fullmac', 'mt7932_bt_pcie'], stderr)
+
+            (root / 'firmware' / MT7932_FIRMWARE[0]).unlink()
+            calls, stderr = self.admit(root, NEO)
+            self.assertEqual(calls, ['dockchannel-hid', 'aop'])
+            self.assertIn(b'required firmware is missing: ' + MT7932_FIRMWARE[0].encode(), stderr)
+
+    def test_selection_follows_the_device_tree_not_the_board(self):
+        # The same board name with a Broadcom radio and an ALS that names no
+        # calibration file: aop loads and the MT7932 drivers stay out.
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            calls, stderr = self.admit(root, NEO)
+            self.assertEqual(calls, ['dockchannel-hid', 'aop'], stderr)
+        # An MT7932 behind wifi0 on another board is admitted as on the Neo.
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            self.firmware(root, 'apple/tpmtfw-j413.bin', *MT7932_FIRMWARE)
+            calls, stderr = self.admit(root, M2, radio='pci14c3,7932', trackpad_firmware='apple/tpmtfw-j413.bin')
+            self.assertEqual(calls, ['dockchannel-hid', 'aop', 'mt7932-fullmac'], stderr)
 
     def test_other_macs_keep_their_keyboard_driver(self):
         # M2 and later MacBooks use the same driver; desktops only load it.
         with tempfile.TemporaryDirectory() as temporary:
-            for compatible in [b"apple,j413\0apple,t8112\0", b"apple,j274\0apple,t8103\0"]:
-                calls, stderr = self.admit(Path(temporary), compatible)
-                self.assertEqual(calls, ["dockchannel-hid", "aop"])
-                self.assertNotIn(b"trackpad firmware missing", stderr)
+            root = Path(temporary)
+            self.firmware(root, 'apple/tpmtfw-j413.bin')
+            calls, stderr = self.admit(root, M2, trackpad_firmware='apple/tpmtfw-j413.bin')
+            self.assertEqual(calls, ['dockchannel-hid', 'aop'])
+            self.assertNotIn(b'trackpad firmware', stderr)
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            calls, stderr = self.admit(root, M2, trackpad_firmware='apple/tpmtfw-j413.bin')
+            self.assertEqual(calls, ['dockchannel-hid', 'aop'])
+            self.assertIn(b'trackpad firmware apple/tpmtfw-j413.bin missing', stderr)
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            calls, stderr = self.admit(root, 'apple,j274\0apple,t8103\0', trackpad=False)
+            self.assertEqual(calls, ['dockchannel-hid', 'aop'])
+            self.assertNotIn(b'trackpad firmware', stderr)
+
+    def test_trackpad_firmware_is_the_one_its_node_names(self):
+        # The multi-touch node's firmware-name decides the file, not the board.
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            self.firmware(root, 'apple/tpmtfw-j700.bin')
+            calls, stderr = self.admit(root, NEO, trackpad_firmware='apple/tpmtfw-j413.bin')
+            self.assertEqual(calls, ['dockchannel-hid', 'aop'])
+            self.assertIn(b'trackpad firmware apple/tpmtfw-j413.bin missing', stderr)
+            self.assertNotIn(b'tpmtfw-j700', stderr)
+
+            vendor = root / 'firmware/vendor/apple/tpmtfw-j413.bin'
+            vendor.parent.mkdir(parents=True)
+            vendor.write_bytes(b'fixture')
+            calls, stderr = self.admit(root, NEO)
+            self.assertNotIn(b'trackpad firmware', stderr)
+        # Without the property the driver sends no firmware: nothing to check,
+        # even with no trackpad file for the board.
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            calls, stderr = self.admit(root, M2)
+            self.assertEqual(calls, ['dockchannel-hid', 'aop'])
+            self.assertNotIn(b'trackpad firmware', stderr)
 
     def test_keyboard_driver_autoload_waits_for_admission(self):
         blacklist = (PACKAGE / "aurora-firmware-order.conf").read_text().splitlines()
         self.assertIn("blacklist dockchannel-hid", blacklist)
         setup = (PACKAGE / "module-setup.sh").read_text()
         self.assertRegex(setup, r"(?m)^installkernel\(\) \{ instmods .*\bdockchannel-hid\b")
-        # Asahi unpacks the target Mac's firmware in its pre-udev 10 hook.
-        self.assertIn("depends() { echo asahi-firmware; }", setup)
+        # aurora-firmware unpacks the target Mac's firmware in its pre-udev 10 hook.
+        self.assertIn("depends() { echo aurora-firmware; }", setup)
         self.assertIn('inst_hook pre-udev 20 "$moddir/admit-peripherals.sh"', setup)
 
 
@@ -160,6 +283,18 @@ class VendorFirmwareHandoffTests(unittest.TestCase):
         self.assertEqual((self.root / "vendorfw/apple/tpmtfw-j700.bin").read_bytes(), b"trackpad")
         self.assertFalse((self.root / "run/.aurora-vendorfw.cpio").exists())
 
+    def test_signed_boot_takes_either_esp_property_name(self):
+        # LEGACY-ASAHI(2027-02-28): aura before the rename writes only asahi,efi-system-partition
+        # (setUp); aurora,efi-system-partition alone works too; neither loads nothing.
+        chosen = self.root / "proc/device-tree/chosen"
+        (chosen / "asahi,efi-system-partition").unlink()
+        stderr = self.boot(f"quiet aurora.vendorfw={self.digest}")
+        self.assertIn(b"no aurora,efi-system-partition", stderr)
+        self.assertEqual(self.firmware(), [])
+        (chosen / "aurora,efi-system-partition").write_bytes(b"uuid\0")
+        self.boot(f"quiet aurora.vendorfw={self.digest}")
+        self.assertEqual(self.firmware(), ["apple/tpmtfw-j700.bin"])
+
     def test_signed_boot_refuses_a_changed_archive(self):
         self.make_archive({"vendorfw/apple/tpmtfw-j700.bin": b"changed", "etc/initrd-release": b"changed"})
         stderr = self.boot(f"aurora.vendorfw={self.digest}")
@@ -197,14 +332,51 @@ class VendorFirmwareHandoffTests(unittest.TestCase):
     def test_hook_sources_the_functions_the_initramfs_carries(self):
         # J473 row at 72172a47: the hook sourced /usr/share/asahi-scripts,
         # a rootfs-only link the initramfs lacks, so every signed boot
-        # failed to mount the ESP. The asahi-firmware module copies only
-        # the aurora-vendor-firmware directory.
+        # failed to mount the ESP. The aurora-firmware module copies
+        # /usr/share/aurora-vendor-firmware directly.
         hook = (PACKAGE / "verify-vendor-firmware.sh").read_text()
         self.assertNotIn("/usr/share/asahi-scripts/", hook)
         self.assertIn('. "$root/usr/share/aurora-vendor-firmware/functions.sh"', hook)
         vendor = (PACKAGE.parent / "aurora-vendor-firmware/aurora-vendor-firmware.spec").read_text()
-        self.assertIn("s|/usr/share/asahi-scripts|/usr/share/aurora-vendor-firmware|g", vendor)
         self.assertIn("%{buildroot}%{_datadir}/aurora-vendor-firmware/functions.sh", vendor)
+        setup = (PACKAGE.parent / "aurora-vendor-firmware/99aurora-firmware-module-setup.sh").read_text()
+        self.assertIn('aurorafwdir="/usr/share/aurora-vendor-firmware"', setup)
+        loader = (PACKAGE.parent / "aurora-vendor-firmware/load-aurora-firmware.sh").read_text()
+        self.assertIn(". /usr/share/aurora-vendor-firmware/functions.sh", loader)
+        self.assertNotIn(":: Asahi", loader)
+        installer = (PACKAGE.parent / "aurora-vendor-firmware/install-aurora-firmware.sh").read_text()
+        self.assertNotIn(":: Asahi", installer)
+
+    def test_vendor_functions_esp_uuid_prefers_aurora_and_skips_degenerate(self):
+        functions = PACKAGE.parent / "aurora-vendor-firmware/functions.sh"
+        good = "5a1e0001-0000-4000-8000-00000000e5b0"
+        other = "6b2f0002-0000-4000-8000-00000000e5b1"
+        cases = (
+            ("aurora only", good.encode() + b"\0", None, good),
+            ("asahi only", None, good.encode() + b"\0", good),
+            ("both valid aurora wins", good.encode() + b"\0", other.encode() + b"\0", good),
+            ("empty aurora falls back", b"", good.encode() + b"\0", good),
+            ("nul aurora falls back", b"\0", good.encode() + b"\0", good),
+            ("leading nul aurora falls back", b"\0" + other.encode(), good.encode() + b"\0", good),
+            ("whitespace aurora falls back", b"  \t\n\0", good.encode() + b"\0", good),
+            ("malformed aurora falls back", b"not-a-uuid\0", good.encode() + b"\0", good),
+        )
+        for name, aurora_val, asahi_val, expected in cases:
+            with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                chosen = root / "proc/device-tree/chosen"
+                chosen.mkdir(parents=True)
+                if aurora_val is not None:
+                    (chosen / "aurora,efi-system-partition").write_bytes(aurora_val)
+                if asahi_val is not None:
+                    (chosen / "asahi,efi-system-partition").write_bytes(asahi_val)
+                res = subprocess.run(
+                    ["sh", "-c", f'. "{functions}" && aurora_chosen_esp_uuid'],
+                    env=dict(os.environ, AURORA_INITRD_ROOT=str(root)),
+                    capture_output=True, text=True,
+                )
+                self.assertEqual(res.returncode, 0, res.stderr)
+                self.assertEqual(res.stdout.strip(), expected)
 
 
 if __name__ == "__main__":

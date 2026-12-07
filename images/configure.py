@@ -38,12 +38,17 @@ PACKAGES = {
     ]),
     "components/base.xml": ("Common", [
         "aurora-release", "aurora-repos", "aurora-logos", "aurora-platform", "aurora-remix-scripts",
-        "aurora-firstboot", "aurora-secboot", "aurora-sep", "libfprint", "mesa-aurora-dri-drivers", "mesa-aurora-vulkan-drivers", "mesa-aurora-va-drivers",
+        "aurora-firstboot", "aurora-secboot", "aurora-sep",
+        # Secure Enclave disk passwords: first boot seals an encrypted root to
+        # the owner's password where the enclave can open it at boot.
+        "aurora-sep-luks",
+        "libfprint", "mesa-aurora-dri-drivers", "mesa-aurora-vulkan-drivers", "mesa-aurora-va-drivers",
+        "mesa-aurora-libOpenCL",
         "amd-gpu-firmware", "intel-gpu-firmware", "nvidia-gpu-firmware",
         # Flatpak apps load GL and Vulkan from the runtime's GL extension, not
         # the host: without GL.aurora they run Flathub's GL.default Mesa.
         "aurora-flatpak-gl",
-        "aurora-firmware", "avd-fw", "libva-v4l2-request-avd", "upower", "alsa-ucm-conf-aurora", "aurora-audio",
+        "aurora-firmware", "avd-fw", "libva-v4l2-request-avd", "libavcodec-freeworld", "upower", "alsa-ucm-conf-aurora", "aurora-audio",
         # The only speaker stack (aurora-audio and aurora-platform require it too).
         "speakerguardd-v2", "aurora-speaker-upgrade",
         # Fedora's SSH server, on every profile; aurora-release presets it off.
@@ -52,6 +57,9 @@ PACKAGES = {
         "aurora-fido",
         # OpenSSH ecdsa-sk keys in the Secure Enclave, for members of sep-key.
         "aurora-sep-sk",
+        # USB4 and Thunderbolt devices get their PCIe tunnel once bolt
+        # authorizes them; aurora-platform-core requires it too.
+        "bolt",
     ]),
     # Desktop images boot to the Aurora splash: aura's logo, kept still, with a spinner.
     "components/desktop-environments.xml": ("DesktopCommon", [
@@ -85,15 +93,6 @@ EXCLUDED = {
 # Quiet by default: the splash (desktops) or a clean console, with failures
 # still reported. systemd shows status only when a unit fails or stalls.
 QUIET_BOOT = ["quiet", "loglevel=3", "rd.udev.log_level=3", "systemd.show_status=auto"]
-# Per-process 4K userspace pages. aurora-userpages adds the same argument on
-# installed systems; an owner turns it off with user4k=off.
-USER_PAGES = ["user4k=on"]
-# A graphical splash (rhgb) must not give way to a serial console. Without
-# console=, the kernel also takes the device tree's stdout-path as a console
-# (the Neo's DockChannel UART, ttyDC0), and Plymouth then forces its text
-# "details" view on every display, the disk passphrase prompt included.
-# The serial console keeps the kernel's messages.
-GRAPHICAL_SPLASH = ["plymouth.ignore-serial-consoles"]
 ESP_FSCK = '''
 # Check the ESP at boot (fsck pass 2), like Fedora's installer.
 gawk -i inplace '$2 == "/boot/efi" && $3 == "vfat" { if ($5 == "") $5 = 0; $6 = 2 } { print $0 }' /etc/fstab
@@ -204,7 +203,7 @@ def prepare(source, destination, profile, repository_url, key, fingerprint, lock
             if parent.tag == "type" and parent.get("image") == "oem":
                 parent.set("rootfs_label", "AURORA_ROOT")
                 arguments = parent.get("kernelcmdline", "").split()
-                extra = QUIET_BOOT + USER_PAGES + (GRAPHICAL_SPLASH if "rhgb" in arguments else [])
+                extra = QUIET_BOOT
                 arguments += [argument for argument in extra if argument not in arguments]
                 parent.set("kernelcmdline", " ".join(arguments))
             if parent.tag == "systemdisk":
@@ -243,8 +242,13 @@ def prepare(source, destination, profile, repository_url, key, fingerprint, lock
             node.set("from", "this://./repositories/aurora.xml")
     write_xml(tree, destination / "config.xml")
 
+    packages_by_component = PACKAGES.copy()
+    if lock["fedora_release"] == "45":
+        component = "components/desktop-environments.xml"
+        desktop_profile, desktop_packages = packages_by_component[component]
+        packages_by_component[component] = (desktop_profile, [*desktop_packages, "aurora-mpv-defaults"])
     for (name, (selected_profile, packages)), tag in [
-            *((item, "package") for item in PACKAGES.items()),
+            *((item, "package") for item in packages_by_component.items()),
             *((item, "ignore") for item in EXCLUDED.items())]:
         path = destination / name
         tree = ET.parse(path)
@@ -336,6 +340,11 @@ if [[ -f /usr/lib/systemd/system/plymouth-quit.service &&
     echo 'The boot splash must stay up for the first-boot disk-password prompt' >&2
     exit 1
 fi
+if [[ -f /usr/lib/systemd/system/kmsconvt@.service &&
+      ! -f /usr/lib/systemd/system/kmsconvt@tty1.service.d/aurora-firstboot.conf ]]; then
+    echo 'kmsconvt@tty1.service must wait for Aurora first-boot setup in this image' >&2
+    exit 1
+fi
 if [[ -f /usr/share/plymouth/themes/aurora/aurora.plymouth &&
       "$(plymouth-set-default-theme)" != aurora ]]; then
     echo 'Desktop images must boot to the Aurora splash' >&2
@@ -412,7 +421,7 @@ exit 0
                    "root_label": "AURORA_ROOT",
                    "root_subvolume": "root", "home_subvolume": "home",
                    "boot_manager": "grub2", "initramfs": "dracut"},
-        "packages": {name: packages for name, (_, packages) in PACKAGES.items()},
+        "packages": {name: packages for name, (_, packages) in packages_by_component.items()},
         "excluded_packages": {name: packages for name, (_, packages) in EXCLUDED.items()},
         "build_command": ["kiwi-ng", "--target-arch=aarch64", "--type=oem", f"--profile={PROFILES[profile]}",
                           "system", "build", "--description", str(destination.resolve()),

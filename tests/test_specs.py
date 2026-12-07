@@ -260,6 +260,50 @@ class SpecTests(unittest.TestCase):
         self.assertIn('%{buildroot}%{_prefix}/lib/systemd/system.conf.d/90-aurora-reboot-watchdog.conf', install)
         core_files = text.split('%files core', 1)[1].split('%files selinux', 1)[0]
         self.assertIn('%{_prefix}/lib/systemd/system.conf.d/90-aurora-reboot-watchdog.conf\n', core_files)
+    def test_core_requires_bolt_for_usb4_pcie_tunnels(self):
+        # The domain's security level is user: bolt authorizes a device's PCIe
+        # tunnel. Minimal installs have no desktop group that brings it.
+        text = (ROOT / 'packages' / 'aurora-platform' / 'aurora-platform.spec').read_text()
+        core = text.split('%package core', 1)[1].split('%description core', 1)[0]
+        self.assertRegex(core, r'(?m)^Requires: bolt$')
+
+    def test_oomd_protects_compositor_from_app_slice_memory_hogs(self):
+        d = ROOT / 'packages' / 'aurora-platform'
+        conf = (d / '50-aurora-oomd.conf').read_text()
+        self.assertIn('[Slice]', conf.splitlines())
+        self.assertNotRegex(conf, r'(?m)^\s*MemoryHigh=')
+        self.assertIn('ManagedOOMMemoryPressure=kill', conf.splitlines())
+        self.assertIn('ManagedOOMSwap=kill', conf.splitlines())
+        user_protect = (d / '50-aurora-user-slice-protect.conf').read_text()
+        self.assertIn('[Slice]', user_protect.splitlines())
+        self.assertIn('MemoryMin=256M', user_protect.splitlines())
+        self.assertIn('MemoryLow=512M', user_protect.splitlines())
+        svc_protect = (d / '50-aurora-session-protect-user-service.conf').read_text()
+        self.assertIn('[Service]', svc_protect.splitlines())
+        self.assertIn('MemoryMin=256M', svc_protect.splitlines())
+        self.assertIn('MemoryLow=512M', svc_protect.splitlines())
+        sess_protect = (d / '50-aurora-session-protect.conf').read_text()
+        self.assertIn('[Slice]', sess_protect.splitlines())
+        self.assertIn('MemoryMin=256M', sess_protect.splitlines())
+        self.assertIn('MemoryLow=512M', sess_protect.splitlines())
+        self.assertIn('ManagedOOMMemoryPressure=auto', sess_protect.splitlines())
+        self.assertIn('ManagedOOMSwap=auto', sess_protect.splitlines())
+        text = (d / 'aurora-platform.spec').read_text()
+        for src in ('50-aurora-oomd.conf', '50-aurora-user-slice-protect.conf',
+                    '50-aurora-session-protect-user-service.conf',
+                    '50-aurora-session-protect.conf'):
+            self.assertRegex(text, rf'(?m)^Source\d+: {re.escape(src)}$')
+        install = text.split('%install', 1)[1].split('%posttrans core', 1)[0]
+        core_files = text.split('%files core', 1)[1].split('%files selinux', 1)[0]
+        for path in (
+            '%{_prefix}/lib/systemd/user/app.slice.d/50-aurora-oomd.conf',
+            '%{_unitdir}/user.slice.d/50-aurora-session-protect.conf',
+            '%{_unitdir}/user-.slice.d/50-aurora-session-protect.conf',
+            '%{_unitdir}/user@.service.d/50-aurora-session-protect.conf',
+            '%{_prefix}/lib/systemd/user/session.slice.d/50-aurora-session-protect.conf',
+        ):
+            self.assertIn('%{buildroot}' + path, install)
+            self.assertIn(path + '\n', core_files)
     def test_initramfs_carries_the_usb4_router_with_the_type_c_controllers(self):
         # dracut-asahi brings tps6598x and sn201202x; their router must come too.
         d = ROOT / 'packages' / 'aurora-platform'
@@ -279,8 +323,18 @@ class SpecTests(unittest.TestCase):
         setup = (d / 'early-kms-module-setup.sh').read_text()
         self.assertRegex(setup, r"(?m)^\s+hostonly='' instmods appledrm ")
         # appledrm waits for every DCP: an external DCP's Type-C chain comes up with it.
-        for module in ('i2c-pasemi-platform', 'phy-apple-atc', 'phy-ti-cd2e22', 'tps6598x'):
-            self.assertIn(module, setup.split('installkernel()', 1)[1].split('}', 1)[0])
+        installkernel = setup.split('installkernel()', 1)[1].split('}', 1)[0]
+        for module in ('i2c-pasemi-platform', 'phy-ti-cd2e22', 'tps6598x'):
+            self.assertIn(module, installkernel)
+        # Every Apple PHY driver, whatever the SoC's DCPs need.
+        self.assertRegex(installkernel, r"(?m)^\s+hostonly='' instmods '=drivers/phy/apple'$")
+        # The pre-pivot wait (tests/test_early_kms_wait.py) is one udev event
+        # wait on the card's by-path link; the module carries what it runs.
+        self.assertRegex(setup, r'(?m)^\s+inst_hook pre-pivot \d+ "\$moddir/aurora-early-kms-wait\.sh"$')
+        self.assertRegex(setup, r'(?m)^\s+inst_multiple modprobe tr udevadm$')
+        self.assertRegex(setup, r'(?m)^\s+inst_rules 60-drm\.rules$')
+        wait = (d / 'aurora-early-kms-wait.sh').read_text()
+        self.assertIn('udevadm wait --timeout=2 "/dev/dri/by-path/platform-${dev##*/}-card"', wait)
         self.assertRegex(setup, r'(?m)^\s+inst_hook pre-trigger \d+ "\$moddir/aurora-early-kms\.sh"$')
         hook = (d / 'aurora-early-kms.sh').read_text()
         self.assertIn("*Capple,display-subsystem*|*Capple,dcp*)", hook)
@@ -549,6 +603,16 @@ class SpecTests(unittest.TestCase):
                 continue
             with self.subTest(package=name):
                 self.assertEqual(sources[name]['commit'], match.group(1))
+    def test_avd_vaapi_driver_builds_from_the_aurora_fork(self):
+        # alarm-aurora#568: fixes merged in aurora-silicon/libva-v4l2_request
+        # only reach users when the package builds from that fork.
+        pin = json.loads((ROOT / 'sources.json').read_text())['libva-v4l2-request-avd']
+        self.assertEqual(pin['repository'], 'https://github.com/aurora-silicon/libva-v4l2_request')
+        self.assertTrue(pin['source_url'].startswith('https://codeload.github.com/aurora-silicon/libva-v4l2_request/'))
+        spec = (ROOT / 'packages/libva-v4l2-request-avd/libva-v4l2-request-avd.spec').read_text()
+        self.assertIn('%global commit ' + pin['commit'], spec)
+        self.assertIn('Source0: https://codeload.github.com/aurora-silicon/libva-v4l2_request/', spec)
+        self.assertNotIn('codeload.github.com/omacom/', spec)
     def test_flatpak_gl_moves_in_lockstep_with_the_host_mesa(self):
         def fields(name):
             text = (ROOT / 'packages' / name / (name + '.spec')).read_text()
@@ -616,7 +680,9 @@ class SpecTests(unittest.TestCase):
         self.assertIn('allow init_t kernel_t:netlink_kobject_uevent_socket getattr;', te)
         self.assertEqual(re.findall(r'(?m)^allow .*$', te),
                          ['allow init_t kernel_t:netlink_kobject_uevent_socket getattr;',
-                          'allow kernel_t xserver_misc_device_t:chr_file map;'])
+                          'allow kernel_t xserver_misc_device_t:chr_file map;',
+                          'allow systemd_oomd_t systemd_oomd_t:capability dac_override;',
+                          'allow systemd_oomd_t cgroup_t:file write;'])
         text = (d / 'aurora-platform.spec').read_text()
         self.assertRegex(text, r'(?m)^Source\d+: aurora_platform\.te$')
         core = text.split('%package core', 1)[1].split('%description core', 1)[0]
@@ -624,6 +690,18 @@ class SpecTests(unittest.TestCase):
                       'if selinux-policy-%{selinuxtype})', core)
         files = text.split('%files selinux', 1)[1].split('%changelog', 1)[0]
         self.assertIn('%{_datadir}/selinux/packages/%{selinuxtype}/%{modulename}.pp.bz2', files)
+    def test_platform_selinux_lets_oomd_kill_user_cgroups(self):
+        # Fedora 44/45 targeted policy omits dac_override and cgroup_t:file write
+        # for systemd_oomd_t (dontauditing both), blocking cgroup.kill on user.slice.
+        te = (ROOT / 'packages' / 'aurora-platform' / 'aurora_platform.te').read_text()
+        rules = [r for r in re.findall(r'(?m)^allow .*$', te) if 'systemd_oomd_t' in r]
+        self.assertEqual(rules, [
+            'allow systemd_oomd_t systemd_oomd_t:capability dac_override;',
+            'allow systemd_oomd_t cgroup_t:file write;',
+        ])
+        self.assertRegex(te, r'(?m)^\ttype systemd_oomd_t, cgroup_t;$')
+        self.assertRegex(te, r'(?m)^\tclass capability dac_override;$')
+        self.assertRegex(te, r'(?m)^\tclass file write;$')
     def test_platform_selinux_silences_the_gdm_keyring_scan_only(self):
         # pam_gdm reads /proc/keys looking for the cryptsetup passphrase; the
         # regulatory certificate keys it may not view are skipped. Nothing is
@@ -970,7 +1048,8 @@ class SpecTests(unittest.TestCase):
         self.assertIn("! grep -qs '^[[:space:]]*DeviceScale[[:space:]]*=' $conf", post)
         self.assertIn('DeviceScale=1$/d}', spec.split('%postun', 1)[1])
 
-    def run_theme_post(self, current, cmdline=None, entries=None, dracut_status=0):
+    def run_theme_post(self, current, cmdline=None, entries=None, dracut_status=0, dt=None, grubby_status=0,
+                       removed=False, info_status=0, update_edits=True):
         """Run the theme's %post and %posttrans against a fake Plymouth with CURRENT set."""
         spec = (ROOT / 'packages' / 'plymouth-theme-aurora' / 'plymouth-theme-aurora.spec').read_text()
         post = spec.split('\n%post\n', 1)[1].split('\n%posttrans\n', 1)[0]
@@ -990,8 +1069,31 @@ class SpecTests(unittest.TestCase):
             dracut.write_text(f'#!/bin/bash\necho "$@" >> {log}\nexit {dracut_status}\n')
             dracut.chmod(0o755)
             grubby = tmp / 'bin/grubby'
-            grubby.write_text(f'#!/bin/bash\nif [[ $1 == --info=ALL ]]; then cat {tmp / "entries"} 2>/dev/null; exit 0; fi\n'
-                              f'echo "$@" >> {tmp / "grubby.log"}\n')
+            # A successful update edits the entries and /etc/kernel/cmdline, as
+            # grubby --update-kernel=ALL does, unless UPDATE_EDITS is false (an
+            # updater that reports success and changes nothing).
+            edit = ''
+            if update_edits and not grubby_status:
+                edit = (f"sed -i -E 's/[[:space:]]?plymouth\\.ignore-serial-consoles//' "
+                        f"{tmp / 'entries'} {tmp / 'etc/kernel/cmdline'} 2>/dev/null\n")
+            grubby.write_text(f'#!/bin/bash\nif [[ $1 == --info=ALL ]]; then cat {tmp / "entries"} 2>/dev/null; '
+                              f'exit {info_status}; fi\n'
+                              f'echo "$@" >> {tmp / "grubby.log"}\n[[ $1 == --update-kernel=ALL ]] && {{ {edit}:; }}\n'
+                              f'exit {grubby_status}\n')
+            # The running device tree: {relative path: property bytes}. None is a
+            # system without one (an image build's chroot).
+            for name, value in (dt or {}).items():
+                (tmp / 'dt' / name).parent.mkdir(parents=True, exist_ok=True)
+                (tmp / 'dt' / name).write_bytes(value)
+            # Kernel 1 has its initramfs in /boot, kernel 2 has no boot files yet.
+            for kver in ('7.3.0-1', '7.3.0-2'):
+                (tmp / 'modules' / kver).mkdir(parents=True)
+                (tmp / 'modules' / kver / 'modules.dep').touch()
+            (tmp / 'boot').mkdir()
+            (tmp / 'boot/initramfs-7.3.0-1.img').touch()
+            if removed:
+                (tmp / 'var/lib/aurora').mkdir(parents=True)
+                (tmp / 'var/lib/aurora/plymouth-serial-arg-removed').touch()
             if entries is not None:
                 (tmp / 'entries').write_text(entries)
             grubby.chmod(0o755)
@@ -1001,7 +1103,9 @@ class SpecTests(unittest.TestCase):
             def render(script):
                 return (script.replace('%{_bindir}', str(tmp / 'bin')).replace('%{_sbindir}', str(tmp / 'bin'))
                         .replace('%{_sysconfdir}', str(tmp / 'etc'))
-                        .replace('%{_localstatedir}', str(tmp / 'var')).replace('/run/systemd/system', str(tmp)))
+                        .replace('%{_localstatedir}', str(tmp / 'var')).replace('/run/systemd/system', str(tmp))
+                        .replace('/sys/firmware/devicetree/base', str(tmp / 'dt'))
+                        .replace('/usr/lib/modules/', str(tmp / 'modules') + '/').replace('/boot/', str(tmp / 'boot') + '/'))
             env = dict(os.environ, PATH=f"{tmp / 'bin'}:{os.environ['PATH']}")
             subprocess.run(['bash', '-euc', render(post)], check=True, env=env)
             self.posttrans = subprocess.run(['bash', '-euc', render(posttrans)], env=env,
@@ -1009,40 +1113,113 @@ class SpecTests(unittest.TestCase):
             if not dracut_status:
                 self.assertEqual(self.posttrans.returncode, 0, self.posttrans.stderr)
             self.grubby = (tmp / 'grubby.log').read_text() if (tmp / 'grubby.log').exists() else ''
-            return state.read_text(), log.read_text() if log.exists() else ''
+            self.serial_arg_settled = (tmp / 'var/lib/aurora/plymouth-serial-arg-removed').exists()
+            return state.read_text(), log.read_text().replace(str(tmp / 'boot'), 'BOOT') if log.exists() else ''
 
-    def test_theme_keeps_a_serial_console_from_forcing_the_text_view(self):
-        # The Neo's device tree names its DockChannel UART as stdout-path; with it as a
-        # console Plymouth shows only its details view, passphrase prompt included.
-        for cmdline, expected in (
-                ('root=UUID=x ro rhgb quiet user4k=on', '--update-kernel=ALL --args=plymouth.ignore-serial-consoles'),
-                ('root=UUID=x ro rhgb quiet plymouth.ignore-serial-consoles', ''),
-                ('root=UUID=x ro quiet', ''),
-                (None, '')):
+    # Device trees as the kernel shows them under /sys/firmware/devicetree/base.
+    # U-Boot's stdout-path leaves out the node's unit address (an M2's and an
+    # M1 Pro's /proc/device-tree both read like this).
+    FRAMEBUFFER = {'chosen/framebuffer@9e18b0000/compatible': b'apple,simple-framebuffer\0simple-framebuffer\0'}
+    UART = {'aliases/serial0': b'/soc/serial@235200000\0',
+            'soc/serial@235200000/compatible': b'apple,s5l-uart\0'}
+    DOCKCHANNEL = {'aliases/serial0': b'/soc/dockchannel-uart@2b8128000\0',
+                   'soc/dockchannel-uart@2b8128000/compatible': b'apple,dockchannel-uart\0'}
+    # No stdout-path (aura removed it), or U-Boot's, which names the display.
+    DISPLAY_CONSOLE = (
+        {'chosen/bootargs': b'ro\0'},
+        {**FRAMEBUFFER, 'chosen/stdout-path': b'/chosen/framebuffer\0'},
+        {**FRAMEBUFFER, **UART, 'chosen/linux,stdout-path': b'/chosen/framebuffer\0'},
+        {'chosen/framebuffer/compatible': b'simple-framebuffer\0', 'chosen/stdout-path': b'/chosen/framebuffer\0'},
+    )
+    # An aura before 1.0.0b5, or a debug boot: a UART is the console.
+    SERIAL_CONSOLE = (
+        {**UART, 'chosen/stdout-path': b'serial0\0'},
+        {**DOCKCHANNEL, 'chosen/stdout-path': b'serial0:115200n8\0'},
+        {**UART, 'chosen/stdout-path': b'/soc/serial@235200000\0'},
+        {**UART, 'chosen/linux,stdout-path': b'serial0\0'},
+        {**UART, 'chosen/stdout-path': b'/soc/serial\0'},
+        # Not resolvable: no proof that the display is the only console.
+        {'chosen/stdout-path': b'serial0\0'},
+        {'chosen/stdout-path': b'/soc/gone\0'},
+    )
+
+    def test_theme_takes_the_old_serial_console_argument_out_once(self):
+        # aura drops a debug UART's stdout-path on normal boots, so the argument
+        # earlier releases added goes from every entry, once.
+        fix = '--update-kernel=ALL --remove-args=plymouth.ignore-serial-consoles'
+        carried = 'root=UUID=x ro rhgb quiet plymouth.ignore-serial-consoles'
+        clean = 'root=UUID=x ro rhgb quiet'
+        for dt in self.DISPLAY_CONSOLE:
+            for cmdline, entries, expected in (
+                    (carried, None, fix),
+                    (clean, 'args="ro rhgb quiet plymouth.ignore-serial-consoles"\n', fix),
+                    (clean, 'args="ro rhgb quiet"\n', ''),
+                    (None, None, '')):
+                with self.subTest(dt=dt, cmdline=cmdline, entries=entries):
+                    self.run_theme_post('aurora', cmdline, entries, dt=dt)
+                    self.assertEqual(self.grubby.strip(), expected)
+                    self.assertTrue(self.serial_arg_settled)
+        # Done once: an owner who put the argument back keeps it.
+        self.run_theme_post('aurora', carried, dt=self.DISPLAY_CONSOLE[0], removed=True)
+        self.assertEqual(self.grubby, '')
+        spec = (ROOT / 'packages' / 'plymouth-theme-aurora' / 'plymouth-theme-aurora.spec').read_text()
+        posttrans = spec.split('\n%posttrans\n', 1)[1].split('\n%postun\n', 1)[0]
+        self.assertNotIn('--args=plymouth', posttrans)
+
+    def test_theme_keeps_the_serial_console_argument_under_a_boot_loader_that_needs_it(self):
+        # The fix is in the boot loader that started this system, not in a
+        # package: while the running device tree names a UART as stdout-path
+        # (an older aura, a debug boot), the argument stays and the removal is
+        # not recorded, so a later update tries again.
+        carried = 'root=UUID=x ro rhgb quiet plymouth.ignore-serial-consoles'
+        for dt in self.SERIAL_CONSOLE + (None,):
+            with self.subTest(dt=dt):
+                self.run_theme_post('aurora', carried, dt=dt)
+                self.assertEqual(self.grubby, '')
+                self.assertFalse(self.serial_arg_settled)
+                # Nothing to remove is settled whatever the device tree says:
+                # a new image records it at build time.
+                self.run_theme_post('aurora', 'root=UUID=x ro rhgb quiet', dt=dt)
+                self.assertEqual(self.grubby, '')
+                self.assertTrue(self.serial_arg_settled)
+
+    def test_theme_retries_a_failed_removal_of_the_serial_console_argument(self):
+        self.run_theme_post('aurora', 'ro rhgb plymouth.ignore-serial-consoles',
+                            dt=self.DISPLAY_CONSOLE[0], grubby_status=1)
+        self.assertEqual(self.grubby.strip(), '--update-kernel=ALL --remove-args=plymouth.ignore-serial-consoles')
+        self.assertEqual(self.posttrans.returncode, 0, self.posttrans.stderr)
+        self.assertFalse(self.serial_arg_settled)
+
+    def test_theme_settles_the_serial_console_argument_only_after_reading_every_entry(self):
+        # A failed inventory proves nothing about the boot entries: nothing is
+        # changed or recorded, whatever /etc/kernel/cmdline says.
+        for cmdline in ('ro rhgb', 'ro rhgb plymouth.ignore-serial-consoles'):
             with self.subTest(cmdline=cmdline):
-                self.run_theme_post('aurora', cmdline)
-                self.assertEqual(self.grubby.strip(), expected)
-        # Entries made before the argument reached /etc/kernel/cmdline still get it.
-        fix = '--update-kernel=ALL --args=plymouth.ignore-serial-consoles'
-        for entries, expected in (
-                ('kernel="/boot/vmlinuz-a"\nargs="ro rhgb quiet"\n', fix),
-                ('args="ro rhgb quiet plymouth.ignore-serial-consoles"\n', ''),
-                ('args="ro quiet"\n', '')):
-            with self.subTest(entries=entries):
-                self.run_theme_post('aurora', 'root=UUID=x ro rhgb quiet plymouth.ignore-serial-consoles', entries)
-                self.assertEqual(self.grubby.strip(), expected)
+                self.run_theme_post('aurora', cmdline, 'args="ro rhgb plymouth.ignore-serial-consoles"\n',
+                                    dt=self.DISPLAY_CONSOLE[0], info_status=1)
+                self.assertEqual(self.grubby, '')
+                self.assertFalse(self.serial_arg_settled)
+        # An update that reports success but leaves an entry carrying the
+        # argument is not recorded either, so the next update tries again.
+        self.run_theme_post('aurora', 'ro rhgb', 'args="ro rhgb plymouth.ignore-serial-consoles"\n',
+                            dt=self.DISPLAY_CONSOLE[0], update_edits=False)
+        self.assertEqual(self.grubby.strip(), '--update-kernel=ALL --remove-args=plymouth.ignore-serial-consoles')
+        self.assertFalse(self.serial_arg_settled)
+
+    REBUILD = '-f BOOT/initramfs-7.3.0-1.img 7.3.0-1'
 
     def test_theme_replaces_only_a_stock_default_and_rebuilds_the_initramfs(self):
         for stock in ('', 'bgrt', 'spinner', 'charge'):
             theme, dracut = self.run_theme_post(stock)
             self.assertEqual(theme, 'aurora', stock)
-            self.assertEqual(dracut.strip(), '-f --regenerate-all', stock)
+            self.assertEqual(dracut.strip(), self.REBUILD, stock)
 
     def test_theme_reports_a_failed_initramfs_rebuild(self):
+        # Reported, but a theme never fails the package transaction.
         theme, dracut = self.run_theme_post('aurora', dracut_status=1)
-        self.assertEqual(dracut.strip(), '-f --regenerate-all')
-        self.assertNotEqual(self.posttrans.returncode, 0)
-        self.assertIn('rebuilding the initramfs failed', self.posttrans.stderr)
+        self.assertEqual(dracut.strip(), self.REBUILD)
+        self.assertEqual(self.posttrans.returncode, 0)
+        self.assertIn('could not rebuild the initramfs of kernel(s) 7.3.0-1', self.posttrans.stderr)
 
     def test_theme_keeps_the_owners_choice(self):
         for chosen in ('solar', 'details'):
@@ -1053,9 +1230,10 @@ class SpecTests(unittest.TestCase):
     def test_theme_update_rebuilds_the_initramfs(self):
         # The initramfs carries its own copy of the theme and plymouthd.conf, so an
         # update of the selected theme must reach it, not only a switch to it.
+        # Only existing images: kernel 7.3.0-2 has no boot files yet.
         theme, dracut = self.run_theme_post('aurora')
         self.assertEqual(theme, 'aurora')
-        self.assertEqual(dracut.strip(), '-f --regenerate-all')
+        self.assertEqual(dracut.strip(), self.REBUILD)
 
     def test_kernel_ships_the_page_size_launcher_from_its_own_source(self):
         spec = (ROOT / 'packages' / 'kernel-aurora' / 'kernel-aurora.spec').read_text()
@@ -1070,29 +1248,85 @@ class SpecTests(unittest.TestCase):
         self.assertIn('%{_bindir}/userpages\n', files)
         self.assertIn('%{_docdir}/aurora-userpages/\n', files)
 
-    def test_page_size_launcher_turns_user4k_on_and_keeps_an_owner_choice(self):
+    def test_page_size_launcher_removes_the_old_user4k_argument_once(self):
         spec = (ROOT / 'packages' / 'kernel-aurora' / 'kernel-aurora.spec').read_text()
         scriptlet = spec.split('%posttrans -n aurora-userpages\n', 1)[1].split('\n%', 1)[0]
+        self.assertNotIn('--args=user4k', scriptlet)
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             bindir = root / 'bin'
             bindir.mkdir()
-            (bindir / 'grubby').write_text('#!/bin/sh\necho "$*" >> "$GRUBBY_LOG"\n')
+            (bindir / 'grubby').write_text(
+                '#!/bin/sh\n'
+                'if [ "$1" = --info=ALL ]; then\n'
+                '  [ -z "$GRUBBY_INFO_FAIL" ] || exit 1\n'
+                '  cat "$ENTRIES" 2>/dev/null\n'
+                '  exit 0\n'
+                'fi\n'
+                'echo "$*" >> "$GRUBBY_LOG"\n'
+                '[ -z "$GRUBBY_FAIL" ] || exit 1\n'
+                'if [ -z "$GRUBBY_NOOP" ]; then\n'
+                '  for f in "$CMDLINE" "$ENTRIES"; do\n'
+                '    [ -f "$f" ] && sed -i -E \'s/(^|[[:space:]"])user4k=on([[:space:]"]|$)/\\1\\2/g\' "$f"\n'
+                '  done\n'
+                'fi\n'
+            )
             (bindir / 'grubby').chmod(0o755)
-            cmdline, log = root / 'cmdline', root / 'grubby.log'
-            script = scriptlet.replace('/etc/kernel/cmdline', str(cmdline))
-            env = dict(os.environ, PATH=f"{bindir}:{os.environ['PATH']}", GRUBBY_LOG=str(log))
-            for content, called in ((None, False), ('root=UUID=r ro quiet\n', True),
-                                    ('root=UUID=r ro user4k=off quiet\n', False),
-                                    ('root=UUID=r ro quiet user4k=on\n', False)):
-                with self.subTest(cmdline=content):
+            cmdline, log, entries, state = root / 'cmdline', root / 'grubby.log', root / 'entries', root / 'state/done'
+            script = scriptlet.replace('/etc/kernel/cmdline', str(cmdline)).replace('/var/lib/aurora/user4k-arg-removed', str(state))
+            env = dict(os.environ, PATH=f"{bindir}:{os.environ['PATH']}", GRUBBY_LOG=str(log), ENTRIES=str(entries), CMDLINE=str(cmdline))
+            fix = '--update-kernel=ALL --remove-args=user4k=on\n'
+            for content, listed, called in ((None, None, False), ('root=UUID=r ro quiet\n', None, False),
+                                            ('root=UUID=r ro user4k=off quiet\n', 'args="ro user4k=off"\n', False),
+                                            ('root=UUID=r ro quiet user4k=on\n', None, True),
+                                            ('root=UUID=r ro quiet\n', 'args="ro quiet user4k=on"\n', True)):
+                with self.subTest(cmdline=content, entries=listed):
                     log.write_text('')
+                    state.unlink(missing_ok=True)
+                    entries.unlink(missing_ok=True)
+                    if listed is not None:
+                        entries.write_text(listed)
                     if content is None:
                         cmdline.unlink(missing_ok=True)
                     else:
                         cmdline.write_text(content)
                     subprocess.run(['sh', '-ec', script], env=env, check=True)
-                    self.assertEqual(log.read_text(), '--update-kernel=ALL --args=user4k=on\n' if called else '')
+                    self.assertEqual(log.read_text(), fix if called else '')
+                    self.assertTrue(state.exists())
+                    if called:
+                        # A removal that fails leaves no state file: the next update retries.
+                        state.unlink()
+                        log.write_text('')
+                        if listed is not None:
+                            entries.write_text(listed)
+                        if content is not None:
+                            cmdline.write_text(content)
+                        subprocess.run(['sh', '-ec', script], env=dict(env, GRUBBY_FAIL='1'), check=True)
+                        self.assertEqual(log.read_text(), fix)
+                        self.assertFalse(state.exists())
+                        # A silent no-op removal (exit 0 with user4k=on still present) also leaves no state file.
+                        log.write_text('')
+                        subprocess.run(['sh', '-ec', script], env=dict(env, GRUBBY_NOOP='1'), check=True)
+                        self.assertEqual(log.read_text(), fix)
+                        self.assertFalse(state.exists())
+                        # A real removal clears user4k=on and writes the state file.
+                        log.write_text('')
+                        subprocess.run(['sh', '-ec', script], env=env, check=True)
+                        self.assertEqual(log.read_text(), fix)
+                        self.assertTrue(state.exists())
+                    # Only once: an owner who adds it back keeps it.
+                    log.write_text('')
+                    subprocess.run(['sh', '-ec', script], env=env, check=True)
+                    self.assertEqual(log.read_text(), '')
+            # A failed grubby --info=ALL never writes the state file even when /etc/kernel/cmdline is clean.
+            state.unlink(missing_ok=True)
+            log.write_text('')
+            cmdline.write_text('root=UUID=r ro quiet\n')
+            entries.write_text('args="ro quiet user4k=on"\n')
+            subprocess.run(['sh', '-ec', script], env=dict(env, GRUBBY_INFO_FAIL='1'), check=True)
+            self.assertEqual(log.read_text(), '')
+            self.assertFalse(state.exists())
+
     def test_fex_replaces_fedoras_under_its_names(self):
         # dnf resolves `fex-emu` by name; the Aurora repository's priority then
         # picks these over Fedora's. `fex` stays Fedora's unrelated tool.
@@ -1274,6 +1508,9 @@ class SpecTests(unittest.TestCase):
         for path in ('%{_unitdir}/usr-share-guestos-fex*.mount', '%{_unitdir}/aurora-fex-mesa.service.d/50-aurora-fex-rootfs.conf'):
             self.assertIn(path + '\n', files)
         self.assertIn('%triggerin -- fex-emu-rootfs-fedora\n%{_libexecdir}/fex-emu/aurora-fex-provider-up\n', spec)
+        # RPM must never set metadata on the read-only mount (an upgrade while mounted fails).
+        self.assertIn('%ghost %dir %{_datadir}/guestos/fex-mesa\n', files)
+        self.assertNotIn('\n%dir %{_datadir}/guestos/fex-mesa\n', files)
         subprocess.run(['sh', '-n', str(d / 'aurora-fex-provider-up')], check=True)
 
     def test_fex_defaults_to_the_fedora_rootfs_image(self):
@@ -1563,6 +1800,19 @@ class SpecTests(unittest.TestCase):
         self.assertIn('%{_libdir}/aurora-camera-denoise/cdn-backend-ave.so', files)
         self.assertIn('%{_libdir}/aurora-camera-denoise/cdn-backend-ane.so', files)
         self.assertIn('%{_datadir}/aurora-camera-denoise/', files)
+    def test_camera_denoise_framing_is_its_own_subpackage(self):
+        # camera-denoise#25: the OpenCV-backed Center Stage plugin and its
+        # model ship in -framing, which the main package only recommends.
+        spec = (ROOT / 'packages/aurora-camera-denoise/aurora-camera-denoise.spec').read_text()
+        self.assertIn('-Dframing=enabled', spec.split('%build', 1)[1].split('%check', 1)[0])
+        self.assertIn('BuildRequires: pkgconfig(opencv4)', spec)
+        self.assertRegex(spec, r'(?m)^Recommends: %\{name\}-framing')
+        main_files = spec.split('%files\n', 1)[1].split('%files framing', 1)[0]
+        framing_files = spec.split('%files framing', 1)[1].split('%changelog', 1)[0]
+        self.assertIn('%exclude %{_datadir}/aurora-camera-denoise/framing/', main_files)
+        self.assertNotIn('libaurora-camera-framing.so', main_files)
+        self.assertIn('%{_libdir}/aurora-camera-denoise/libaurora-camera-framing.so', framing_files)
+        self.assertIn('%{_datadir}/aurora-camera-denoise/framing/', framing_files)
     def test_diagnostics_are_opt_in_and_follow_their_pin(self):
         text = (ROOT / 'packages/aurora-diag/aurora-diag.spec').read_text()
         pin = json.loads((ROOT / 'sources.json').read_text())['aurora-diag']
@@ -1578,4 +1828,24 @@ class SpecTests(unittest.TestCase):
             if spec.parent.name != 'aurora-diag':
                 self.assertNotRegex(spec.read_text(), r'(?m)^(Requires|Recommends|Supplements)(\(\w+\))?:.*\baurora-diag\b', spec.name)
         self.assertNotIn('"aurora-diag"', (ROOT / 'images/configure.py').read_text())
+    def test_firstboot_holds_kmsconvt_on_minimal_images(self):
+        d = ROOT / 'packages/aurora-firstboot'
+        spec = (d / 'aurora-firstboot.spec').read_text()
+        self.assertNotIn('aurora-platform-firstboot-kmscon.patch', spec)
+        self.assertFalse((d / 'aurora-platform-firstboot-kmscon.patch').exists())
+        files = spec.split('%files\n', 1)[1].split('%files -n', 1)[0]
+        self.assertIn('%{_unitdir}/kmsconvt@.service.d/aurora-firstboot.conf', files)
+        self.assertIn('%{_unitdir}/kmscon.service.d/aurora-firstboot.conf', files)
+        self.assertIn('%{_unitdir}/console-getty.service.d/aurora-firstboot.conf', files)
+    def test_aurora_platform_mte_scriptlets_guard_missing_dt(self):
+        spec = (ROOT / 'packages/aurora-platform/aurora-platform.spec').read_text()
+        self.assertNotIn("tr '\\0' '\\n' < /proc/device-tree/compatible 2>/dev/null", spec)
+        self.assertIn("[ -r /proc/device-tree/compatible ] && tr '\\0' '\\n' < /proc/device-tree/compatible | grep -qx 'apple,t8142'", spec)
+        self.assertIn("[ -r /proc/device-tree/compatible ] && tr '\\0' '\\n' < /proc/device-tree/compatible | grep -qx 'apple,t6050'", spec)
+        r = subprocess.run(
+            ['sh', '-c', "if [ -r /nonexistent-dt/compatible ] && tr '\\0' '\\n' < /nonexistent-dt/compatible | grep -qx 'apple,t8142'; then echo hit; fi"],
+            capture_output=True, text=True, check=True,
+        )
+        self.assertEqual(r.stderr, '')
+        self.assertEqual(r.stdout, '')
 if __name__ == '__main__': unittest.main()
