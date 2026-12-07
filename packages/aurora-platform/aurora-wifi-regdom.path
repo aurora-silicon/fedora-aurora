@@ -1,0 +1,10 @@
+# Re-evaluate the Wi-Fi regulatory domain whenever the system timezone changes
+# (for example during first boot or via timedatectl).
+[Unit]
+Description=Watch system timezone for Wi-Fi regulatory domain updates
+ConditionFirmware=device-tree-compatible(apple,arm-platform)
+After=local-fs.target
+
+[Path]
+PathChanged=/etc/localtime
+Unit=aurora-wifi-regdom.service
