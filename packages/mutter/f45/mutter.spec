@@ -20,7 +20,7 @@
 
 Name:          mutter
 Version:       51.1
-Release:       28%{?dist}.aurora
+Release:       29%{?dist}.aurora
 Summary:       Window and compositing manager based on Clutter
 
 # Automatically converted from old format: GPLv2+ - review is highly recommended.
@@ -101,6 +101,9 @@ Patch61:       0061-drm-lease-ignore-outputs-without-a-monitor.patch
 # Aurora: keep the GL viewport inside the view so wide multi-monitor stages
 # do not squash scaled panels (GL_MAX_VIEWPORT_DIMS clamp), linux#4736
 Patch62:       0062-clutter-stage-Keep-the-GL-viewport-within-the-view-s-framebuffer.patch
+
+# Aurora: an eGPU behind the SoC's platform PCIe bridge is not integrated, linux#4736
+Patch63:       0063-backends-udev-Don-t-treat-PCI-GPUs-behind-a-platform-bridge-as-integrated.patch
 
 BuildRequires: cvt
 BuildRequires: desktop-file-utils
@@ -319,6 +322,10 @@ xvfb-run -a meson test -C %{_vpath_builddir} --no-rebuild --print-errorlogs --nu
 %{_libexecdir}/mutter-devkit
 
 %changelog
+* Mon Dec 07 2026 Ryan Murray <ryan@aurorasilicon.org> - 51.1-29.aurora
+- Do not treat a PCI GPU behind the SoC's platform PCIe controller (an eGPU)
+  as the integrated GPU when choosing the primary GPU.
+
 * Mon Dec 07 2026 Ryan Murray <ryan@aurorasilicon.org> - 51.1-28.aurora
 - Keep the GL viewport within the stage view's framebuffer: with a scaled
   built-in panel and several monitors the stage-wide viewport exceeded
