@@ -68,7 +68,7 @@ Source140: 50-aurora-session-protect.conf
 Source141: mpv.conf
 Source142: aurora-wifi-regdom
 Source143: aurora-wifi-regdom.service
-Source144: aurora-wifi-regdom.path
+Source144: aurora-wifi-regdom.timer
 Source145: 65-aurora-wifi-regdom.rules
 
 %description
@@ -228,11 +228,11 @@ install -Dm755 %{SOURCE115} %{buildroot}%{_libexecdir}/aurora/aurora-wake-for-ne
 install -Dm644 %{SOURCE116} %{buildroot}%{_udevrulesdir}/63-aurora-wake-for-network.rules
 install -Dm755 %{SOURCE142} %{buildroot}%{_libexecdir}/aurora/aurora-wifi-regdom
 install -Dm644 %{SOURCE143} %{buildroot}%{_unitdir}/aurora-wifi-regdom.service
-install -Dm644 %{SOURCE144} %{buildroot}%{_unitdir}/aurora-wifi-regdom.path
+install -Dm644 %{SOURCE144} %{buildroot}%{_unitdir}/aurora-wifi-regdom.timer
 install -Dm644 %{SOURCE145} %{buildroot}%{_udevrulesdir}/65-aurora-wifi-regdom.rules
 install -d %{buildroot}%{_unitdir}/multi-user.target.wants
 ln -s ../aurora-wifi-regdom.service %{buildroot}%{_unitdir}/multi-user.target.wants/aurora-wifi-regdom.service
-ln -s ../aurora-wifi-regdom.path %{buildroot}%{_unitdir}/multi-user.target.wants/aurora-wifi-regdom.path
+ln -s ../aurora-wifi-regdom.timer %{buildroot}%{_unitdir}/multi-user.target.wants/aurora-wifi-regdom.timer
 install -Dm644 %{SOURCE120} %{buildroot}%{_udevrulesdir}/64-aurora-trackpad-clicks.rules
 # /dev/accel (the Neural Engine) for the accel group and the local session
 # user, instead of systemd's mode 0666; rpm creates the group from sysusers.d.
@@ -331,9 +331,9 @@ fi
 %{_unitdir}/aurora-power-defaults.service
 %{_unitdir}/sysinit.target.wants/aurora-power-defaults.service
 %{_unitdir}/aurora-wifi-regdom.service
-%{_unitdir}/aurora-wifi-regdom.path
+%{_unitdir}/aurora-wifi-regdom.timer
 %{_unitdir}/multi-user.target.wants/aurora-wifi-regdom.service
-%{_unitdir}/multi-user.target.wants/aurora-wifi-regdom.path
+%{_unitdir}/multi-user.target.wants/aurora-wifi-regdom.timer
 %{_udevrulesdir}/61-aurora-dmi-id.rules
 %{_udevrulesdir}/62-aurora-gpu-render-only.rules
 %{_udevrulesdir}/63-aurora-wake-for-network.rules
@@ -384,7 +384,7 @@ fi
 %changelog
 * Mon Dec 07 2026 Ryan Murray <ryan@aurorasilicon.org> - 44-65
 - Set the cfg80211 Wi-Fi regulatory country from /etc/localtime when global
-  regdom is still world 00 (aurora-wifi-regdom service, path unit for
+  regdom is still world 00 (aurora-wifi-regdom service, minute timer for
   timezone changes, and ieee80211 udev rule), so Ethernet-only Macs in
   VLP-permitting countries discover 6 GHz VLP networks (#652).
 

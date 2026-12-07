@@ -223,16 +223,19 @@ class WifiRegdomTests(unittest.TestCase):
         for name in (
             'aurora-wifi-regdom',
             'aurora-wifi-regdom.service',
-            'aurora-wifi-regdom.path',
+            'aurora-wifi-regdom.timer',
             '65-aurora-wifi-regdom.rules',
         ):
             self.assertRegex(spec, rf'(?m)^Source\d+: {name.replace(".", r"\.")}$')
             self.assertTrue((PLATFORM / name).is_file(), name)
         self.assertIn('%{_libexecdir}/aurora/aurora-wifi-regdom', spec)
         self.assertIn('%{_unitdir}/multi-user.target.wants/aurora-wifi-regdom.service', spec)
-        self.assertIn('%{_unitdir}/multi-user.target.wants/aurora-wifi-regdom.path', spec)
+        self.assertIn('%{_unitdir}/multi-user.target.wants/aurora-wifi-regdom.timer', spec)
         self.assertIn('%{_udevrulesdir}/65-aurora-wifi-regdom.rules', spec)
-        self.assertIn('PathChanged=/etc', (PLATFORM / 'aurora-wifi-regdom.path').read_text().splitlines())
+        timer = (PLATFORM / 'aurora-wifi-regdom.timer').read_text().splitlines()
+        self.assertIn('OnActiveSec=1min', timer)
+        self.assertIn('OnUnitInactiveSec=1min', timer)
+        self.assertNotIn('aurora-wifi-regdom.path', spec)
         self.assertIn(
             'ConditionFirmware=device-tree-compatible(apple,arm-platform)',
             (PLATFORM / 'aurora-wifi-regdom.service').read_text(),
