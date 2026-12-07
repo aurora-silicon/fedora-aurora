@@ -19,9 +19,38 @@ const FADE_OUT = 400;
 const INSET = GLOW_RADIUS + 2 * LINE_WIDTH;
 const DECODER = new TextDecoder();
 
+// Panel descriptions for kernels that predate the DRM geometry attributes.
+const BEZEL_CAMERA_PANELS = new Set([
+    'apple,panel-j293',
+    'apple,panel-j313',
+    'apple,panel-j493',
+    'apple,panel-j700',
+]);
+
+export function readSavedPanelGeometry(root = Gio.File.new_for_path('/sys/firmware/devicetree/base')) {
+    try {
+        const [, alias] = root.resolve_relative_path('aliases/dcp').load_contents(null);
+        const dcpPath = DECODER.decode(alias).split('\0')[0];
+        if (!dcpPath.startsWith('/') || dcpPath.split('/').includes('..'))
+            return null;
+
+        const dcp = root.resolve_relative_path(dcpPath.slice(1));
+        const [, bytes] = dcp.resolve_relative_path('panel/compatible').load_contents(null);
+        const compatible = DECODER.decode(bytes).split('\0');
+        if (compatible.some(name => BEZEL_CAMERA_PANELS.has(name)) &&
+            !dcp.get_child('apple,notch-height').query_exists(null))
+            return {edge: true};
+    } catch (e) {
+        if (!e.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.NOT_FOUND))
+            logError(e);
+    }
+    return null;
+}
+
 function readCutouts() {
     const cutouts = new Map();
     const drm = Gio.File.new_for_path('/sys/class/drm');
+    const savedGeometry = readSavedPanelGeometry();
     let connectors;
     try {
         connectors = drm.enumerate_children('standard::name', Gio.FileQueryInfoFlags.NONE, null);
@@ -30,11 +59,11 @@ function readCutouts() {
             const connector = /^card[0-9]+-(eDP-[0-9]+)$/.exec(name);
             if (!connector)
                 continue;
+            const id = connector[1];
 
             try {
                 const directory = drm.get_child(name);
                 if (directory.get_child('camera_above_active_area').query_exists(null)) {
-                    const id = connector[1];
                     cutouts.set(id, cutouts.has(id) ? null : {edge: true});
                     continue;
                 }
@@ -50,13 +79,16 @@ function readCutouts() {
                     2 * Math.max(topRadius, bottomRadius) > width || topRadius + bottomRadius > height)
                     continue;
                 // A duplicate connector name is ambiguous across DRM devices.
-                const id = connector[1];
                 cutouts.set(id, cutouts.has(id) ? null : {
                     panelWidth, panelHeight, x, y, width, height, topRadius, bottomRadius, notchRows,
                 });
             } catch (e) {
-                if (!e.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.NOT_FOUND))
+                if (e.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.NOT_FOUND)) {
+                    if (savedGeometry)
+                        cutouts.set(id, cutouts.has(id) ? null : savedGeometry);
+                } else {
                     logError(e);
+                }
             }
         }
     } catch (e) {
