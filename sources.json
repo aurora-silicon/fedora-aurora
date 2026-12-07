@@ -151,11 +151,11 @@
   },
   "aurora-firstboot": {
     "repository": "https://github.com/aurora-silicon/aurora-platform",
-    "commit": "1e7c3c3eba93b5d2aff547118ab87cc893f77221",
+    "commit": "b3018bb4893e9bb785c2ebe19e80b8c0b8a27605",
     "version": "0.1.13",
-    "source_url": "https://codeload.github.com/aurora-silicon/aurora-platform/tar.gz/1e7c3c3eba93b5d2aff547118ab87cc893f77221",
-    "archive_root": "aurora-platform-1e7c3c3eba93b5d2aff547118ab87cc893f77221",
-    "sha256": "5f53d3bc56deafb97e704283f0bcda7dbbfd64b65ca20cdc826cf2a929bfc84e"
+    "source_url": "https://codeload.github.com/aurora-silicon/aurora-platform/tar.gz/b3018bb4893e9bb785c2ebe19e80b8c0b8a27605",
+    "archive_root": "aurora-platform-b3018bb4893e9bb785c2ebe19e80b8c0b8a27605",
+    "sha256": "45d17e7f5408d2e69950206f64a66e32ad8759be3ce2ee99d6e58a67c70361a9"
   },
   "avd-fw": {
     "repository": "https://github.com/aurora-silicon/avd-fw",

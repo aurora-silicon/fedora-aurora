@@ -1,4 +1,4 @@
-%global commit 1e7c3c3eba93b5d2aff547118ab87cc893f77221
+%global commit b3018bb4893e9bb785c2ebe19e80b8c0b8a27605
 %global selinuxtype targeted
 Name: aurora-firstboot
 Version: 0.1.13
@@ -213,7 +213,7 @@ fi
 
 %changelog
 * Mon Dec 07 2026 Ryan Murray <ryan@aurorasilicon.org> - 0.1.13-12
-- Pin aurora-platform 1e7c3c3e (aurora-platform#55, App-approved, not merged yet): first
+- Pin aurora-platform b3018bb4 (aurora-platform#55, merged): first
   boot can seal the encrypted root to the owner's password in the Secure
   Enclave (with aurora-sep-luks) and shows the disk's recovery key once.
   The new aurora-recovery-key.service hands the key to the owner's session
