@@ -634,6 +634,15 @@
     "archive_file": "gnome-shell-50.6.tar.xz",
     "sha256": "e9ad99948c7f50eb4f6b307b241b5e60ad8383aeddf908139e4601dc46637ae2"
   },
+  "kpipewire": {
+    "repository": "https://invent.kde.org/plasma/kpipewire",
+    "commit": "fc3434f7e02db388d30b6df24880c621fc1d7082",
+    "version": "6.8.4",
+    "source_url": "https://download.kde.org/stable/plasma/6.8.4/kpipewire-6.8.4.tar.xz",
+    "archive_root": "kpipewire-6.8.4",
+    "archive_file": "kpipewire-6.8.4.tar.xz",
+    "sha256": "46ac2f7ddb4e2b4ea7580174cc52341b0702904a4e40edfc6e3aad5d859f52ce"
+  },
   "kwin": {
     "repository": "https://invent.kde.org/plasma/kwin",
     "commit": "f130ab33c8e6f3b9d728aade87836086ae9a8ed4",
