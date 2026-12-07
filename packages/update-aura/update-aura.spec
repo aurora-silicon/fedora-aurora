@@ -1,6 +1,6 @@
 Name: update-aura
 Version: 20261124
-Release: 6%{?dist}.aurora
+Release: 7%{?dist}.aurora
 Summary: Transactional Aurora Stage 2 updates with retained-kernel DTB checks
 License: MIT
 URL: https://github.com/aurora-silicon/fedora-aurora
@@ -160,6 +160,13 @@ AURORA_RPM_TRANSACTION_PID=$PPID %{_sbindir}/update-aura --transaction-begin || 
 %config(noreplace) %{_sysconfdir}/sysconfig/update-m1n1
 
 %changelog
+* Mon Dec 07 2026 Ryan Murray <ryan@aurorasilicon.org> - 20261124-7
+- Qualify /chosen/aurora,aura-stage1-version like asahi,m1n1-stage1-version:
+  it carries the same, possibly stock m1n1, value, so it no longer marks a
+  Stage 1 as trial-capable on its own (#655). The first legacy name that
+  parses wins, stock m1n1 included. /chosen strings are read up to their
+  first NUL and stripped; an unreadable or non-ASCII one counts as absent.
+
 * Mon Dec 07 2026 Diljit Singh <hey@djdev.me> - 20261124-6
 - A kernel whose Stage 2 update is refused still gets its initramfs and
   boot entry when it boots the Stage 2 that is kept. A refusal over
