@@ -31,10 +31,13 @@ upstream source can be identified exactly.
 
 ## Scope and codec availability
 
-The bridge is decode-only. Its profile list reflects the stateless codec
-devices exposed by the running kernel. A profile in `vainfo` proves negotiation,
-not correct pixels for every stream. Unsupported syntax must fall back or fail
-cleanly. High-10 H.264 remains opt-in upstream and is not enabled by the package.
+The bridge exposes both stateless V4L2 Request decode (AVD) and stateful V4L2
+M2M H.264/HEVC encode (`VAEntrypointEncSlice` on AVE). Its profile list
+reflects the codec devices exposed by the running kernel. A profile in `vainfo`
+proves negotiation, not correct pixels for every stream. Unsupported syntax
+must fall back or fail cleanly. H.264 High 10 is offered automatically to
+libavcodec clients, and 10-bit decode uses P010 surfaces when the decoder
+provides them.
 
 Fedora's `ffmpeg-free` does not contain H.264 or HEVC decoders. Consequently,
 native Fedora Firefox can use this driver for AV1 and VP9, while H.264/HEVC
