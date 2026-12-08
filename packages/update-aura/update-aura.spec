@@ -1,14 +1,14 @@
 Name: update-aura
 Version: 20261124
-Release: 9%{?dist}.aurora
+Release: 10%{?dist}.aurora
 Summary: Transactional Aurora Stage 2 updates with retained-kernel DTB checks
 License: MIT
 URL: https://github.com/aurora-silicon/fedora-aurora
 Source0: update-aura
 Source1: bootchain.py
 Source2: 10-devicetree.install
-Source3: 15-update-m1n1.install
-Source4: update-m1n1.sysconfig
+Source3: 15-update-aura.install
+Source4: update-aura.sysconfig
 Source5: LICENSE
 Source6: test_bootchain.py
 Source7: aurora-stage2-commit
@@ -26,7 +26,7 @@ BuildArch: noarch
 BuildRequires: python3 dtc coreutils systemd-rpm-macros
 %{?systemd_requires}
 Requires: bash coreutils dtc gzip python3 util-linux
-Requires: m1n1 uboot-images-armv8 grubby
+Requires: aura uboot-aurora grubby
 Requires(pre): rpm
 
 %description
@@ -52,8 +52,8 @@ install -Dm644 %{SOURCE1} %{buildroot}%{_libexecdir}/aurora/bootchain.py
 # Override grubby's eager link update through kernel-install's supported
 # precedence mechanism. Administrator masks and edits remain authoritative.
 install -Dm755 %{SOURCE2} %{buildroot}%{_sysconfdir}/kernel/install.d/10-devicetree.install
-install -Dm755 %{SOURCE3} %{buildroot}%{_kernel_install_dir}/15-update-m1n1.install
-install -Dm644 %{SOURCE4} %{buildroot}%{_sysconfdir}/sysconfig/update-m1n1
+install -Dm755 %{SOURCE3} %{buildroot}%{_kernel_install_dir}/15-update-aura.install
+install -Dm644 %{SOURCE4} %{buildroot}%{_sysconfdir}/sysconfig/update-aura
 install -Dm755 %{SOURCE7} %{buildroot}%{_libexecdir}/aurora/aurora-stage2-commit
 install -Dm755 %{SOURCE12} %{buildroot}%{_libexecdir}/aurora/kernel-install-repair
 install -Dm644 %{SOURCE8} %{buildroot}%{_unitdir}/aurora-stage2-commit.service
@@ -69,7 +69,11 @@ install -Dm644 /dev/null %{buildroot}%{_datadir}/aurora/stage2-sign-hook
 %pre
 # The old RPM's removal disables its units. Record their enablement before
 # the transaction, and apply the new-package preset only on a fresh install.
-rm -f /run/update-aura/enabled-units
+rm -f /run/update-aura/enabled-units /run/update-aura/migrate-sysconfig
+if [ -f /etc/sysconfig/update-m1n1 ] && [ ! -f /etc/sysconfig/update-m1n1.rpmsave ]; then
+    install -d -m 0700 /run/update-aura
+    : > /run/update-aura/migrate-sysconfig
+fi
 if rpm -q --quiet update-m1n1; then
     install -d -m 0700 /run/update-aura
     : > /run/update-aura/enabled-units
@@ -116,6 +120,14 @@ if [ -f /run/update-aura/enabled-units ]; then
     done < /run/update-aura/enabled-units
     rm -f /run/update-aura/enabled-units
 fi
+if [ -f /run/update-aura/migrate-sysconfig ]; then
+    # Preserve an administrator-modified legacy sysconfig that RPM moved aside;
+    # an unmodified /etc/sysconfig/update-m1n1 was deleted cleanly without .rpmsave.
+    if [ ! -f /etc/sysconfig/update-m1n1 ] && [ -f /etc/sysconfig/update-m1n1.rpmsave ]; then
+        mv -f /etc/sysconfig/update-m1n1.rpmsave /etc/sysconfig/update-m1n1 || :
+    fi
+    rm -f /run/update-aura/migrate-sysconfig
+fi
 mkdir -p /var/lib/update-aura && touch /var/lib/update-aura/repair-pending || :
 if [ -d /run/systemd/system ]; then
     # systemd reloads changed units only after every %%posttrans: start the
@@ -126,7 +138,7 @@ else
     %{_libexecdir}/aurora/kernel-install-repair || :
 fi
 
-%transfiletriggerin -- /usr/lib/m1n1 /usr/lib64/m1n1 /usr/share/uboot/apple_m1 /etc/m1n1.conf
+%transfiletriggerin -- /usr/lib/aurora-boot /etc/aura.conf /usr/lib/m1n1 /usr/lib64/m1n1 /usr/share/uboot/apple_m1 /etc/m1n1.conf
 %{_sbindir}/update-aura || :
 
 # A transaction runs kernel-install remove for every kernel it erases, also
@@ -159,10 +171,20 @@ AURORA_RPM_TRANSACTION_PID=$PPID %{_sbindir}/update-aura --transaction-begin || 
 %{_presetdir}/90-aurora-stage2.preset
 %{_datadir}/aurora/stage2-sign-hook
 %config(noreplace) %{_sysconfdir}/kernel/install.d/10-devicetree.install
-%{_kernel_install_dir}/15-update-m1n1.install
-%config(noreplace) %{_sysconfdir}/sysconfig/update-m1n1
+%{_kernel_install_dir}/15-update-aura.install
+%config(noreplace) %{_sysconfdir}/sysconfig/update-aura
 
 %changelog
+* Wed Dec 09 2026 Ryan Murray <ryan@aurorasilicon.org> - 20261124-10
+- Prefer /usr/lib/aurora-boot/{aura,u-boot-nodtb}.bin, /etc/aura.conf,
+  /etc/sysconfig/update-aura, /run/lock/update-aura.lock, and
+  /run/update-aura/transaction with LEGACY-ASAHI(2027-02-28) fallbacks.
+- Rename the kernel-install plugin to 15-update-aura.install, watch
+  /usr/lib/aurora-boot and /etc/aura.conf in %%transfiletriggerin, and
+  preserve administrator-edited /etc/sysconfig/update-m1n1 on upgrade.
+- Validate /chosen/{aurora,asahi},efi-system-partition UUIDs and accept
+  /boot{,/efi}/aurora in mount-system-esp.sh.
+
 * Tue Dec 08 2026 DjDeveloperr <hey@djdev.me> - 20261124-9
 - Add --retry to explicitly rearm a spent Stage 2 trial that fell back (for
   example when a trial boot stopped at the LUKS passphrase prompt), and emit

@@ -1,20 +1,56 @@
 #!/bin/bash
 # SPDX-License-Identifier: MIT
 set -euo pipefail
+# LEGACY-ASAHI(2027-02-28): /etc/sysconfig/update-m1n1 preceded /etc/sysconfig/update-aura.
 # shellcheck disable=SC1091
 [[ ! -f /etc/sysconfig/update-m1n1 ]] || source /etc/sysconfig/update-m1n1
-[[ -z ${M1N1_UPDATE_DISABLED:-} ]] || exit 0
+# shellcheck disable=SC1091
+[[ ! -f /etc/sysconfig/update-aura ]] || source /etc/sysconfig/update-aura
+if [[ -n ${AURA_UPDATE_DISABLED+x} ]]; then
+    [[ -z $AURA_UPDATE_DISABLED ]] || exit 0
+elif [[ -n ${M1N1_UPDATE_DISABLED:-} ]]; then
+    exit 0
+fi
 # shellcheck disable=SC1091
 [[ ! -f /etc/u-boot.conf ]] || source /etc/u-boot.conf
 export AURORA_FIRMWARE_DT=${FIRMWAREDT:-${FirmwareDT:-}}
 
-if [[ -n ${SOURCE:-} ]]; then
-    M1N1=${M1N1-"$SOURCE/m1n1.bin"}
-    U_BOOT=${U_BOOT-"$SOURCE/u-boot-nodtb.bin"}
+if [[ -n ${AURA:-} ]]; then
+    M1N1=$AURA
+elif [[ -z ${M1N1+x} ]]; then
+    if [[ -n ${SOURCE:-} ]]; then
+        if [[ -f $SOURCE/aura.bin && -s $SOURCE/aura.bin ]]; then
+            M1N1=$SOURCE/aura.bin
+        else
+            M1N1=$SOURCE/m1n1.bin
+        fi
+    elif [[ -f /usr/lib/aurora-boot/aura.bin && -s /usr/lib/aurora-boot/aura.bin ]]; then
+        M1N1=/usr/lib/aurora-boot/aura.bin
+    else
+        # LEGACY-ASAHI(2027-02-28): aura packages before /usr/lib/aurora-boot install here.
+        M1N1=/usr/lib64/m1n1/m1n1.bin
+    fi
 fi
-export M1N1=${M1N1-/usr/lib64/m1n1/m1n1.bin}
-export U_BOOT=${U_BOOT-/usr/share/uboot/apple_m1/u-boot-nodtb.bin}
-export CONFIG=${CONFIG:-/etc/m1n1.conf}
+if [[ -z ${U_BOOT+x} ]]; then
+    if [[ -n ${SOURCE:-} ]]; then
+        U_BOOT=$SOURCE/u-boot-nodtb.bin
+    elif [[ -f /usr/lib/aurora-boot/u-boot-nodtb.bin && -s /usr/lib/aurora-boot/u-boot-nodtb.bin ]]; then
+        U_BOOT=/usr/lib/aurora-boot/u-boot-nodtb.bin
+    else
+        # LEGACY-ASAHI(2027-02-28): uboot-aurora before /usr/lib/aurora-boot installs here.
+        U_BOOT=/usr/share/uboot/apple_m1/u-boot-nodtb.bin
+    fi
+fi
+export M1N1 U_BOOT
+if [[ -z ${CONFIG:-} ]]; then
+    if [[ -f /etc/aura.conf ]]; then
+        CONFIG=/etc/aura.conf
+    else
+        # LEGACY-ASAHI(2027-02-28): owner Stage 2 config before /etc/aura.conf.
+        CONFIG=/etc/m1n1.conf
+    fi
+fi
+export CONFIG
 export DTBS=${DTBS-/boot/dtb}
 export AURORA_DEVICE_TREE_COMPATIBLE=${AURORA_DEVICE_TREE_COMPATIBLE:-/proc/device-tree/compatible}
 export AURORA_MONITOR_FREE_MARKER=${AURORA_MONITOR_FREE_MARKER:-/usr/share/aura/monitor-free}
@@ -39,7 +75,7 @@ esac
 # One lock covers discovery, mounting, staging and link replacement, including
 # callers from both RPM file triggers and kernel-install.
 mkdir -p /run/lock
-exec 9>/run/lock/update-m1n1.lock
+exec 9>/run/lock/update-aura.lock
 flock -x 9
 
 # A package transaction that removes kernels is recorded before it starts.

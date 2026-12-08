@@ -109,7 +109,7 @@ U_BOOT=/usr/share/uboot/apple_m1/u-boot-nodtb.bin
 DTBS=/boot/dtb
 TARGET=/boot/efi/m1n1/boot.bin
 CONFIG
-export KERNEL_INSTALL_PLUGINS='/etc/kernel/install.d/10-devicetree.install /usr/lib/kernel/install.d/15-update-m1n1.install'
+export KERNEL_INSTALL_PLUGINS='/etc/kernel/install.d/10-devicetree.install /usr/lib/kernel/install.d/15-update-aura.install'
 rpms=/var/tmp/stage2-rpms/RPMS
 # An updater upgrade must enable its newly introduced units as well as a
 # first install. No service manager is running in this container.
