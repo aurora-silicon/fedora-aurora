@@ -9,11 +9,12 @@ import St from 'gi://St';
 const CAMERA = 1;
 const MIC_HQ = 2;
 const MIC_LQ = 4;
-const GREEN = [0.20, 0.94, 0.40];
-const RED = [1.00, 0.23, 0.30];
-const ORANGE = [1.00, 0.55, 0.15];
+const GREEN = [0x5f / 255, 0xc4 / 255, 0x81 / 255];
+const RED = [0xcf / 255, 0x56 / 255, 0x65 / 255];
+const ORANGE = [0xd9 / 255, 0x88 / 255, 0x47 / 255];
 const LINE_WIDTH = 1.5;
 const GLOW_RADIUS = 5;
+const COLOUR_BLEND_WIDTH = 0.09;
 const FADE_IN = 250;
 const FADE_OUT = 400;
 const INSET = GLOW_RADIUS + 2 * LINE_WIDTH;
@@ -27,12 +28,16 @@ const BEZEL_CAMERA_PANELS = new Set([
     'apple,panel-j700',
 ]);
 
-// Provisional PROLED aperture estimates in native panel pixels. Optical
-// calibration is pending; the live DT supplies the number of reserved rows.
+// PROLED panel modes for the saved-kernel fallback.
 const PROLED_PANELS = new Map([
     ['apple,panel-k114', [3024, 1986]],
     ['apple,panel-k116', [3472, 2266]],
 ]);
+
+// The 14-inch and 16-inch MacBook Pro dimensional drawings (sheet 1, detail A)
+// put the centred 11.77 × 6.38 mm camera and sensor keep-out 1.60 mm below
+// the active screen edge. Convert at 254 ppi and verify the outline optically.
+const PROLED_KEEPOUT = {width: 118, y: 16, height: 64, radius: 32};
 
 export function readSavedPanelGeometry(root = Gio.File.new_for_path('/sys/firmware/devicetree/base')) {
     try {
@@ -60,7 +65,7 @@ export function readSavedPanelGeometry(root = Gio.File.new_for_path('/sys/firmwa
             return {notchRows};
 
         const [panelWidth, panelHeight] = PROLED_PANELS.get(proled);
-        const width = 112, y = 18, height = 56, radius = 28;
+        const {width, y, height, radius} = PROLED_KEEPOUT;
         if (notchRows < y + height || notchRows >= panelHeight)
             return null;
         return {panelWidth, panelHeight, x: (panelWidth - width) / 2, y, width, height,
@@ -77,17 +82,17 @@ function savedConnectorGeometry(panel, directory) {
         return panel;
 
     // With reserved rows alone, position the bar below the camera band. Both
-    // modes have a 16:10 usable desktop and the same native width.
+    // modes have a 16:10 usable desktop. DRM lists the preferred native mode
+    // before larger scaled modes, whose rows are not physical panel rows.
     const [, bytes] = directory.get_child('modes').load_contents(null);
-    const modes = [...DECODER.decode(bytes).matchAll(/^(\d+)x(\d+)$/gm)];
-    const native = modes.sort((a, b) => Number(b[1]) - Number(a[1]))[0];
-    if (!native)
-        return null;
-    const panelWidth = Number(native[1]);
-    const panelHeight = Math.round(panelWidth * 10 / 16) + panel.notchRows;
-    if (Number(native[2]) !== panelHeight && Number(native[2]) !== panelHeight - panel.notchRows)
-        return null;
-    return {panelWidth, panelHeight, notchRows: panel.notchRows, bandOnly: true};
+    for (const [, width, height] of DECODER.decode(bytes).matchAll(/^(\d+)x(\d+)$/gm)) {
+        const panelWidth = Number(width);
+        const usableHeight = Math.round(panelWidth * 10 / 16);
+        const panelHeight = usableHeight + panel.notchRows;
+        if (Number(height) === panelHeight || Number(height) === usableHeight)
+            return {panelWidth, panelHeight, notchRows: panel.notchRows, bandOnly: true};
+    }
+    return null;
 }
 
 function readCutouts() {
@@ -207,34 +212,66 @@ export function outlineHalf(shape) {
     return pieces.filter(piece => piece.length > 1e-7);
 }
 
+function mixColour(first, last, weight) {
+    if (first === last || weight <= 0)
+        return first;
+    if (weight >= 1)
+        return last;
+    return first.map((value, i) => value * (1 - weight) + last[i] * weight);
+}
+
+function colourStops(state, length, closed) {
+    const colours = [];
+    if (state & MIC_HQ)
+        colours.push(RED);
+    if (state & MIC_LQ)
+        colours.push(ORANGE);
+    if (state & CAMERA)
+        colours.push(GREEN);
+    if (!colours.length)
+        return [];
+
+    const first = colours[0];
+    const last = colours[colours.length - 1];
+    const halfBlend = length * COLOUR_BLEND_WIDTH / 2;
+    const join = closed && colours.length > 1 ? mixColour(last, first, 0.5) : null;
+    const stops = [{position: 0, colour: join ?? first}];
+    if (join)
+        stops.push({position: halfBlend, colour: first});
+    for (let i = 1; i < colours.length; i++) {
+        const split = length * i / colours.length;
+        stops.push({position: split - halfBlend, colour: colours[i - 1]},
+            {position: split + halfBlend, colour: colours[i]});
+    }
+    if (join)
+        stops.push({position: length - halfBlend, colour: last});
+    stops.push({position: length, colour: join ?? last});
+    return stops;
+}
+
 export function outlineSections(shape, state) {
     const pieces = outlineHalf(shape);
-    const length = pieces.reduce((sum, piece) => sum + piece.length, 0);
-    const camera = state & CAMERA;
-    const hq = state & MIC_HQ;
-    const lq = state & MIC_LQ;
+    const half = pieces.reduce((sum, piece) => sum + piece.length, 0);
+    const length = 2 * half;
+    const stops = colourStops(state, length, !shape.attached);
     const sections = [];
-    const add = (colour, from, to, right = false) => sections.push({colour, from, to, right});
 
-    if (camera && hq && lq) {
-        if (shape.attached) {
-            const split = 2 * length / 3;
-            add(RED, 0, split);
-            add(ORANGE, split, length);
-            add(ORANGE, split, length, true);
-            add(GREEN, 0, split, true);
-        } else {
-            const margin = length / 6;
-            add(ORANGE, 0, margin);
-            add(ORANGE, length - margin, length);
-            add(ORANGE, 0, margin, true);
-            add(ORANGE, length - margin, length, true);
-            add(RED, margin, length - margin);
-            add(GREEN, margin, length - margin, true);
+    for (let i = 1; i < stops.length; i++) {
+        const start = stops[i - 1];
+        const end = stops[i];
+        const colour = position =>
+            mixColour(start.colour, end.colour, (position - start.position) /
+                (end.position - start.position));
+        if (start.position < half) {
+            const to = Math.min(end.position, half);
+            sections.push({from: start.position, to, colour: start.colour,
+                endColour: colour(to), right: false});
         }
-    } else {
-        add(hq ? RED : lq ? ORANGE : GREEN, 0, length);
-        add(camera ? GREEN : lq ? ORANGE : RED, 0, length, true);
+        if (end.position > half) {
+            const from = Math.max(start.position, half);
+            sections.push({from: length - end.position, to: length - from,
+                colour: end.colour, endColour: colour(from), right: true});
+        }
     }
     return {pieces, sections};
 }
@@ -262,49 +299,64 @@ function traceSection(cr, pieces, from, to) {
     }
 }
 
-function drawSection(cr, pieces, {colour, from, to}) {
+function outlinePoint(pieces, position) {
+    for (const piece of pieces) {
+        if (position <= piece.length || piece === pieces[pieces.length - 1]) {
+            if (piece.radius) {
+                const angle = piece.start - position / piece.radius;
+                return [piece.x + Math.cos(angle) * piece.radius,
+                    piece.y + Math.sin(angle) * piece.radius];
+            }
+            return [piece.x + position * piece.dx, piece.y + position * piece.dy];
+        }
+        position -= piece.length;
+    }
+    return [0, 0];
+}
+
+function drawSection(cr, pieces, {colour, endColour, from, to}) {
+    const endpoints = colour === endColour ? null :
+        [...outlinePoint(pieces, from), ...outlinePoint(pieces, to)];
+    const source = alpha => {
+        if (!endpoints) {
+            cr.setSourceRGBA(...colour, alpha);
+            return;
+        }
+        const gradient = new Cairo.LinearGradient(...endpoints);
+        gradient.addColorStopRGBA(0, ...colour, alpha);
+        gradient.addColorStopRGBA(1, ...endColour, alpha);
+        cr.setSource(gradient);
+    };
+
     // Approximate a Gaussian blur in the cached drawing-area texture.
     for (let blur = GLOW_RADIUS; blur >= 1; blur--) {
         traceSection(cr, pieces, from, to);
         cr.setLineWidth(LINE_WIDTH + 2 * blur);
-        cr.setSourceRGBA(...colour, 0.13 * Math.exp(-(blur ** 2) / 14));
+        source(0.13 * Math.exp(-(blur ** 2) / 14));
         cr.stroke();
     }
     traceSection(cr, pieces, from, to);
     cr.setLineWidth(LINE_WIDTH);
-    cr.setSourceRGBA(...colour, 0.98);
+    source(0.98);
     cr.stroke();
 }
 
 function paintBar(cr, shape, state) {
-    const camera = state & CAMERA;
-    const hq = state & MIC_HQ;
-    const lq = state & MIC_LQ;
-    const colours = [];
-    if (hq)
-        colours.push(RED);
-    if (lq)
-        colours.push(ORANGE);
-    if (camera)
-        colours.push(GREEN);
-
-    const step = shape.width / colours.length;
+    const stops = colourStops(state, shape.width, false);
     const y = shape.y + LINE_WIDTH;
-    cr.pushGroup();
-    for (let i = 0; i < colours.length; i++) {
-        const x = shape.x + i * step;
-        const colour = colours[i];
-        for (let blur = GLOW_RADIUS; blur >= 1; blur--) {
-            const line = LINE_WIDTH + 2 * blur;
-            cr.rectangle(x, y - line / 2, step, line);
-            cr.setSourceRGBA(...colour, 0.13 * Math.exp(-(blur ** 2) / 14));
-            cr.fill();
-        }
-        cr.rectangle(x, y - LINE_WIDTH / 2, step, LINE_WIDTH);
-        cr.setSourceRGBA(...colour, 0.98);
+    const fill = (width, alpha) => {
+        const gradient = new Cairo.LinearGradient(shape.x, 0, shape.x + shape.width, 0);
+        for (const {position, colour} of stops)
+            gradient.addColorStopRGBA(position / shape.width, ...colour, alpha);
+        cr.rectangle(shape.x, y - width / 2, shape.width, width);
+        cr.setSource(gradient);
         cr.fill();
-    }
+    };
 
+    cr.pushGroup();
+    for (let blur = GLOW_RADIUS; blur >= 1; blur--)
+        fill(LINE_WIDTH + 2 * blur, 0.13 * Math.exp(-(blur ** 2) / 14));
+    fill(LINE_WIDTH, 0.98);
     cr.popGroupToSource();
     const taper = new Cairo.LinearGradient(shape.x, 0, shape.x + shape.width, 0);
     taper.addColorStopRGBA(0, 0, 0, 0, 0);
