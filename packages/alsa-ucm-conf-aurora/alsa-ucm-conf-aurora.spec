@@ -1,15 +1,11 @@
-%global commit efcf20d5e72af5d7f65b422483c5aef251f0b975
+%global commit a2bf6c5a3df020bc63648666aeca75bf3b4a1f05
 Name: alsa-ucm-conf-aurora
 Version: 10
-Release: 11%{?dist}
+Release: 12%{?dist}
 Summary: Aurora ALSA use-case profiles
 License: BSD-3-Clause
 URL: https://github.com/aurora-silicon/alsa-ucm-conf-asahi
 Source0: alsa-ucm-conf-aurora-%{commit}.tar.gz
-# alsa-ucm-conf-asahi#43 (34522588, on main after this pin): the jack-only
-# profile that board-less macaudio cards (K114) fall back to parks the
-# speaker mux, so headphone audio never reaches unprotected speakers.
-Patch0: 0001-macaudio-cs42l84-HiFi-jack-park-the-speaker-mux-on-Secondary.patch
 BuildArch: noarch
 Provides: alsa-ucm-asahi
 Conflicts: alsa-ucm-asahi
@@ -25,6 +21,11 @@ Aurora ALSA use-case profiles. Built from the recorded Aurora source revision.
 
 %check
 grep -q "cset \"name='Speaker Playback Mux' 'Secondary'\"" ucm2/conf.d/macaudio/cs42l84/HiFi-jack.conf
+grep -qF 'Comment "External Headphones"' ucm2/conf.d/macaudio/cs42l83/Headphones.conf
+grep -qF 'Comment "External Headphones"' ucm2/conf.d/macaudio/cs42l84/Headphones.conf
+grep -qF 'Comment "External Headphones"' ucm2/conf.d/macaudio/cs42l84/HiFi-jack.conf
+test -s ucm2/conf.d/aop_audio/aop_audio.conf
+test -s ucm2/conf.d/aop_audio/mic/HiFi.conf
 
 %install
 mkdir -p %{buildroot}%{_datadir}/alsa
@@ -35,6 +36,12 @@ cp -a ucm2 %{buildroot}%{_datadir}/alsa/
 %{_datadir}/alsa/ucm2/*
 
 %changelog
+* Wed Dec 09 2026 Ryan Murray <ryan@aurorasilicon.org> - 10-12
+- Move to alsa-ucm-conf-asahi a2bf6c5a: macOS-style External Headphones jack
+  label (#39), J704/J715 microphone profiles (#40, #23), upstream cs42l84
+  HiFi-jack speaker mux parking (#43, dropping backport Patch0), and the
+  standard built-in microphone card profile without the low-power PCM (#45).
+
 * Mon Dec 07 2026 Ryan Murray <ryan@aurorasilicon.org> - 10-11
 - Backport alsa-ucm-conf-asahi#43 (34522588): cs42l84/HiFi-jack.conf parks the
   speaker mux on Secondary when the card has one, so a macaudio card without
