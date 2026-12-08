@@ -48,10 +48,11 @@ switch in one go.
 
 A kernel update runs `kernel-install`: dracut builds the initramfs (with `aurora-vendor-firmware` and
 `98aurora-peripherals`, which read this Mac's firmware from the ESP at boot), and grubby adds the boot
-entry. The `15-update-m1n1.install` plugin runs `update-m1n1` with the kernel version
+entry. The `15-update-aura.install` plugin runs `update-aura` with the kernel version
 being added or removed. It prepares the versioned DTB directory and changes `/boot/dtb` only after
 validating the shared Stage 2 update. aura and U-Boot updates use the same updater through RPM file
-triggers on `/usr/lib64/m1n1` and `/usr/share/uboot/apple_m1`.
+triggers on `/usr/lib/aurora-boot` and `/etc/aura.conf` (plus legacy `/usr/lib64/m1n1`,
+`/usr/share/uboot/apple_m1`, and `/etc/m1n1.conf`).
 
 ## Device trees and the next boot
 
@@ -99,7 +100,7 @@ interrupted. To retry a fell-back candidate explicitly (for example after a tria
 the LUKS passphrase prompt), run `sudo update-aura --retry` (or `sudo update-m1n1 --retry` on Arch
 Linux ARM): it re-validates the candidate, receipt, recorded attempt, kernel selection and DT ABI
 generation, and rearms `aura-try` for one more boot. Any change to the Stage 2 inputs (kernel
-device trees, aura, U-Boot or `/etc/m1n1.conf`) is a new candidate with its own trial, including on
+device trees, aura, U-Boot or `/etc/aura.conf` / `/etc/m1n1.conf`) is a new candidate with its own trial, including on
 the kernel already in use; the previous candidate and receipt are kept beside the target as
 `.failed-<sha256>` files. A commit marks its record `committed`, so reverting to that exact image
 later is trialled again. An already armed marker, another trial's marker, or a running trial
@@ -218,7 +219,7 @@ checks using pinned historical input RPMs. Both paths require container isolatio
 
 ## CTXR Stage 2 slots
 
-`update-m1n1` is Aurora's package (`packages/update-m1n1`). The `priority=1` repository and vendor
+`update-aura` is Aurora's package (`packages/update-aura`). The `priority=1` repository and vendor
 policies move an installed system to it, and `aura` requires its trial-aware version. The same generation
 and trial checks apply to the CTXR slot described below.
 
@@ -246,7 +247,7 @@ because the padded Stage 1 these Macs enroll chainloads `boot-ctxr.bin`. Earlier
 target `boot.bin`. Missing board trees and candidates above the 16 MiB
 CTXR slot limit are refused before either live image or the boot link changes.
 
-Image builds set `AURORA_DEVICE_TREE_COMPATIBLE=/nonexistent`, so `update-m1n1` writes `boot.bin` as before
+Image builds set `AURORA_DEVICE_TREE_COMPATIBLE=/nonexistent`, so `update-aura` writes `boot.bin` as before
 whichever Mac builds the image. If the image's aura has the marker, `scripts/prepare-ctxr-stage2.py` then
 adds `boot-ctxr.bin`, a copy of it, to the image's ESP, and `boot-ctxr-<board>.bin`, a copy of
 `boot-<board>.bin`, for each Mach-O board. The installer picks the board's file over the combined one. The
