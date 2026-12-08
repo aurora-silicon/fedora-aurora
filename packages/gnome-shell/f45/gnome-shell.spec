@@ -23,14 +23,12 @@
 
 Name:           gnome-shell
 Version:        51.1
-Release:        1%{?dist}.aurora10
+Release:        1%{?dist}.aurora11
 Summary:        Window management and application launching for GNOME
 
 License:        GPL-2.0-or-later
 URL:            https://wiki.gnome.org/Projects/GnomeShell
 Source0:        https://download.gnome.org/sources/%{name}/%{gnome_major_version}/%{name}-%{gnome_tarball_version}.tar.xz
-Source1:        notchPrivacy.js
-Source2:        aurora-capture-state.c
 
 %gnome_check_version
 
@@ -45,7 +43,6 @@ Patch: 0002-screenShield-Keep-greeter-login-dialog-visible-on-deactivate.patch
 Patch: 0003-authPrompt-Do-not-emit-prompted-when-clearing-message.patch
 # Aurora: add V4L2 H.264 hardware encoder pipelines for screen recording
 Patch: 0004-screencastService-Add-V4L2-H.264-hardware-encoder-pi.patch
-Patch: 0005-shell-Show-capture-activity-around-panel-cutouts.patch
 
 BuildRequires:  pkgconfig(bash-completion)
 BuildRequires:  gcc
@@ -66,7 +63,6 @@ BuildRequires:  pkgconfig(libstartup-notification-1.0)
 BuildRequires:  pkgconfig(libsystemd)
 # for screencast recorder functionality
 BuildRequires:  pkgconfig(gstreamer-base-1.0) >= %{gstreamer_version}
-BuildRequires:  pkgconfig(gudev-1.0)
 BuildRequires:  pkgconfig(libpipewire-0.3) >= %{pipewire_version}
 BuildRequires:  pkgconfig(gtk4) >= %{gtk4_version}
 BuildRequires:  gettext >= 0.19.6
@@ -189,7 +185,6 @@ BuildArch: noarch
 
 %prep
 %autosetup -S git -n %{name}-%{gnome_tarball_version}
-cp %{SOURCE1} js/ui/notchPrivacy.js
 
 %build
 export PATH=/usr/bin:$PATH
@@ -201,12 +196,9 @@ export PATH=/usr/bin:$PATH
 %endif
   %{nil}
 %meson_build
-%{__cc} %{build_cflags} %{build_ldflags} %{SOURCE2} -o aurora-capture-state \
-  $(pkg-config --cflags --libs gio-unix-2.0 gudev-1.0 libpipewire-0.3)
 
 %install
 %meson_install
-install -Dpm755 aurora-capture-state %{buildroot}%{_libexecdir}/aurora-capture-state
 
 # Create empty directories where other packages can drop extensions
 mkdir -p %{buildroot}%{_datadir}/gnome-shell/extensions
@@ -225,7 +217,6 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/org.gnome.Shell.Porta
 %license COPYING
 %doc NEWS README.md
 %{_bindir}/gnome-shell
-%{_libexecdir}/aurora-capture-state
 %{_bindir}/gnome-extensions
 %{_bindir}/gnome-shell-extension-tool
 %{_bindir}/gnome-shell-test-tool
