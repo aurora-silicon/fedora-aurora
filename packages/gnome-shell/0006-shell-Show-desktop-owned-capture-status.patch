@@ -386,7 +386,7 @@
  });
 --- /dev/null
 +++ b/js/ui/status/captureStatus.js
-@@ -0,0 +1,106 @@
+@@ -0,0 +1,108 @@
 +import Clutter from 'gi://Clutter';
 +import St from 'gi://St';
 +
@@ -401,6 +401,8 @@
 +            style_class: 'osd-window',
 +            x_align: Clutter.ActorAlign.END,
 +            y_align: Clutter.ActorAlign.START,
++            x_expand: true,
++            y_expand: true,
 +            reactive: false,
 +            can_focus: false,
 +        });
