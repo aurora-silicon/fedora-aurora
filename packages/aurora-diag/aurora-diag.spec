@@ -1,4 +1,4 @@
-%global commit caa4e3a4253e49c26bfc9c584d92f023cd53ec60
+%global commit 8ea41548cd5292ec315964142672298bbacbd7b8
 Name: aurora-diag
 Version: 0.6.0
 Release: 1%{?dist}
@@ -19,6 +19,7 @@ Recommends: bluez
 Recommends: glib2
 Recommends: python3-gobject
 Recommends: gtk4
+Recommends: gstreamer1-plugins-base
 Recommends: gstreamer1-plugins-good
 Recommends: gstreamer1-plugin-gtk4
 Recommends: pipewire-gstreamer
@@ -53,7 +54,7 @@ make install DESTDIR=%{buildroot} PREFIX=%{_prefix}
 
 %changelog
 * Tue Dec 08 2026 Ryan Murray <ryan@aurorasilicon.org> - 0.6.0-1
-- Refresh to aurora-diag caa4e3a4: privacy-demo (camera, main and low-power
+- Refresh to aurora-diag 8ea41548: privacy-demo (camera, main and low-power
   microphone switches to see the privacy indicator; headless mode for tests).
 
 * Sat Nov 28 2026 Ryan Murray <ryan@aurorasilicon.org> - 0.5.0-3
