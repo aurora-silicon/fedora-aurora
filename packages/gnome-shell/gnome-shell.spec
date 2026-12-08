@@ -9,12 +9,14 @@
 
 Name:           gnome-shell
 Version:        50.6
-Release:        1%{?dist}.aurora4
+Release:        1%{?dist}.aurora9
 Summary:        Window management and application launching for GNOME
 
 License:        GPL-2.0-or-later
 URL:            https://wiki.gnome.org/Projects/GnomeShell
 Source0:        https://download.gnome.org/sources/gnome-shell/%{major_version}/%{name}-%{tarball_version}.tar.xz
+Source1:        notchPrivacy.js
+Source2:        aurora-capture-state.c
 
 # Replace Epiphany with Firefox in the default favourite apps list
 Patch: gnome-shell-favourite-apps-firefox.patch
@@ -28,6 +30,7 @@ Patch: 0002-screenShield-Keep-greeter-login-dialog-visible-on-deactivate.patch
 Patch: 0003-authPrompt-Do-not-emit-prompted-when-clearing-message.patch
 # Aurora: add V4L2 H.264 hardware encoder pipelines for screen recording
 Patch: 0004-screencastService-Add-V4L2-H.264-hardware-encoder-pi.patch
+Patch: 0005-shell-Show-capture-activity-around-panel-cutouts.patch
 
 %define eds_version 3.45.1
 %define gnome_desktop_version 44.0-7
@@ -63,6 +66,7 @@ BuildRequires:  pkgconfig(libstartup-notification-1.0)
 BuildRequires:  pkgconfig(libsystemd)
 # for screencast recorder functionality
 BuildRequires:  pkgconfig(gstreamer-base-1.0) >= %{gstreamer_version}
+BuildRequires:  pkgconfig(gudev-1.0)
 BuildRequires:  pkgconfig(libpipewire-0.3) >= %{pipewire_version}
 BuildRequires:  pkgconfig(gtk4) >= %{gtk4_version}
 BuildRequires:  gettext >= 0.19.6
@@ -185,6 +189,7 @@ BuildArch: noarch
 
 %prep
 %autosetup -S git -n %{name}-%{tarball_version}
+cp %{SOURCE1} js/ui/notchPrivacy.js
 
 %build
 export PATH=/usr/bin:$PATH
@@ -197,9 +202,12 @@ export PATH=/usr/bin:$PATH
 %endif
   %{nil}
 %meson_build
+%{__cc} %{build_cflags} %{build_ldflags} %{SOURCE2} -o aurora-capture-state \
+  $(pkg-config --cflags --libs gio-unix-2.0 gudev-1.0 libpipewire-0.3)
 
 %install
 %meson_install
+install -Dpm755 aurora-capture-state %{buildroot}%{_libexecdir}/aurora-capture-state
 
 # Create empty directories where other packages can drop extensions
 mkdir -p %{buildroot}%{_datadir}/gnome-shell/extensions
@@ -218,6 +226,7 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/org.gnome.Shell.Porta
 %license COPYING
 %doc NEWS README.md
 %{_bindir}/gnome-shell
+%{_libexecdir}/aurora-capture-state
 %{_bindir}/gnome-extensions
 %{_bindir}/gnome-shell-extension-tool
 %{_bindir}/gnome-shell-test-tool
@@ -269,6 +278,20 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/org.gnome.Shell.Porta
 %{_datadir}/glib-2.0/schemas/*.xml
 
 %changelog
+* Tue Dec 08 2026 Ryan Murray <ryan@aurorasilicon.org> - 50.6-1.aurora9
+- Blend capture colours along nine percent of the outline at each split.
+
+* Tue Dec 08 2026 Ryan Murray <ryan@aurorasilicon.org> - 50.6-1.aurora8
+- Align capture outline colours with the selected kernel palette.
+
+* Tue Dec 08 2026 Ryan Murray <ryan@aurorasilicon.org> - 50.6-1.aurora7
+- Size the PROLED capture outline using the camera and sensor keep-out drawing.
+
+* Tue Dec 08 2026 Ryan Murray <ryan@aurorasilicon.org> - 50.6-1.aurora6
+- Preview the PROLED capture outline on the saved kernel using provisional aperture
+  dimensions. Anchor the tapered bar to the edge of the reserved rows when only
+  the notch height is available.
+
 * Mon Dec 07 2026 Ryan Murray <ryan@aurorasilicon.org> - 50.6-1.aurora4
 - Add V4L2 H.264 hardware encoder pipelines (DMABuf and memfd) to the GNOME
   Shell screencast service ahead of the software fallbacks, with B-frames

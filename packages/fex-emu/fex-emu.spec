@@ -19,7 +19,7 @@
 
 Name:       fex-emu
 Version:    2610
-Release:    12%{?dist}.aurora
+Release:    13%{?dist}.aurora
 Summary:    Fast usermode x86 and x86-64 emulator for ARM64
 
 # FEX itself is MIT, see below for the bundled libraries
@@ -382,6 +382,10 @@ fi
 %endif
 
 %changelog
+* Tue Dec 08 2026 Ryan Murray <ryan@aurorasilicon.org> - 2610-13.aurora
+- aurora-fex-rootfs: accept the Mesa layer's x86-64 Vulkan driver as
+  libvulkan_aurora.so or, before Mesa's rename, libvulkan_asahi.so.
+
 * Mon Dec 07 2026 Ryan Murray <ryan@aurorasilicon.org> - 2610-12.aurora
 - Own /usr/share/guestos/fex-mesa as %ghost: an upgrade while the guest image
   is mounted there failed with "cpio: chmod failed" and left FEX half updated.

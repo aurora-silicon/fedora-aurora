@@ -9,11 +9,11 @@
   },
   "kernel-aurora": {
     "repository": "https://github.com/aurora-silicon/linux",
-    "commit": "f5f6446c02653b0458d25d8f89b6d3977944c492",
+    "commit": "84734bd09c79f298a478c7483a1ba611621d6964",
     "version": "7.3.0",
-    "source_url": "https://codeload.github.com/aurora-silicon/linux/tar.gz/f5f6446c02653b0458d25d8f89b6d3977944c492",
-    "archive_root": "linux-f5f6446c02653b0458d25d8f89b6d3977944c492",
-    "sha256": "58bbee54e89d4b1ee34c69ece8752347ad100de28664b42fbdb01804da55ec74"
+    "source_url": "https://codeload.github.com/aurora-silicon/linux/tar.gz/84734bd09c79f298a478c7483a1ba611621d6964",
+    "archive_root": "linux-84734bd09c79f298a478c7483a1ba611621d6964",
+    "sha256": "ddc1e83db78b519c3943e244291c19902ee2a5baaed073a70f0516fb0558941b"
   },
   "aura": {
     "repository": "https://github.com/aurora-silicon/aura",
@@ -654,11 +654,11 @@
   },
   "aurora-diag": {
     "repository": "https://github.com/aurora-silicon/aurora-diag",
-    "commit": "9a389236a13038c8b201b29cbda204088ccf75b5",
-    "version": "0.5.0",
-    "source_url": "https://codeload.github.com/aurora-silicon/aurora-diag/tar.gz/9a389236a13038c8b201b29cbda204088ccf75b5",
-    "archive_root": "aurora-diag-9a389236a13038c8b201b29cbda204088ccf75b5",
-    "sha256": "1f455e8ed302e802570713aac7b0fc186b7f5fa2e0d49fb915911128c1985b3a"
+    "commit": "8ea41548cd5292ec315964142672298bbacbd7b8",
+    "version": "0.6.0",
+    "source_url": "https://codeload.github.com/aurora-silicon/aurora-diag/tar.gz/8ea41548cd5292ec315964142672298bbacbd7b8",
+    "archive_root": "aurora-diag-8ea41548cd5292ec315964142672298bbacbd7b8",
+    "sha256": "0ad7eba35785c14ff6d9609ff8a4bc5284736cc507bc3f4769c8a8ee82e4eb6a"
   },
   "aurora-wifi-firmware": {
     "repository": "https://github.com/aurora-silicon/aurora-installer",
@@ -769,5 +769,21 @@
     "archive_root": "virglrenderer-1.3.0",
     "archive_file": "virglrenderer-1.3.0.tar.bz2",
     "sha256": "088040d130eaa0458a978fe7867fbfb1fcf1fdff52bf3b27a00658828bc4189f"
+  },
+  "nvidia-open-aurora-dkms": {
+    "repository": "https://github.com/NVIDIA/open-gpu-kernel-modules",
+    "commit": "f6913565e860631c94879f463d0f3e0a7e7da9e2",
+    "version": "620.85.02",
+    "source_url": "https://codeload.github.com/NVIDIA/open-gpu-kernel-modules/tar.gz/f6913565e860631c94879f463d0f3e0a7e7da9e2",
+    "archive_root": "open-gpu-kernel-modules-f6913565e860631c94879f463d0f3e0a7e7da9e2",
+    "sha256": "9080b037628855914531017babc5e66d04ce77cf32383fd11ce20de7c53daecb"
+  },
+  "aurora-nvidia-egpu": {
+    "repository": "https://github.com/aurora-silicon/aurora-platform",
+    "commit": "a7c2fbf1f9c0c75d080a952c6a369b77f78bc8a3",
+    "version": "0.1.14",
+    "source_url": "https://codeload.github.com/aurora-silicon/aurora-platform/tar.gz/a7c2fbf1f9c0c75d080a952c6a369b77f78bc8a3",
+    "archive_root": "aurora-platform-a7c2fbf1f9c0c75d080a952c6a369b77f78bc8a3",
+    "sha256": "ee21c183d2642e0c86679581bb737969d65e200bc459fd2ac30e918ed0a05129"
   }
 }

@@ -12,7 +12,7 @@
 # version-release, which is what this package requires.
 %{!?commit:%global commit 73256d5c5e0b4b68b30fd657dd789994744019ec}
 %{!?host_version:%global host_version 26.3.0}
-%{!?host_release:%global host_release 41%{?dist}.aurora}
+%{!?host_release:%global host_release 42%{?dist}.aurora}
 %global debug_package %{nil}
 # Fedora's x86_64 build flags carry -m64 and would turn the i686 build into a
 # second x86_64 one; meson's release buildtype sets the optimisation instead.
@@ -147,10 +147,16 @@ install -Dm644 %{SOURCE1} %{buildroot}%{_unitdir}/aurora-fex-mesa.service
 install -Dm644 %{SOURCE2} %{buildroot}%{_presetdir}/80-aurora-fex-mesa.preset
 
 %check
-for f in %{buildroot}%{layer}/usr/lib64/libgallium-*.so %{buildroot}%{layer}/usr/lib64/libvulkan_asahi.so; do
+# Mesa renamed libvulkan_asahi.so to libvulkan_aurora.so; check whichever
+# the pinned commit installs.
+vk64=%{buildroot}%{layer}/usr/lib64/libvulkan_aurora.so
+[ -e "$vk64" ] || vk64=%{buildroot}%{layer}/usr/lib64/libvulkan_asahi.so
+for f in %{buildroot}%{layer}/usr/lib64/libgallium-*.so "$vk64"; do
   file -L "$f" | grep -q 'ELF 64-bit LSB shared object, x86-64'
 done
-for f in %{buildroot}%{layer}/usr/lib/libgallium-*.so %{buildroot}%{layer}/usr/lib/libvulkan_asahi.so; do
+vk32=%{buildroot}%{layer}/usr/lib/libvulkan_aurora.so
+[ -e "$vk32" ] || vk32=%{buildroot}%{layer}/usr/lib/libvulkan_asahi.so
+for f in %{buildroot}%{layer}/usr/lib/libgallium-*.so "$vk32"; do
   file -L "$f" | grep -q 'ELF 32-bit LSB shared object, Intel'
 done
 # Nothing in the layer may need a runtime whose soname follows the guest's release.
@@ -166,8 +172,10 @@ fi
 %pre
 if [ $1 -gt 1 ] && [ -d /run/systemd/system ]; then
   if systemctl -q is-active aurora-fex-mesa.service; then
-    # Abort before unpacking if an in-use overlay cannot be unmounted.
-    systemctl stop aurora-fex-mesa.service || exit 1
+    # Abort before unpacking if an in-use overlay cannot be unmounted. Its
+    # units may have changed on disk earlier in this transaction (fex-emu's
+    # drop-in); stopping the loaded unit is what is meant, without a warning.
+    systemctl --no-warn stop aurora-fex-mesa.service || exit 1
     if mountpoint -q /usr/share/guestos/aurora-fex-mesa; then
       echo 'FEX overlay remains mounted after stopping its service' >&2
       exit 1
@@ -189,6 +197,9 @@ fi
 %systemd_postun_with_restart aurora-fex-mesa.service
 %posttrans
 if [ -e /run/aurora-fex-mesa.upgrade ]; then
+  # systemd reloads changed units only after every %%posttrans; start the new
+  # unit, not the definition loaded before this upgrade.
+  systemctl daemon-reload || :
   # Keep the marker on failure so a failed remount remains visible.
   systemctl start aurora-fex-mesa.service || exit 1
   rm -f /run/aurora-fex-mesa.upgrade
@@ -201,6 +212,10 @@ fi
 %{_presetdir}/80-aurora-fex-mesa.preset
 
 %changelog
+* Tue Dec 08 2026 Ryan Murray <ryan@aurorasilicon.org> - 26.3.0-42
+- Move with mesa-aurora 26.3.0-42: check the x86 Vulkan driver as
+  libvulkan_aurora.so or, before Mesa's rename, libvulkan_asahi.so.
+
 * Sun Nov 15 2026 Diljit Singh <hey@djdev.me> - 26.3.0-30
 - Pin aurora-silicon/mesa cts/b11-rc30 d4ad4a4dce6 (3 first-parent commits since 3b511dc1592):
   - st/mesa: reject links mixing GLSL and SPIR-V shaders in either order
