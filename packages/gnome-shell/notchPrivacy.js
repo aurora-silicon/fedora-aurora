@@ -109,6 +109,7 @@ function kernelOwnsIndicator(directory) {
 export function readCutouts(drm = Gio.File.new_for_path('/sys/class/drm'),
     savedGeometry = readSavedPanelGeometry()) {
     const cutouts = new Map();
+    const seen = new Set();
     let connectors;
     try {
         connectors = drm.enumerate_children('standard::name', Gio.FileQueryInfoFlags.NONE, null);
@@ -118,23 +119,23 @@ export function readCutouts(drm = Gio.File.new_for_path('/sys/class/drm'),
             if (!connector)
                 continue;
             const id = connector[1];
-            // Mutter's connector name does not distinguish DRM devices.
-            if (cutouts.has(id)) {
-                cutouts.set(id, null);
+            const directory = drm.get_child(name);
+            const duplicate = seen.has(id);
+            seen.add(id);
+
+            // Mutter cannot identify which DRM device owns a duplicate name.
+            if (kernelOwnsIndicator(directory)) {
+                cutouts.set(id, duplicate ? null : {kernelOwned: true});
                 continue;
             }
-            cutouts.set(id, null);
-            const directory = drm.get_child(name);
-
-            // A kernel-owned layer covers all capture classes on this panel.
-            if (kernelOwnsIndicator(directory)) {
-                cutouts.set(id, {kernelOwned: true});
+            if (cutouts.get(id)?.kernelOwned) {
+                cutouts.set(id, null);
                 continue;
             }
 
             try {
                 if (directory.get_child('camera_above_active_area').query_exists(null)) {
-                    cutouts.set(id, {edge: true});
+                    cutouts.set(id, cutouts.has(id) ? null : {edge: true});
                     continue;
                 }
                 const [, bytes] = directory.get_child('cutout_geometry').load_contents(null);
@@ -148,14 +149,15 @@ export function readCutouts(drm = Gio.File.new_for_path('/sys/class/drm'),
                     x + width > panelWidth || y + height > notchRows || notchRows >= panelHeight ||
                     2 * Math.max(topRadius, bottomRadius) > width || topRadius + bottomRadius > height)
                     continue;
-                cutouts.set(id, {
+                cutouts.set(id, cutouts.has(id) ? null : {
                     panelWidth, panelHeight, x, y, width, height, topRadius, bottomRadius, notchRows,
                 });
             } catch (e) {
                 if (e.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.NOT_FOUND)) {
                     if (savedGeometry) {
                         const geometry = savedConnectorGeometry(savedGeometry, directory);
-                        cutouts.set(id, geometry);
+                        if (geometry)
+                            cutouts.set(id, cutouts.has(id) ? null : geometry);
                     }
                 } else {
                     logError(e);
