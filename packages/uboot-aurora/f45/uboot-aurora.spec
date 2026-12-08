@@ -41,6 +41,10 @@ ln -s ../aurora-boot/u-boot-nodtb.bin %{buildroot}/usr/lib/asahi-boot/u-boot-nod
   T8142, T6020 and keep-running MTP keyboards to the OS, so Linux does not
   start the MTP a second time. Fixes the built-in keyboard and trackpad on
   the J704 MacBook Pro 14 (M5). Matches alarm-aurora#540.
+- On T8142, T6020 and keep-running MTP Macs, U-Boot no longer drives the
+  built-in keyboard, so it cannot be used at the U-Boot prompt or in the
+  GRUB menu (use a USB keyboard to pick another entry); the default entry
+  still boots on timeout.
 * Wed Dec 09 2026 Ryan Murray <ryan@aurorasilicon.org> - 2026.07-17
 - Install u-boot-nodtb.bin under /usr/lib/aurora-boot/u-boot-nodtb.bin with a
   legacy symlink at /usr/lib/asahi-boot/u-boot-nodtb.bin
