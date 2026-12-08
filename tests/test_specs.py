@@ -562,6 +562,24 @@ class SpecTests(unittest.TestCase):
         self.assertIn('install -Dm644 ../aurora-stage1/aura-secure-raw.bin '
                       '%{buildroot}%{_datadir}/aura/stage1/aura-secure-raw.bin\n', install)
         self.assertNotIn('nobody.pub', install)
+
+    def test_aura_and_uboot_install_stage2_payloads_under_aurora_boot(self):
+        aura = (ROOT / 'packages' / 'aura' / 'aura.spec').read_text()
+        self.assertIn('Requires: update-aura >= 20261107\n', aura)
+        self.assertNotIn('Requires: update-m1n1', aura)
+        self.assertIn('install -Dm644 build/aura.bin %{buildroot}/usr/lib/aurora-boot/aura.bin\n', aura)
+        self.assertIn('ln -s ../../lib/aurora-boot/aura.bin %{buildroot}%{_libdir}/m1n1/m1n1.bin\n', aura)
+        self.assertIn('ln -s ../aurora-boot/aura.bin %{buildroot}/usr/lib/asahi-boot/m1n1.bin\n', aura)
+        self.assertIn('/usr/lib/aurora-boot/aura.bin\n', aura)
+        for rel in ('packages/uboot-aurora/uboot-aurora.spec', 'packages/uboot-aurora/f45/uboot-aurora.spec'):
+            uboot = (ROOT / rel).read_text()
+            self.assertNotIn('Requires: update-m1n1', uboot, rel)
+            self.assertIn('install -Dm644 build-aurora/u-boot-nodtb.bin '
+                          '%{buildroot}/usr/lib/aurora-boot/u-boot-nodtb.bin\n', uboot, rel)
+            self.assertIn('ln -s ../aurora-boot/u-boot-nodtb.bin '
+                          '%{buildroot}/usr/lib/asahi-boot/u-boot-nodtb.bin\n', uboot, rel)
+            self.assertIn('/usr/lib/aurora-boot/u-boot-nodtb.bin\n', uboot, rel)
+
     def test_fex_guest_mesa_moves_in_lockstep_with_the_host_mesa(self):
         def fields(name):
             text = (ROOT / 'packages' / name / (name + '.spec')).read_text()
@@ -654,9 +672,14 @@ class SpecTests(unittest.TestCase):
         build = (d / 'build-extension.sh').read_text()
         # The override points at the merged GL directories; the extension must
         # ship files under the same names, at the merge-dirs locations.
-        for name in ['vulkan/icd.d/asahi_icd.aarch64.json', 'vulkan/icd.d/lvp_icd.aarch64.json',
+        for name in ['vulkan/icd.d/$1_icd.aarch64.json', 'vulkan/icd.d/lvp_icd.aarch64.json',
                      'glvnd/egl_vendor.d/50_mesa.json', 'lib/dri']:
             self.assertIn('$gl/' + name, helper)
+        # Either Vulkan driver name, by the file the installed extension ships.
+        self.assertIn('env_vk_aurora="VK_DRIVER_FILES=$gl/vulkan/icd.d/aurora_icd.aarch64.json:$gl/vulkan/icd.d/asahi_icd.aarch64.json:', helper)
+        self.assertIn('env_vk_aurora_unmasked=$(vk_value aurora)', helper)
+        self.assertIn('env_vk_asahi=$(vk_value asahi)', helper)
+        self.assertIn('aurora=$icd_dir/aurora_icd.aarch64.json', helper)
         self.assertIn('-Dvulkan-drivers=asahi,swrast', manifest)
         self.assertIn('mv ${FLATPAK_DEST}/share/vulkan/icd.d ${FLATPAK_DEST}/vulkan/icd.d', manifest)
         self.assertIn('mv ${FLATPAK_DEST}/share/glvnd/egl_vendor.d ${FLATPAK_DEST}/glvnd/egl_vendor.d', manifest)
@@ -1848,4 +1871,18 @@ class SpecTests(unittest.TestCase):
         )
         self.assertEqual(r.stderr, '')
         self.assertEqual(r.stdout, '')
+    def test_aurora_cec_packaged_and_required_by_platform_core(self):
+        spec = (ROOT / 'packages/aurora-cec/aurora-cec.spec').read_text()
+        self.assertIn('make install-cec', spec)
+        self.assertIn('python3 -m unittest tests.test_cec', spec)
+        self.assertIn('v4l-utils', spec)
+        self.assertIn('enable aurora-cec-sleep.service', spec)
+        self.assertIn('%systemd_post aurora-cec-sleep.service', spec)
+        self.assertIn('%{_udevrulesdir}/70-aurora-cec.rules', spec)
+        self.assertIn('Patch0: 0001-cec-mixed-adapters.patch', spec)
+        patch = (ROOT / 'packages/aurora-cec/0001-cec-mixed-adapters.patch').read_text()
+        self.assertIn('test_mixed_apple_then_usb_selects_builtin', patch)
+        platform = (ROOT / 'packages/aurora-platform/aurora-platform.spec').read_text()
+        core = platform.split('%package core', 1)[1].split('%description core', 1)[0]
+        self.assertRegex(core, r'(?m)^Requires: .*\baurora-cec\b')
 if __name__ == '__main__': unittest.main()

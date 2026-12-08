@@ -1,7 +1,7 @@
-%global commit a7e71f78d45f919e3e75f720f13320fa1989ff62
+%global commit 868401f4e7e5546c1eb90672a1d4be0d8826b2bb
 Name: aurora-audio
 Version: 4.1
-Release: 23%{?dist}
+Release: 24%{?dist}
 Summary: Aurora Apple Silicon audio profiles
 License: MIT
 URL: https://github.com/aurora-silicon/asahi-audio
@@ -18,10 +18,6 @@ Source8: 0002-legacy-speakers-restore-plan-a-boards.patch
 # lock. The opt-in aurora-audio-legacy-speakers carries them, cut from the
 # same tree, for a user who selects speakersafetyd.
 Patch0: 0001-install-no-speaker-graphs.patch
-# asahi-audio#57 (d99f45c, on main after this pin): the jack switches the
-# default output again on every plug, not only the first one after login, and
-# a stored "off" card profile no longer keeps the jack dead on plug.
-Patch1: 0003-wireplumber-never-restore-a-stored-off-profile.patch
 BuildArch: noarch
 BuildRequires: make python3
 # Fedora Asahi installs carry asahi-audio, which ships the same files.
@@ -100,7 +96,13 @@ grep -q 'event:get_properties () \["node.name"\]' check-root/usr/share/wireplumb
 for f in $(grep -o '/usr/share/asahi-audio/[^"]*' "$wp"); do
     test -s "check-root$f"
 done
-for board in j293 j313 j314 j316 j413 j415 j604 j614 j616 j700 j714; do
+grep -qF 'node.description = "External Headphones"' "$wp"
+grep -qF 'Apple[JK][0-9][0-9][0-9][a-z]?Mic,0' "$wp"
+test -s check-root/usr/share/wireplumber/scripts/device/asahi-headphone-law.lua
+test -s check-root/usr/share/wireplumber/scripts/lib/asahi-headphone-utils.lua
+test -s check-root/usr/share/wireplumber/scripts/default-nodes/aurora-network-sinks.lua
+test -s check-root/usr/share/asahi-audio/j714/headphones.json
+for board in j293 j313 j314 j316 j413 j415 j604 j614 j616 j700 j704 j714; do
     test -s "check-root/usr/share/asahi-audio/$board/mic.json"
 done
 python3 -I %{SOURCE4} --help >/dev/null
@@ -145,6 +147,16 @@ cp -a legacy-speakers/. %{buildroot}/
 %{_datadir}/aurora-audio/
 
 %changelog
+* Wed Dec 09 2026 Ryan Murray <ryan@aurorasilicon.org> - 4.1-24
+- Move to asahi-audio 868401f4: macOS-style External Headphones jack naming
+  (#54), J704/J715 microphone graphs (#55, #35), upstream jack re-plug and
+  off-profile fixes (#57, dropping backport Patch1), letter-suffixed J-code
+  matching (#61), J714 headphone volume curve without board codenames (#49),
+  network sink default handling (#46), and built-in microphone standard card
+  and low-power microphone disable rules (#62).
+- Refresh 0001-install-no-speaker-graphs.patch and
+  0002-legacy-speakers-restore-plan-a-boards.patch against 868401f4 (0 fuzz).
+
 * Mon Dec 07 2026 Ryan Murray <ryan@aurorasilicon.org> - 4.1-23
 - Backport asahi-audio#57 (d99f45c): asahi-jack-switch.lua's node-removed hook
   no longer fails on every unplug, so the headphone jack becomes the default

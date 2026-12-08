@@ -73,3 +73,69 @@ class PayloadValidationTests(unittest.TestCase):
         self.write('glvnd/egl_vendor.d/50_mesa.json', json.dumps({'ICD': {'library_path': 'missing.so'}}))
         with self.assertRaisesRegex(ValueError, 'library_path'):
             validator.validate_payload(self.root, COMMIT)
+
+    def rename_to_aurora(self):
+        # The Mesa rename: libvulkan_aurora.so, aurora_icd + shadow mask, 00-borealis-defaults.
+        (self.root / 'lib/libvulkan_asahi.so').rename(self.root / 'lib/libvulkan_aurora.so')
+        self.write('vulkan/icd.d/asahi_icd.aarch64.json',
+                   json.dumps({'comment': 'Masked by org.freedesktop.Platform.GL.aurora'}) + '\n')
+        self.write('vulkan/icd.d/aurora_icd.aarch64.json', json.dumps(
+            {'ICD': {'library_path': '/usr/lib/aarch64-linux-gnu/GL/aurora/lib/libvulkan_aurora.so'}}))
+        (self.root / 'share/drirc.d/00-hk-defaults.conf').rename(
+            self.root / 'share/drirc.d/00-borealis-defaults.conf')
+
+    def test_renamed_vulkan_payload_is_accepted(self):
+        self.rename_to_aurora()
+        validator.validate_payload(self.root, COMMIT)
+
+    def test_renamed_vulkan_payload_without_shadow_mask_is_rejected(self):
+        self.rename_to_aurora()
+        (self.root / 'vulkan/icd.d/asahi_icd.aarch64.json').unlink()
+        with self.assertRaisesRegex(ValueError, 'shadow mask'):
+            validator.validate_payload(self.root, COMMIT)
+
+    def test_renamed_driver_is_the_one_checked(self):
+        self.rename_to_aurora()
+        self.write('lib/libvulkan_asahi.so', (self.root / 'lib/libvulkan_aurora.so').read_bytes())
+        path = self.root / 'lib/libvulkan_aurora.so'
+        path.write_bytes(path.read_bytes()[:20] + b'Mesa 26.3.0-devel, Borealis')
+        with self.assertRaisesRegex(ValueError, 'driverInfo'):
+            validator.validate_payload(self.root, COMMIT)
+
+    def test_renamed_icd_must_name_a_shipped_library(self):
+        self.rename_to_aurora()
+        (self.root / 'lib/libvulkan_aurora.so').rename(self.root / 'lib/libvulkan_asahi.so')
+        with self.assertRaisesRegex(ValueError, 'library_path'):
+            validator.validate_payload(self.root, COMMIT)
+
+    def test_missing_vulkan_driver_under_either_name_is_rejected(self):
+        (self.root / 'lib/libvulkan_asahi.so').unlink()
+        with self.assertRaisesRegex(ValueError, 'libvulkan_aurora.so or lib/libvulkan_asahi.so'):
+            validator.validate_payload(self.root, COMMIT)
+
+    def test_missing_driver_id_defaults_under_either_name_is_rejected(self):
+        (self.root / 'share/drirc.d/00-hk-defaults.conf').unlink()
+        with self.assertRaisesRegex(ValueError, '00-borealis-defaults.conf or'):
+            validator.validate_payload(self.root, COMMIT)
+
+    def test_validate_repo_rejects_mismatched_branch_icd_names(self):
+        import shutil
+        from unittest.mock import patch
+        repo = self.root.parent / (self.root.name + '-repo')
+        repo.mkdir()
+        self.addCleanup(shutil.rmtree, repo)
+        b25 = repo / '25.08'
+        shutil.copytree(self.root, b25 / 'files')
+        (b25 / 'metadata').write_text('[ExtensionOf]\npriority=10\n')
+        (repo / 'aurora-mesa-commit.25.08').write_text(COMMIT)
+        self.rename_to_aurora()
+        b26 = repo / '26.08'
+        shutil.copytree(self.root, b26 / 'files')
+        (b26 / 'metadata').write_text('[ExtensionOf]\npriority=10\n')
+        (repo / 'aurora-mesa-commit.26.08').write_text(COMMIT)
+        def fake_run(cmd, check=True):
+            ref, tree = cmd[-2], Path(cmd[-1])
+            shutil.copytree(repo / ref.rsplit('/', 1)[1], tree)
+        with patch.object(validator.subprocess, 'run', side_effect=fake_run):
+            with self.assertRaisesRegex(ValueError, 'disagree on the Vulkan ICD name'):
+                validator.validate_repo(repo, COMMIT, ('25.08', '26.08'))

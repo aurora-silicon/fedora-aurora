@@ -20,7 +20,7 @@
 
 Name:          mutter
 Version:       51.1
-Release:       29%{?dist}.aurora
+Release:       30%{?dist}.aurora
 Summary:       Window and compositing manager based on Clutter
 
 # Automatically converted from old format: GPLv2+ - review is highly recommended.
@@ -104,6 +104,9 @@ Patch62:       0062-clutter-stage-Keep-the-GL-viewport-within-the-view-s-framebu
 
 # Aurora: an eGPU behind the SoC's platform PCIe bridge is not integrated, linux#4736
 Patch63:       0063-backends-udev-Don-t-treat-PCI-GPUs-behind-a-platform-bridge-as-integrated.patch
+
+# Aurora: remove unplugged secondary GPUs and release their fds so eGPU unplug/replug works cleanly
+Patch64:       0064-backends-native-remove-unplugged-secondary-GPUs-and-release-their-fds.patch
 
 BuildRequires: cvt
 BuildRequires: desktop-file-utils
@@ -322,6 +325,10 @@ xvfb-run -a meson test -C %{_vpath_builddir} --no-rebuild --print-errorlogs --nu
 %{_libexecdir}/mutter-devkit
 
 %changelog
+* Tue Dec 08 2026 Ryan Murray <ryan@aurorasilicon.org> - 51.1-30.aurora
+- Remove unplugged secondary GPUs from MetaBackend/MetaKms and release their
+  KMS/GBM fds so repeated eGPU hot-unplug/replug cycles work cleanly.
+
 * Mon Dec 07 2026 Ryan Murray <ryan@aurorasilicon.org> - 51.1-29.aurora
 - Do not treat a PCI GPU behind the SoC's platform PCIe controller (an eGPU)
   as the integrated GPU when choosing the primary GPU.

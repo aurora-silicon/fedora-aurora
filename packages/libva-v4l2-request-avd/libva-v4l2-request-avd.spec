@@ -1,12 +1,11 @@
-%global commit 4781759f430c2ee523b9395ce697743793bd78f9
+%global commit bdb86cb5abba9a93e19f2be18f0d92d3bf1773b0
 Name: libva-v4l2-request-avd
 Version: 1.3.r11
-Release: 3%{?dist}.aurora
-Summary: VA-API driver for the AVD V4L2 Request decoder
+Release: 4%{?dist}.aurora
+Summary: VA-API driver for the AVD V4L2 Request decoder and AVE V4L2 M2M encoder
 License: GPL-3.0-or-later
 URL: https://github.com/aurora-silicon/libva-v4l2_request
 Source0: https://codeload.github.com/aurora-silicon/libva-v4l2_request/tar.gz/%{commit}#/%{name}-%{commit}.tar.gz
-Patch0: 0001-offline-test-portability.patch
 ExclusiveArch: aarch64
 BuildRequires: gcc meson ninja-build pkgconf-pkg-config python3 libtsan
 BuildRequires: kernel-headers >= 6.5
@@ -19,10 +18,12 @@ Obsoletes: libva-v4l2-request < %{version}-%{release}
 Conflicts: libva-v4l2-request
 
 %description
-VA-API decode driver for stateless V4L2 Request API devices, pinned to the
-AVD fixes branch of Aurora's fork, aurora-silicon/libva-v4l2_request. The package installs the explicit v4l2_request driver
-and an automatic render-node alias; it does not install firmware, browser
-preferences, environment overrides, or sandbox exceptions.
+VA-API decode and encode driver for stateless V4L2 Request API decoders (AVD)
+and stateful V4L2 M2M encoders (AVE), pinned to the AVD fixes branch of
+Aurora's fork, aurora-silicon/libva-v4l2_request. The package installs the
+explicit v4l2_request driver and an automatic render-node alias; it does not
+install firmware, browser preferences, environment overrides, or sandbox
+exceptions.
 
 %prep
 %autosetup -n libva-v4l2_request-%{commit} -p1
@@ -52,6 +53,13 @@ ln -s v4l2_request_drv_video.so \
 %{_libdir}/dri/aurora_drv_video.so
 
 %changelog
+* Wed Dec 09 2026 Ryan Murray <ryan@aurorasilicon.org> - 1.3.r11-4.aurora
+- Pin aurora-silicon/libva-v4l2_request avd-fixes bdb86cb5: lands
+  VAEntrypointEncSlice H.264/HEVC V4L2 M2M hardware encode, H.264 High 10
+  for libavcodec clients, P010 10-bit surfaces, Chrome/multi-tile AV1,
+  Interchange AX03/AX12 separate-layer export, and offline test portability
+  fixes (libva-v4l2_request#6, #7, #8, #9, #10). Drops carried Patch0.
+
 * Sun Dec 06 2026 Ryan Murray <ryan@aurorasilicon.org> - 1.3.r11-3.aurora
 - Build from aurora-silicon/libva-v4l2_request avd-fixes 4781759f instead of
   omacom 4f60c51f: the fork adds the AV1 10-bit sequence probe for backing
