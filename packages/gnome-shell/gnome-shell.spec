@@ -9,7 +9,7 @@
 
 Name:           gnome-shell
 Version:        50.6
-Release:        1%{?dist}.aurora7
+Release:        1%{?dist}.aurora8
 Summary:        Window management and application launching for GNOME
 
 License:        GPL-2.0-or-later
@@ -278,6 +278,9 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/org.gnome.Shell.Porta
 %{_datadir}/glib-2.0/schemas/*.xml
 
 %changelog
+* Tue Dec 08 2026 Ryan Murray <ryan@aurorasilicon.org> - 50.6-1.aurora8
+- Align capture outline colours with the selected kernel palette.
+
 * Tue Dec 08 2026 Ryan Murray <ryan@aurorasilicon.org> - 50.6-1.aurora7
 - Size the PROLED capture outline using the camera and sensor keep-out drawing.
 
