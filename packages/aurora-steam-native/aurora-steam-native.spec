@@ -5,7 +5,7 @@
 %global lib %{_libexecdir}/aurora-steam-native
 Name: aurora-steam-native
 Version: 0
-Release: 6.git9054e3a%{?dist}
+Release: 7.git9054e3a%{?dist}
 Summary: Valve's native ARM64 Steam client in a 4 KiB page process tree
 License: MIT
 URL: https://github.com/aurora-silicon/aurora-steam-native
@@ -26,8 +26,9 @@ Requires: python3
 # download and ~2 GiB per user on first launch).
 Recommends: aurora-proton
 Requires: python3-gobject gtk4 libadwaita
-# Steam's UI modules link against GTK 2.
+# Steam's UI modules link against GTK 2 and OpenAL (vgui2_s.so -> libopenal.so.1).
 Requires: gtk2
+Requires: openal-soft
 # Valve's runtime carries libibus and lsof for x86 only; the ARM64 client takes
 # them from the host (steamwebhelper links libibus-1.0.so.5, the client runs
 # lsof for its web UI transport).
