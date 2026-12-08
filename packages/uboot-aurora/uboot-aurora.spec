@@ -2,7 +2,7 @@
 %global commit 5c0d5fe1a222edac2ffad2face9c720a443b7c06
 Name: uboot-aurora
 Version: 2026.07
-Release: 16%{?dist}
+Release: 17%{?dist}
 Summary: Aurora U-Boot for Apple Silicon
 License: GPL-2.0-or-later
 URL: https://github.com/aurora-silicon/u-boot
@@ -10,7 +10,7 @@ Source0: uboot-aurora-%{commit}.tar.gz
 ExclusiveArch: aarch64
 Provides: uboot-images-armv8
 Conflicts: uboot-images-armv8
-Requires: update-m1n1 >= 20261107
+Requires: update-aura >= 20261107
 BuildRequires: gcc make bc bison flex dtc python3 python3-pyelftools swig openssl-devel openssl-devel-engine gnutls-devel perl-interpreter
 
 %description
@@ -25,14 +25,22 @@ make O=build-aurora %{?_smp_mflags}
 
 %install
 install -Dm644 build-aurora/u-boot-nodtb.bin %{buildroot}%{_datadir}/uboot/apple_m1/u-boot-nodtb.bin
-install -Dm644 build-aurora/u-boot-nodtb.bin %{buildroot}/usr/lib/asahi-boot/u-boot-nodtb.bin
+install -Dm644 build-aurora/u-boot-nodtb.bin %{buildroot}/usr/lib/aurora-boot/u-boot-nodtb.bin
+# LEGACY-ASAHI(2027-02-28): keep legacy Stage 2 payload path while updaters migrate.
+install -d %{buildroot}/usr/lib/asahi-boot
+ln -s ../aurora-boot/u-boot-nodtb.bin %{buildroot}/usr/lib/asahi-boot/u-boot-nodtb.bin
 
 %files
 %license Licenses/gpl-2.0.txt
 %{_datadir}/uboot/apple_m1/
+/usr/lib/aurora-boot/u-boot-nodtb.bin
 /usr/lib/asahi-boot/u-boot-nodtb.bin
 
 %changelog
+* Wed Dec 09 2026 Ryan Murray <ryan@aurorasilicon.org> - 2026.07-17
+- Install u-boot-nodtb.bin under /usr/lib/aurora-boot/u-boot-nodtb.bin with a
+  legacy symlink at /usr/lib/asahi-boot/u-boot-nodtb.bin
+  (LEGACY-ASAHI(2027-02-28)), and require update-aura instead of update-m1n1.
 * Thu Dec 03 2026 Ryan Murray <ryan@aurorasilicon.org> - 2026.07-16
 - Track U-Boot aurora-wip at 5c0d5fe1 (u-boot#81): non-blocking xHCI
   interrupt IN and clamped overdue EFI timers so GRUB does not stall with
