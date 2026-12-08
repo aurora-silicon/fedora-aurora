@@ -256,7 +256,9 @@ function colourStops(state, length, closed) {
 
     const first = colours[0];
     const last = colours[colours.length - 1];
-    const halfBlend = length * COLOUR_BLEND_WIDTH / 2;
+    // Share the blend length between the colour joins, including the wrap.
+    const joins = Math.max(1, colours.length - (closed ? 0 : 1));
+    const halfBlend = length * COLOUR_BLEND_WIDTH / (2 * joins);
     const join = closed && colours.length > 1 ? mixColour(last, first, 0.5) : null;
     const stops = [{position: 0, colour: join ?? first}];
     if (join)
