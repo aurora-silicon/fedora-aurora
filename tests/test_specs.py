@@ -1871,4 +1871,18 @@ class SpecTests(unittest.TestCase):
         )
         self.assertEqual(r.stderr, '')
         self.assertEqual(r.stdout, '')
+    def test_aurora_cec_packaged_and_required_by_platform_core(self):
+        spec = (ROOT / 'packages/aurora-cec/aurora-cec.spec').read_text()
+        self.assertIn('make install-cec', spec)
+        self.assertIn('python3 -m unittest tests.test_cec', spec)
+        self.assertIn('v4l-utils', spec)
+        self.assertIn('enable aurora-cec-sleep.service', spec)
+        self.assertIn('%systemd_post aurora-cec-sleep.service', spec)
+        self.assertIn('%{_udevrulesdir}/70-aurora-cec.rules', spec)
+        self.assertIn('Patch0: 0001-cec-mixed-adapters.patch', spec)
+        patch = (ROOT / 'packages/aurora-cec/0001-cec-mixed-adapters.patch').read_text()
+        self.assertIn('test_mixed_apple_then_usb_selects_builtin', patch)
+        platform = (ROOT / 'packages/aurora-platform/aurora-platform.spec').read_text()
+        core = platform.split('%package core', 1)[1].split('%description core', 1)[0]
+        self.assertRegex(core, r'(?m)^Requires: .*\baurora-cec\b')
 if __name__ == '__main__': unittest.main()
