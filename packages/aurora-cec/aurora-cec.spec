@@ -7,6 +7,9 @@ Summary: HDMI-CEC TV power, input switch, and volume control for the built-in HD
 License: MIT
 URL: https://github.com/aurora-silicon/aurora-platform
 Source0: aurora-cec-%{commit}.tar.gz
+# Upstream PR aurora-silicon/aurora-platform#64: keep built-in apple-dcp
+# adapter selection working when non-Apple CEC devices are also present.
+Patch0: 0001-cec-mixed-adapters.patch
 BuildArch: noarch
 BuildRequires: make python3 systemd-rpm-macros
 Requires: bash coreutils gawk grep systemd v4l-utils
@@ -21,7 +24,7 @@ Macs without an HDMI port, kernels without the adapter, and USB CEC dongles
 are left untouched.
 
 %prep
-%autosetup -n aurora-platform-%{commit}
+%autosetup -p1 -n aurora-platform-%{commit}
 
 %build
 
