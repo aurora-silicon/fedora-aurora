@@ -1,6 +1,6 @@
 Name: update-aura
 Version: 20261124
-Release: 8%{?dist}.aurora
+Release: 9%{?dist}.aurora
 Summary: Transactional Aurora Stage 2 updates with retained-kernel DTB checks
 License: MIT
 URL: https://github.com/aurora-silicon/fedora-aurora
@@ -163,6 +163,12 @@ AURORA_RPM_TRANSACTION_PID=$PPID %{_sbindir}/update-aura --transaction-begin || 
 %config(noreplace) %{_sysconfdir}/sysconfig/update-m1n1
 
 %changelog
+* Tue Dec 08 2026 DjDeveloperr <hey@djdev.me> - 20261124-9
+- Add --retry to explicitly rearm a spent Stage 2 trial that fell back (for
+  example when a trial boot stopped at the LUKS passphrase prompt), and emit
+  clear unlock-disk and --retry guidance when arming or falling back
+  (aurora-silicon/alarm-aurora#604).
+
 * Tue Dec 08 2026 Ryan Murray <ryan@aurorasilicon.org> - 20261124-8
 - Reload systemd before %%posttrans starts aurora-kernel-install-repair.service.
   systemd's own reload runs after every %%posttrans, so an upgrade started the
