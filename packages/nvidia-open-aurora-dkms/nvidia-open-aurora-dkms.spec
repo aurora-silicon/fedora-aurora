@@ -24,8 +24,9 @@ host page-size clamping in the GPU memory manager, and CONFIG_MM_SUBPAGE
 %autosetup -p1 -n open-gpu-kernel-modules-%{commit}
 
 %build
-%make_build TARGET_ARCH=aarch64 -C src/nvidia
-%make_build TARGET_ARCH=aarch64 -C src/nvidia-modeset
+unset CFLAGS CXXFLAGS LDFLAGS
+make -j%{_smp_build_ncpus} TARGET_ARCH=aarch64 LDFLAGS='' -C src/nvidia
+make -j%{_smp_build_ncpus} TARGET_ARCH=aarch64 LDFLAGS='' -C src/nvidia-modeset
 
 %install
 dkms_dir=%{buildroot}%{_usrsrc}/%{dkms_name}-%{version}
