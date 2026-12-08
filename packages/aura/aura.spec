@@ -6,7 +6,7 @@
 %global monitor_free 1
 Name: aura
 Version: 1.0.0~b20
-Release: 1%{?dist}
+Release: 2%{?dist}
 Summary: Aurora bootloader for Apple Silicon
 License: MIT AND GPL-2.0-only
 URL: https://github.com/aurora-silicon/aura
@@ -15,8 +15,8 @@ ExclusiveArch: aarch64
 BuildRequires: clang llvm lld rust rust-src cargo make python3
 Provides: m1n1 = 1.6.1
 Conflicts: m1n1
-# A Mach-O Mac needs the update-m1n1 that leaves boot.bin alone.
-Requires: update-m1n1 >= 20261107
+# A Mach-O Mac needs the update-aura that leaves boot.bin alone.
+Requires: update-aura >= 20261107
 Requires: aurora-stage2-ctxr-slot uboot-aurora
 %if %{monitor_free}
 Requires: aurora-ctxr-execmem
@@ -54,9 +54,12 @@ make clean
 make %{?_smp_mflags} BUILDSTD=1 RELEASE=1 CHAINLOADING=1 ESP_STAGE2=1 USE_CLANG=1 BUILTIN_LOGO=aurora %{?release_tag:AURA_VERSION_TAG=%{release_tag}}
 
 %install
-install -Dm644 build/aura.bin %{buildroot}%{_libdir}/m1n1/m1n1.bin
-install -Dm644 build/aura.bin %{buildroot}/usr/lib/asahi-boot/m1n1.bin
-# An aura without the monitor: update-m1n1 then stops writing boot.bin on Mach-O Macs.
+install -Dm644 build/aura.bin %{buildroot}/usr/lib/aurora-boot/aura.bin
+# LEGACY-ASAHI(2027-02-28): keep legacy Stage 2 payload paths while updaters migrate.
+install -d %{buildroot}%{_libdir}/m1n1 %{buildroot}/usr/lib/asahi-boot
+ln -s ../../lib/aurora-boot/aura.bin %{buildroot}%{_libdir}/m1n1/m1n1.bin
+ln -s ../aurora-boot/aura.bin %{buildroot}/usr/lib/asahi-boot/m1n1.bin
+# An aura without the monitor: update-aura then stops writing boot.bin on Mach-O Macs.
 %if %{monitor_free}
 install -Dm644 /dev/null %{buildroot}%{_datadir}/aura/monitor-free
 %endif
@@ -74,11 +77,16 @@ install -Dm644 tools/recovery/enroll-stage1.sh %{buildroot}%{_datadir}/aura/tool
 
 %files
 %license LICENSE 3rdparty_licenses/*
+/usr/lib/aurora-boot/aura.bin
 %{_libdir}/m1n1/
 /usr/lib/asahi-boot/m1n1.bin
 %{_datadir}/aura/
 
 %changelog
+* Wed Dec 09 2026 Ryan Murray <ryan@aurorasilicon.org> - 1.0.0~b20-2
+- Install aura.bin under /usr/lib/aurora-boot/aura.bin with legacy symlinks
+  at %{_libdir}/m1n1/m1n1.bin and /usr/lib/asahi-boot/m1n1.bin
+  (LEGACY-ASAHI(2027-02-28)), and require update-aura instead of update-m1n1.
 * Sun Dec 06 2026 Ryan Murray <ryan@aurorasilicon.org> - 1.0.0~b20-1
 - Pin Aura 1.0.0b20 (faaeed17, aura#705 = main 2cac96b1). It brings up
   T8152 boards beyond the M6 Mac mini in Stage 1 (aura#677, J804 installs

@@ -562,6 +562,24 @@ class SpecTests(unittest.TestCase):
         self.assertIn('install -Dm644 ../aurora-stage1/aura-secure-raw.bin '
                       '%{buildroot}%{_datadir}/aura/stage1/aura-secure-raw.bin\n', install)
         self.assertNotIn('nobody.pub', install)
+
+    def test_aura_and_uboot_install_stage2_payloads_under_aurora_boot(self):
+        aura = (ROOT / 'packages' / 'aura' / 'aura.spec').read_text()
+        self.assertIn('Requires: update-aura >= 20261107\n', aura)
+        self.assertNotIn('Requires: update-m1n1', aura)
+        self.assertIn('install -Dm644 build/aura.bin %{buildroot}/usr/lib/aurora-boot/aura.bin\n', aura)
+        self.assertIn('ln -s ../../lib/aurora-boot/aura.bin %{buildroot}%{_libdir}/m1n1/m1n1.bin\n', aura)
+        self.assertIn('ln -s ../aurora-boot/aura.bin %{buildroot}/usr/lib/asahi-boot/m1n1.bin\n', aura)
+        self.assertIn('/usr/lib/aurora-boot/aura.bin\n', aura)
+        for rel in ('packages/uboot-aurora/uboot-aurora.spec', 'packages/uboot-aurora/f45/uboot-aurora.spec'):
+            uboot = (ROOT / rel).read_text()
+            self.assertNotIn('Requires: update-m1n1', uboot, rel)
+            self.assertIn('install -Dm644 build-aurora/u-boot-nodtb.bin '
+                          '%{buildroot}/usr/lib/aurora-boot/u-boot-nodtb.bin\n', uboot, rel)
+            self.assertIn('ln -s ../aurora-boot/u-boot-nodtb.bin '
+                          '%{buildroot}/usr/lib/asahi-boot/u-boot-nodtb.bin\n', uboot, rel)
+            self.assertIn('/usr/lib/aurora-boot/u-boot-nodtb.bin\n', uboot, rel)
+
     def test_fex_guest_mesa_moves_in_lockstep_with_the_host_mesa(self):
         def fields(name):
             text = (ROOT / 'packages' / name / (name + '.spec')).read_text()
