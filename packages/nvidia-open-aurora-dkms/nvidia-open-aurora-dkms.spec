@@ -11,7 +11,7 @@ ExclusiveArch: aarch64
 Source0: nvidia-open-aurora-dkms-%{commit}.tar.gz
 Source1: dkms.conf
 Patch0: 0001-apple-silicon-16k-subpage-ioremap-np.patch
-BuildRequires: gcc make vim-common
+BuildRequires: gcc gcc-c++ make vim-common
 Requires: dkms aurora-nvidia-egpu
 
 %description
