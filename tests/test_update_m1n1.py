@@ -4,6 +4,7 @@ The updater helper runs against a temporary root with valid DTBs and declared
 kernel generations. RPM transaction checks exercise its shell entry point.
 """
 import contextlib
+import fcntl
 import io
 import gzip
 import importlib.util
@@ -850,6 +851,35 @@ class Recipes(unittest.TestCase):
                                env=env, capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertEqual(mounts.read_text().strip(), f'--bind {root / "boot/efi"} {root / "mp"}')
+
+    def test_update_aura_serializes_with_legacy_m1n1_lock(self):
+        script = (ROOT / 'packages/update-aura/update-aura').read_text()
+        start = script.index('mkdir -p /run/lock\n')
+        end = script.index('# A package transaction that removes kernels')
+        lock_block = script[start:end]
+        self.assertIn('exec 9>/run/lock/update-aura.lock', lock_block)
+        self.assertIn('exec 8>/run/lock/update-m1n1.lock', lock_block)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            lock_dir = Path(tmp) / 'run/lock'
+            probe = lock_block.replace('/run/lock', str(lock_dir)) + 'printf "ACQUIRED\\n"\n'
+            r = subprocess.run(['bash', '-euo', 'pipefail', '-c', probe],
+                               capture_output=True, text=True, timeout=5)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(r.stdout.strip(), 'ACQUIRED')
+
+            for held_name in ('update-aura.lock', 'update-m1n1.lock'):
+                with self.subTest(held=held_name):
+                    held_path = lock_dir / held_name
+                    held_path.parent.mkdir(parents=True, exist_ok=True)
+                    with open(held_path, 'wb') as fh:
+                        fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+                        try:
+                            with self.assertRaises(subprocess.TimeoutExpired):
+                                subprocess.run(['bash', '-euo', 'pipefail', '-c', probe],
+                                               capture_output=True, text=True, timeout=0.3)
+                        finally:
+                            fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
 
 
 if __name__ == '__main__':

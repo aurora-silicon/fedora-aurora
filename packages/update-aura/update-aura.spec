@@ -1,6 +1,6 @@
 Name: update-aura
 Version: 20261124
-Release: 10%{?dist}.aurora
+Release: 11%{?dist}.aurora
 Summary: Transactional Aurora Stage 2 updates with retained-kernel DTB checks
 License: MIT
 URL: https://github.com/aurora-silicon/fedora-aurora
@@ -175,6 +175,11 @@ AURORA_RPM_TRANSACTION_PID=$PPID %{_sbindir}/update-aura --transaction-begin || 
 %config(noreplace) %{_sysconfdir}/sysconfig/update-aura
 
 %changelog
+* Wed Dec 09 2026 Ryan Murray <ryan@aurorasilicon.org> - 20261124-11
+- Also hold legacy /run/lock/update-m1n1.lock (fd 8) after
+  /run/lock/update-aura.lock (fd 9) in fixed order so an in-flight
+  pre-upgrade updater cannot overlap during package upgrade.
+
 * Wed Dec 09 2026 Ryan Murray <ryan@aurorasilicon.org> - 20261124-10
 - Prefer /usr/lib/aurora-boot/{aura,u-boot-nodtb}.bin, /etc/aura.conf,
   /etc/sysconfig/update-aura, /run/lock/update-aura.lock, and
