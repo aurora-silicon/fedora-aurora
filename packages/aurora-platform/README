@@ -36,3 +36,11 @@ boot, before aurora-power-modes records its baseline, so Balanced keeps them.
 /dev/accel/accel* (the Neural Engine) belongs to the accel group, mode 0660,
 and the user of the active local session gets an ACL on it
 (70-aurora-accel.rules). Add other users with "usermod -aG accel USER".
+
+On GNOME desktops, aurora-gnome-topbar ships the aurora-topbar@aurorasilicon.org
+extension and enables it by default (60_aurora-topbar.gschema.override) to split
+the top-bar date (left) and time (right) around the panel's real notch or camera
+cutout geometry while staying clear of the capture privacy indicator. Notchless
+displays, cropped (notch-hidden) mode, and external primary monitors keep
+GNOME's centred clock. Users can disable the extension in Extensions or remove
+aurora-gnome-topbar.
