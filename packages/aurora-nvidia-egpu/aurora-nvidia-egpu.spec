@@ -1,4 +1,4 @@
-%global commit cb962a804ba0eec80219593620def20cd5f4a962
+%global commit a7c2fbf1f9c0c75d080a952c6a369b77f78bc8a3
 
 Name: aurora-nvidia-egpu
 Version: 0.1.14
@@ -70,5 +70,5 @@ fi
 
 %changelog
 * Tue Dec 08 2026 DjDeveloperr <hey@djdev.me> - 0.1.14-1
-- Package opt-in aurora-nvidia-egpu integration from aurora-platform cb962a80,
+- Package opt-in aurora-nvidia-egpu integration from aurora-platform a7c2fbf1,
   gating service activation on installed NVIDIA userspace (nvidia_icd.json).
