@@ -269,6 +269,9 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/org.gnome.Shell.Porta
 %{_datadir}/glib-2.0/schemas/*.xml
 
 %changelog
+* Tue Dec 08 2026 Ryan Murray <ryan@aurorasilicon.org> - 50.6-1.aurora11
+- Remove the downstream capture outline and its activity helper.
+
 * Tue Dec 08 2026 Ryan Murray <ryan@aurorasilicon.org> - 50.6-1.aurora10
 - Yield the capture privacy overlay when the kernel owns all capture classes
 
