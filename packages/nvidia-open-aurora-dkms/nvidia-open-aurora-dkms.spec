@@ -1,3 +1,4 @@
+%global debug_package %{nil}
 %global commit f6913565e860631c94879f463d0f3e0a7e7da9e2
 %global dkms_name nvidia-open-aurora
 
