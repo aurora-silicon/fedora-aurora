@@ -1,6 +1,6 @@
-%global commit c147e6f6b276911660291bc34ce33c988243da15
+%global commit 809961f9e7f21cc2006adc28ff84ffb3ccf44ac4
 %global shortcommit %{lua:print(string.sub(rpm.expand("%{commit}"), 1, 12))}
-%global snapdate 20261207
+%global snapdate 20261208
 %global selinuxtype targeted
 %global modulename speakerguardd
 # The crates this package ships; the rig and benchmark crates stay out.
@@ -8,7 +8,7 @@
 
 Name: speakerguardd-v2
 Version: 1.0.0~alpha.2
-Release: 0.71.%{snapdate}git%{shortcommit}%{?dist}
+Release: 0.72.%{snapdate}git%{shortcommit}%{?dist}
 Summary: In-graph speaker protection for Apple Silicon Macs (speakerguardd 1.0)
 # aurora-speaker-tuning is based on aurora-audio-dsp by saku, also MIT.
 License: MIT
@@ -128,7 +128,7 @@ rename_units() {
     sed -e "s@/usr/libexec/speakerguardd/@$lx/@g" -e "s@^ExecStart=/usr/bin/speakerguardd @ExecStart=$lx/speakerguardd @" \
         -e 's@\bspeakerguardd\(-[a-z]\+\)\?\.\(service\|path\)\b@speakerguardd-v2\1.\2@g' "$1"
 }
-for u in speakerguardd.service speakerguardd-provision.service speakerguardd-selfcheck.service speakerguardd-switchtest.service \
+for u in speakerguardd.service speakerguardd-provision.service speakerguardd-mic.service speakerguardd-selfcheck.service speakerguardd-switchtest.service \
          speakerguardd-seat.service speakerguardd-seat.path speakerguardd-session.service speakerguardd-graph.service \
          speakerguardd-sleep.service; do
     rename_units packaging/systemd/$u > ${u/speakerguardd/speakerguardd-v2}
@@ -161,6 +161,14 @@ grep -q "^ExecStart=$lx/speakerguardd-session " speakerguardd-v2-session.service
 grep -qx 'Before=sleep.target' speakerguardd-v2-sleep.service
 grep -qx "ExecStart=$lx/speakerguardd-provision sleep --unit speakerguardd-v2.service" speakerguardd-v2-sleep.service
 grep -qx "ExecStop=$lx/speakerguardd-provision wake --unit speakerguardd-v2.service" speakerguardd-v2-sleep.service
+# The standalone microphone unit (speakerguardd#362) has no speaker gate so
+# built-in microphones and lid-close handling work on Macs whose speakers are held.
+grep -q '^After=.*speakerguardd-v2-provision.service' speakerguardd-v2-mic.service
+grep -qx 'Before=systemd-user-sessions.service' speakerguardd-v2-mic.service
+grep -qx "ExecStart=$lx/speakerguardd-provision mic" speakerguardd-v2-mic.service
+if grep -q '^ExecCondition=' speakerguardd-v2-mic.service; then
+    echo 'speakerguardd-v2-mic.service must not carry a speaker gate' >&2; exit 1
+fi
 # The supervisor and sleep hooks need a qualified board (gate v2); provisioning,
 # the seat follower and the silent self-check run first, in the gate's prepare
 # mode, and produce the records that qualify the board (speakerguardd#96).
@@ -173,7 +181,7 @@ done
 if grep -Eq '^(OnFailure|OnSuccess)=|speakersafetyd|=speakerguardd\.service|/usr/libexec/speakerguardd/' speakerguardd-v2*.service speakerguardd-v2*.path; then
     echo 'A speakerguardd 1.0 unit chains to or names another daemon' >&2; exit 1
 fi
-for u in speakerguardd-v2.service speakerguardd-v2-provision.service speakerguardd-v2-selfcheck.service \
+for u in speakerguardd-v2.service speakerguardd-v2-provision.service speakerguardd-v2-mic.service speakerguardd-v2-selfcheck.service \
          speakerguardd-v2-switchtest.service speakerguardd-v2-seat.service speakerguardd-v2-seat.path speakerguardd-v2-sleep.service; do
     install -Dm644 $u %{buildroot}%{_unitdir}/$u
 done
@@ -188,16 +196,16 @@ printf 'enable speakerguardd-v2-graph.service\nenable speakerguardd-v2-session.s
 install -Dpm644 %{modulename}.pp.bz2 %{buildroot}%{_datadir}/selinux/packages/%{selinuxtype}/%{modulename}.pp.bz2
 
 %post
-%systemd_post speakerguardd-v2.service speakerguardd-v2-provision.service speakerguardd-v2-selfcheck.service speakerguardd-v2-switchtest.service speakerguardd-v2-seat.path speakerguardd-v2-sleep.service
+%systemd_post speakerguardd-v2.service speakerguardd-v2-provision.service speakerguardd-v2-mic.service speakerguardd-v2-selfcheck.service speakerguardd-v2-switchtest.service speakerguardd-v2-seat.path speakerguardd-v2-sleep.service
 %systemd_user_post speakerguardd-v2-graph.service speakerguardd-v2-session.service
 # Say at once which stack this Mac runs.
 %{_libexecdir}/speakerguardd-v2/speakerguardd-gate explain --wait 0 || :
 %preun
-%systemd_preun speakerguardd-v2.service speakerguardd-v2-provision.service speakerguardd-v2-selfcheck.service speakerguardd-v2-switchtest.service speakerguardd-v2-seat.path speakerguardd-v2-sleep.service
+%systemd_preun speakerguardd-v2.service speakerguardd-v2-provision.service speakerguardd-v2-mic.service speakerguardd-v2-selfcheck.service speakerguardd-v2-switchtest.service speakerguardd-v2-seat.path speakerguardd-v2-sleep.service
 %systemd_user_preun speakerguardd-v2-graph.service speakerguardd-v2-session.service
 %postun
 %systemd_postun_with_restart speakerguardd-v2.service
-%systemd_postun speakerguardd-v2-provision.service speakerguardd-v2-selfcheck.service speakerguardd-v2-switchtest.service speakerguardd-v2-seat.path speakerguardd-v2-sleep.service
+%systemd_postun speakerguardd-v2-provision.service speakerguardd-v2-mic.service speakerguardd-v2-selfcheck.service speakerguardd-v2-switchtest.service speakerguardd-v2-seat.path speakerguardd-v2-sleep.service
 
 # The sleep unit is new in the 1.0.0~alpha.1-0.13 snapshot. %%systemd_post
 # applies its preset on a first install only, so an upgrade from an older
@@ -205,6 +213,14 @@ install -Dpm644 %{modulename}.pp.bz2 %{buildroot}%{_datadir}/selinux/packages/%{
 %triggerpostun -- speakerguardd-v2 < 1.0.0~alpha.1-0.13
 if [ -x /usr/bin/systemctl ]; then
     systemctl --no-reload preset speakerguardd-v2-sleep.service >/dev/null 2>&1 || :
+fi
+
+# The ungated microphone unit (speakerguardd#362) is new in 1.0.0~alpha.2-0.72.
+# %%systemd_post applies presets on a first install only, so enable it once on
+# upgrades from older builds while preserving an explicit mask.
+%triggerpostun -- speakerguardd-v2 < 1.0.0~alpha.2-0.72
+if [ -x /usr/bin/systemctl ]; then
+    systemctl --no-reload --preset-mode=enable-only preset speakerguardd-v2-mic.service >/dev/null 2>&1 || :
 fi
 
 %pre selinux
@@ -227,6 +243,7 @@ fi
 %{_datadir}/speakerguardd/
 %{_unitdir}/speakerguardd-v2.service
 %{_unitdir}/speakerguardd-v2-provision.service
+%{_unitdir}/speakerguardd-v2-mic.service
 %{_unitdir}/speakerguardd-v2-selfcheck.service
 %{_unitdir}/speakerguardd-v2-switchtest.service
 %{_unitdir}/speakerguardd-v2-seat.service
@@ -242,6 +259,9 @@ fi
 %ghost %verify(not md5 size mode mtime) %{_sharedstatedir}/selinux/%{selinuxtype}/active/modules/200/%{modulename}
 
 %changelog
+* Tue Dec 08 2026 Ryan Murray <ryan@aurorasilicon.org> - 1.0.0~alpha.2-0.72.20261208git809961f9e7f2
+- Co-pin to speakerguardd main 809961f9: #362 (install and enable ungated speakerguardd-v2-mic.service so built-in microphones and lid-close handling work on Macs whose speakers are held), #366 (pre-seat PipeWire refresh), #364 (aurora naming), #367 (standard Apple<chassis>Mic card discovery and hidden lpai PCM), #368 (per-channel polarity in voicing).
+
 * Mon Dec 07 2026 Ryan Murray <ryan@aurorasilicon.org> - 1.0.0~alpha.2-0.71.20261207gitc147e6f6b276
 - Co-pin to speakerguardd main c147e6f6: #356 (one "<Mac> Speakers" sink, with 7.1.4 spatial audio behind it when the bound blob compiles), #342, #357, #354, #359, #204.
 

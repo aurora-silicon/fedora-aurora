@@ -923,6 +923,13 @@ class SpecTests(unittest.TestCase):
         spec = (ROOT / 'packages/speakerguardd-v2/speakerguardd-v2.spec').read_text()
         self.assertRegex(spec, r'(?m)^Release: 0\.(6[3-9]|[7-9][0-9])\.')
         self.assertIn('install -Dm644 packaging/session/parity.json', spec)
+        # Standalone ungated microphone unit (speakerguardd#362): installed,
+        # preset-enabled, and enabled once on upgrades from older builds.
+        self.assertIn('speakerguardd-mic.service', spec)
+        self.assertIn('%{_unitdir}/speakerguardd-v2-mic.service', spec)
+        self.assertIn('systemctl --no-reload --preset-mode=enable-only preset speakerguardd-v2-mic.service', spec)
+        sgv2_preset = (ROOT / 'packages/speakerguardd-v2/50-speakerguardd-v2.preset').read_text()
+        self.assertRegex(sgv2_preset, r'(?m)^enable speakerguardd-v2-mic\.service$')
         # The speaker graph needs Aurora's PipeWire; Fedora's never provides it.
         self.assertRegex(spec, r'(?m)^Requires: pipewire-speaker-graph >= 2$')
         pw = (ROOT / 'packages/pipewire/pipewire.spec').read_text()
