@@ -20,6 +20,12 @@ class NvidiaEgpuSpecTests(unittest.TestCase):
         self.assertNotIn('aurora-nvidia-egpu', platform_spec)
         self.assertNotIn('nvidia-open-aurora-dkms', platform_spec)
 
+    def test_egpu_runtime_spec_gates_on_nvidia_userspace(self):
+        spec = (ROOT / 'packages/aurora-nvidia-egpu/aurora-nvidia-egpu.spec').read_text()
+        self.assertIn('Suggests: xorg-x11-drv-nvidia-libs', spec)
+        self.assertIn('/usr/share/vulkan/icd.d/nvidia_icd.json', spec)
+        self.assertIn('/etc/vulkan/icd.d/nvidia_icd.json', spec)
+
     def test_dkms_conf_and_apple_silicon_patch_present(self):
         pkg = ROOT / 'packages/nvidia-open-aurora-dkms'
         dkms = (pkg / 'dkms.conf').read_text()
