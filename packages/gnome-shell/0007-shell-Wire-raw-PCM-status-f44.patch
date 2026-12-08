@@ -1,0 +1,93 @@
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -114,6 +114,7 @@
+   'shell-app-usage.h',
+   'shell-blur-effect.h',
+   'shell-camera-monitor.h',
++  'shell-microphone-monitor.h',
+   'shell-edge-drag-gesture.h',
+   'shell-glsl-effect.h',
+   'shell-global.h',
+@@ -165,6 +166,7 @@
+   'shell-app-usage.c',
+   'shell-blur-effect.c',
+   'shell-camera-monitor.c',
++  'shell-microphone-monitor.c',
+   'shell-edge-drag-gesture.c',
+   'shell-global.c',
+   'shell-glsl-effect.c',
+--- a/js/ui/status/volume.js
++++ b/js/ui/status/volume.js
+@@ -3,11 +3,13 @@
+ import GLib from 'gi://GLib';
+ import GObject from 'gi://GObject';
+ import Gvc from 'gi://Gvc';
++import Shell from 'gi://Shell';
+ 
+ import * as Main from '../main.js';
+ import * as PopupMenu from '../popupMenu.js';
+ 
+ import {QuickSlider, SystemIndicator} from '../quickSettings.js';
++import {CaptureStatus} from './captureStatus.js';
+ 
+ const ALLOW_AMPLIFIED_VOLUME_KEY = 'allow-volume-above-100-percent';
+ const UNMUTE_DEFAULT_VOLUME = 0.25;
+@@ -519,33 +521,36 @@
+             this);
+ 
+         this._input = new InputStreamSlider(this._control);
+-        this._input.connect('stream-updated', () => {
+-            const icon = this._input.getIcon();
+-
+-            if (icon)
+-                this._indicator.icon_name = icon;
+-            this._updatePrivacyIndicator();
+-        });
+-
+-        this._input.bind_property('visible',
+-            this._indicator, 'visible',
+-            GObject.BindingFlags.SYNC_CREATE);
++        this._microphoneMonitor = new Shell.MicrophoneMonitor();
++        this._captureStatus = new CaptureStatus(
++            this, this._indicator, () => this._microphoneMonitor.desktop_capture_active);
++        this._input.connect('stream-updated', () => this._syncCaptureIndicator());
++        this._input.connect('notify::visible', () => this._syncCaptureIndicator());
++        this._microphoneMonitor.connectObject('notify::desktop-capture-active',
++            () => this._syncCaptureIndicator(), this);
+ 
+         this.quickSettingsItems.push(this._input);
+ 
+         this._onControlStateChanged();
+-    }
+-
+-    _updatePrivacyIndicator() {
+-        if (!this._input.stream)
+-            return;
+-
+-        // Muted microphone doesn't need privacy indicator (no privacy concern)
+-        const {isMuted} = this._input.stream;
+-        if (isMuted)
++        this._syncCaptureIndicator();
++    }
++
++    _syncCaptureIndicator() {
++        const rawCapture = this._microphoneMonitor.desktop_capture_active;
++        const icon = rawCapture
++            ? 'audio-input-microphone-symbolic'
++            : this._input.getIcon();
++
++        if (icon)
++            this._indicator.icon_name = icon;
++        this._indicator.visible = rawCapture || this._input.visible;
++
++        if (rawCapture || (this._input.stream && !this._input.stream.isMuted))
++            this._indicator.add_style_class_name('privacy-indicator');
++        else
+             this._indicator.remove_style_class_name('privacy-indicator');
+-        else
+-            this._indicator.add_style_class_name('privacy-indicator');
++
++        this._captureStatus.sync();
+     }
+ 
+     _onControlStateChanged() {

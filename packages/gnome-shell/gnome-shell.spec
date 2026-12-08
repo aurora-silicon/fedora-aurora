@@ -9,7 +9,7 @@
 
 Name:           gnome-shell
 Version:        50.6
-Release:        1%{?dist}.aurora11
+Release:        1%{?dist}.aurora12
 Summary:        Window management and application launching for GNOME
 
 License:        GPL-2.0-or-later
@@ -28,6 +28,11 @@ Patch: 0002-screenShield-Keep-greeter-login-dialog-visible-on-deactivate.patch
 Patch: 0003-authPrompt-Do-not-emit-prompted-when-clearing-message.patch
 # Aurora: add V4L2 H.264 hardware encoder pipelines for screen recording
 Patch: 0004-screencastService-Add-V4L2-H.264-hardware-encoder-pi.patch
+
+# Aurora: keep stock indicators for desktop-owned direct capture.
+Patch: 0005-shell-Detect-direct-Apple-ISP-capture.patch
+Patch: 0006-shell-Show-desktop-owned-capture-status.patch
+Patch: 0007-shell-Wire-raw-PCM-status-f44.patch
 
 %define eds_version 3.45.1
 %define gnome_desktop_version 44.0-7
@@ -64,6 +69,7 @@ BuildRequires:  pkgconfig(libsystemd)
 # for screencast recorder functionality
 BuildRequires:  pkgconfig(gstreamer-base-1.0) >= %{gstreamer_version}
 BuildRequires:  pkgconfig(libpipewire-0.3) >= %{pipewire_version}
+BuildRequires:  pkgconfig(gudev-1.0)
 BuildRequires:  pkgconfig(gtk4) >= %{gtk4_version}
 BuildRequires:  gettext >= 0.19.6
 BuildRequires:  python3
@@ -269,6 +275,9 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/org.gnome.Shell.Porta
 %{_datadir}/glib-2.0/schemas/*.xml
 
 %changelog
+* Wed Dec 09 2026 Ryan Murray <ryan@aurorasilicon.org> - 50.6-1.aurora12
+- Show stock camera and microphone status for desktop-owned capture.
+
 * Tue Dec 08 2026 Ryan Murray <ryan@aurorasilicon.org> - 50.6-1.aurora11
 - Remove the downstream capture outline and its activity helper.
 

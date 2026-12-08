@@ -1,0 +1,495 @@
+--- a/meson.build
++++ b/meson.build
+@@ -115,13 +115,13 @@
+   error('Portal helper requires networkmanager support')
+ endif
+ 
++gudev_dep = dependency('gudev-1.0')
++
+ if get_option('camera_monitor')
+   libpipewire_dep = dependency('libpipewire-0.3', version: pipewire_req)
+-  gudev_dep = dependency('gudev-1.0')
+   have_pipewire = true
+ else
+   libpipewire_dep = []
+-  gudev_dep = []
+   have_pipewire = false
+ endif
+ 
+--- a/src/shell-camera-monitor.c
++++ b/src/shell-camera-monitor.c
+@@ -38,6 +38,7 @@
+ enum {
+   PROP_0,
+   PROP_CAMERAS_IN_USE,
++  PROP_APPLE_ISP_ACTIVE,
+   PROP_LAST
+ };
+ 
+@@ -47,6 +48,7 @@
+   GObject parent;
+ 
+   gboolean cameras_in_use;
++  gboolean apple_isp_active;
+ 
+ #ifdef HAVE_PIPEWIRE
+   guint delayed_disable_id;
+@@ -103,7 +105,7 @@
+ }
+ 
+ static gboolean
+-shell_camera_monitor_has_active_camera (ShellCameraMonitor *monitor)
++shell_camera_monitor_has_active_isp (ShellCameraMonitor *monitor)
+ {
+   for (guint i = 0; i < monitor->isp_cameras->len; i++)
+     {
+@@ -113,6 +115,12 @@
+         return TRUE;
+     }
+ 
++  return FALSE;
++}
++
++static gboolean
++shell_camera_monitor_has_running_node (ShellCameraMonitor *monitor)
++{
+   for (guint i = 0; i < monitor->node_list->len; i++)
+     {
+       struct pw_proxy *proxy;
+@@ -130,7 +138,16 @@
+ static void
+ shell_camera_monitor_update_state (ShellCameraMonitor *monitor)
+ {
+-  gboolean new_cameras_in_use = shell_camera_monitor_has_active_camera (monitor);
++  gboolean isp_active = shell_camera_monitor_has_active_isp (monitor);
++  gboolean new_cameras_in_use = isp_active ||
++                                shell_camera_monitor_has_running_node (monitor);
++
++  if (monitor->apple_isp_active != isp_active)
++    {
++      monitor->apple_isp_active = isp_active;
++      g_object_notify_by_pspec (G_OBJECT (monitor),
++                                obj_props[PROP_APPLE_ISP_ACTIVE]);
++    }
+ 
+   if (new_cameras_in_use)
+     g_clear_handle_id (&monitor->delayed_disable_id, g_source_remove);
+@@ -513,6 +530,9 @@
+     case PROP_CAMERAS_IN_USE:
+       g_value_set_boolean (value, monitor->cameras_in_use);
+       break;
++    case PROP_APPLE_ISP_ACTIVE:
++      g_value_set_boolean (value, monitor->apple_isp_active);
++      break;
+     default:
+       G_OBJECT_WARN_INVALID_PROPERTY_ID (object, prop_id, pspec);
+       break;
+@@ -532,6 +552,11 @@
+                           FALSE,
+                           G_PARAM_READABLE | G_PARAM_STATIC_STRINGS);
+ 
++  obj_props[PROP_APPLE_ISP_ACTIVE] =
++    g_param_spec_boolean ("apple-isp-active", NULL, NULL,
++                          FALSE,
++                          G_PARAM_READABLE | G_PARAM_STATIC_STRINGS);
++
+   g_object_class_install_properties (object_class, PROP_LAST, obj_props);
+ }
+ 
+--- /dev/null
++++ b/src/shell-microphone-monitor.c
+@@ -0,0 +1,237 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++#include "config.h"
++#include "shell-microphone-monitor.h"
++
++#include <fcntl.h>
++#include <glib-unix.h>
++#include <gudev/gudev.h>
++#include <unistd.h>
++
++typedef struct
++{
++  ShellMicrophoneMonitor *monitor;
++  int activity_fd;
++  int ownership_fd;
++  guint activity_source;
++  guint ownership_source;
++  gboolean active;
++} CapturePcm;
++
++enum
++{
++  PROP_0,
++  PROP_DESKTOP_CAPTURE_ACTIVE,
++  PROP_LAST
++};
++
++static GParamSpec *props[PROP_LAST];
++
++struct _ShellMicrophoneMonitor
++{
++  GObject parent_instance;
++
++  GPtrArray *pcms;
++  GUdevClient *udev;
++  gboolean desktop_capture_active;
++};
++
++G_DEFINE_TYPE (ShellMicrophoneMonitor, shell_microphone_monitor, G_TYPE_OBJECT)
++
++static int
++input_has_value (int         fd,
++                 const char *value)
++{
++  char buffer[32];
++  ssize_t length = pread (fd, buffer, sizeof buffer - 1, 0);
++
++  if (length < 1)
++    return -1;
++
++  buffer[length] = '\0';
++  return g_str_equal (g_strchomp (buffer), value);
++}
++
++static gboolean
++refresh_pcm (CapturePcm *pcm)
++{
++  /* Read both attributes so either sysfs notification is acknowledged. */
++  int running = input_has_value (pcm->activity_fd, "1");
++  int desktop_owned = input_has_value (pcm->ownership_fd, "none");
++
++  pcm->active = running == 1 && desktop_owned == 1;
++  return running >= 0 && desktop_owned >= 0;
++}
++
++static void
++update_capture_active (ShellMicrophoneMonitor *monitor)
++{
++  gboolean active = FALSE;
++
++  for (guint i = 0; i < monitor->pcms->len; i++)
++    {
++      CapturePcm *pcm = g_ptr_array_index (monitor->pcms, i);
++
++      if (pcm->active)
++        {
++          active = TRUE;
++          break;
++        }
++    }
++
++  if (monitor->desktop_capture_active == active)
++    return;
++
++  monitor->desktop_capture_active = active;
++  g_object_notify_by_pspec (G_OBJECT (monitor), props[PROP_DESKTOP_CAPTURE_ACTIVE]);
++}
++
++static gboolean
++pcm_changed (int          fd,
++             GIOCondition condition,
++             gpointer     data)
++{
++  CapturePcm *pcm = data;
++
++  if ((condition & (G_IO_HUP | G_IO_NVAL)) || !refresh_pcm (pcm))
++    {
++      pcm->active = FALSE;
++      if (fd == pcm->activity_fd)
++        pcm->activity_source = 0;
++      else
++        pcm->ownership_source = 0;
++      g_clear_handle_id (&pcm->activity_source, g_source_remove);
++      g_clear_handle_id (&pcm->ownership_source, g_source_remove);
++      update_capture_active (pcm->monitor);
++      return G_SOURCE_REMOVE;
++    }
++
++  update_capture_active (pcm->monitor);
++  return G_SOURCE_CONTINUE;
++}
++
++static void
++capture_pcm_free (gpointer data)
++{
++  CapturePcm *pcm = data;
++
++  g_clear_handle_id (&pcm->activity_source, g_source_remove);
++  g_clear_handle_id (&pcm->ownership_source, g_source_remove);
++  close (pcm->activity_fd);
++  close (pcm->ownership_fd);
++  g_free (pcm);
++}
++
++static void
++scan_capture_pcms (ShellMicrophoneMonitor *monitor)
++{
++  const char *sound = "/sys/class/sound";
++  g_autoptr (GDir) directory = g_dir_open (sound, 0, NULL);
++  const char *name;
++
++  g_ptr_array_set_size (monitor->pcms, 0);
++
++  while (directory && (name = g_dir_read_name (directory)))
++    {
++      g_autofree char *activity = NULL;
++      g_autofree char *ownership = NULL;
++      CapturePcm *pcm;
++      int activity_fd, ownership_fd;
++
++      if (!g_pattern_match_simple ("pcmC*D*c", name))
++        continue;
++
++      activity = g_build_filename (sound, name, "capture_active", NULL);
++      activity_fd = open (activity, O_RDONLY | O_CLOEXEC);
++      if (activity_fd < 0)
++        continue;
++
++      ownership = g_build_filename (sound, name, "capture_privacy_indicator", NULL);
++      ownership_fd = open (ownership, O_RDONLY | O_CLOEXEC);
++      if (ownership_fd < 0)
++        {
++          close (activity_fd);
++          continue;
++        }
++
++      pcm = g_new0 (CapturePcm, 1);
++      pcm->monitor = monitor;
++      pcm->activity_fd = activity_fd;
++      pcm->ownership_fd = ownership_fd;
++      if (!refresh_pcm (pcm))
++        {
++          capture_pcm_free (pcm);
++          continue;
++        }
++
++      pcm->activity_source = g_unix_fd_add (activity_fd, G_IO_PRI, pcm_changed, pcm);
++      pcm->ownership_source = g_unix_fd_add (ownership_fd, G_IO_PRI, pcm_changed, pcm);
++      g_ptr_array_add (monitor->pcms, pcm);
++    }
++
++  update_capture_active (monitor);
++}
++
++static void
++sound_uevent (GUdevClient *client,
++              const char  *action,
++              GUdevDevice *device,
++              gpointer     data)
++{
++  const char *name = g_udev_device_get_name (device);
++
++  if (name && g_pattern_match_simple ("pcmC*D*c", name) &&
++      (g_str_equal (action, "add") || g_str_equal (action, "remove")))
++    scan_capture_pcms (data);
++}
++
++static void
++shell_microphone_monitor_get_property (GObject    *object,
++                                       guint       id,
++                                       GValue     *value,
++                                       GParamSpec *pspec)
++{
++  ShellMicrophoneMonitor *monitor = SHELL_MICROPHONE_MONITOR (object);
++
++  switch (id)
++    {
++    case PROP_DESKTOP_CAPTURE_ACTIVE:
++      g_value_set_boolean (value, monitor->desktop_capture_active);
++      break;
++    default:
++      G_OBJECT_WARN_INVALID_PROPERTY_ID (object, id, pspec);
++    }
++}
++
++static void
++shell_microphone_monitor_finalize (GObject *object)
++{
++  ShellMicrophoneMonitor *monitor = SHELL_MICROPHONE_MONITOR (object);
++
++  g_clear_object (&monitor->udev);
++  g_clear_pointer (&monitor->pcms, g_ptr_array_unref);
++  G_OBJECT_CLASS (shell_microphone_monitor_parent_class)->finalize (object);
++}
++
++static void
++shell_microphone_monitor_class_init (ShellMicrophoneMonitorClass *klass)
++{
++  GObjectClass *object_class = G_OBJECT_CLASS (klass);
++
++  object_class->get_property = shell_microphone_monitor_get_property;
++  object_class->finalize = shell_microphone_monitor_finalize;
++  props[PROP_DESKTOP_CAPTURE_ACTIVE] =
++    g_param_spec_boolean ("desktop-capture-active", NULL, NULL, FALSE,
++                          G_PARAM_READABLE | G_PARAM_STATIC_STRINGS);
++  g_object_class_install_properties (object_class, PROP_LAST, props);
++}
++
++static void
++shell_microphone_monitor_init (ShellMicrophoneMonitor *monitor)
++{
++  const char *subsystems[] = { "sound", NULL };
++
++  monitor->pcms = g_ptr_array_new_with_free_func (capture_pcm_free);
++  monitor->udev = g_udev_client_new (subsystems);
++  g_signal_connect (monitor->udev, "uevent", G_CALLBACK (sound_uevent), monitor);
++  scan_capture_pcms (monitor);
++}
+--- /dev/null
++++ b/src/shell-microphone-monitor.h
+@@ -0,0 +1,12 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++#pragma once
++
++#include <glib-object.h>
++
++G_BEGIN_DECLS
++
++#define SHELL_TYPE_MICROPHONE_MONITOR (shell_microphone_monitor_get_type ())
++G_DECLARE_FINAL_TYPE (ShellMicrophoneMonitor, shell_microphone_monitor,
++                      SHELL, MICROPHONE_MONITOR, GObject)
++
++G_END_DECLS
+--- a/js/js-resources.gresource.xml
++++ b/js/js-resources.gresource.xml
+@@ -145,6 +145,7 @@
+     <file>ui/status/bluetooth.js</file>
+     <file>ui/status/brightness.js</file>
+     <file>ui/status/camera.js</file>
++    <file>ui/status/captureStatus.js</file>
+     <file>ui/status/darkMode.js</file>
+     <file>ui/status/doNotDisturb.js</file>
+     <file>ui/status/dwellClick.js</file>
+--- a/js/ui/status/camera.js
++++ b/js/ui/status/camera.js
+@@ -2,6 +2,7 @@
+ import Shell from 'gi://Shell';
+ 
+ import {SystemIndicator} from '../quickSettings.js';
++import {CaptureStatus} from './captureStatus.js';
+ 
+ export const Indicator = GObject.registerClass(
+ class Indicator extends SystemIndicator {
+@@ -15,5 +16,12 @@
+         this._cameraMonitor = new Shell.CameraMonitor();
+         this._cameraMonitor.bind_property('cameras-in-use', this._indicator,
+             'visible', GObject.BindingFlags.SYNC_CREATE);
++
++        this._captureStatus = new CaptureStatus(
++            this, this._indicator, () => this._cameraMonitor.apple_isp_active);
++        this._cameraMonitor.connectObject('notify::apple-isp-active',
++            () => this._captureStatus.sync(), this);
++        this._indicator.connect('notify::visible', () => this._captureStatus.sync());
++        this._captureStatus.sync();
+     }
+ });
+--- /dev/null
++++ b/js/ui/status/captureStatus.js
+@@ -0,0 +1,106 @@
++import Clutter from 'gi://Clutter';
++import St from 'gi://St';
++
++import * as Main from '../main.js';
++
++let _overlay;
++let _icons;
++
++function updateOverlay(primary) {
++    if (!_overlay) {
++        _icons = new St.BoxLayout({
++            style_class: 'osd-window',
++            x_align: Clutter.ActorAlign.END,
++            y_align: Clutter.ActorAlign.START,
++            reactive: false,
++            can_focus: false,
++        });
++        _overlay = new St.Widget({
++            layout_manager: new Clutter.BinLayout(),
++            reactive: false,
++            can_focus: false,
++        });
++        _overlay.add_child(_icons);
++        // Keep the stock icons above fullscreen without assigning struts or input.
++        Main.layoutManager.uiGroup.add_child(_overlay);
++    }
++
++    _overlay.set_position(primary.x, primary.y);
++    _overlay.set_size(primary.width, primary.height);
++}
++
++export class CaptureStatus {
++    constructor(owner, icon, usesDesktop) {
++        this._owner = owner;
++        this._icon = icon;
++        this._usesDesktop = usesDesktop;
++        this._monitorManager = global.backend.get_monitor_manager();
++        this._monitorsChanging = false;
++        this._floating = false;
++        icon.show_on_set_parent = false;
++
++        this._monitorManager.connectObject('monitors-changing', () => {
++            this._monitorsChanging = true;
++            this.sync();
++        }, owner);
++        Main.layoutManager.connectObject('monitors-changed', () => {
++            this._monitorsChanging = false;
++            this.sync();
++        }, owner);
++        global.display.connectObject('in-fullscreen-changed', () => this.sync(), owner);
++        owner.connect('destroy', () => {
++            if (!this._floating)
++                return;
++            icon.destroy();
++            this._clearOverlay();
++        });
++    }
++
++    _getExternalFullscreenMonitor() {
++        const primary = Main.layoutManager.primaryMonitor;
++        if (this._monitorsChanging || !primary?.inFullscreen ||
++            !this._usesDesktop() || !this._icon.visible)
++            return null;
++
++        const logical = this._monitorManager.get_logical_monitors() ?? [];
++        const active = monitors => monitors.filter(output => output.is_active());
++        if (logical.some(monitor => active(monitor.get_monitors())
++            .some(output => output.is_builtin())))
++            return null;
++
++        const primaryOutputs = logical.find(monitor => monitor.get_number() === primary.index);
++        return primaryOutputs && active(primaryOutputs.get_monitors()).length
++            ? primary
++            : null;
++    }
++
++    _clearOverlay() {
++        if (_icons.get_n_children() === 0) {
++            _overlay.destroy();
++            _overlay = null;
++            _icons = null;
++        }
++    }
++
++    sync() {
++        const primary = this._getExternalFullscreenMonitor();
++        if (primary) {
++            updateOverlay(primary);
++            if (!this._floating) {
++                this._floating = true;
++                this._reactive = this._icon.reactive;
++                this._icon.reactive = false;
++                this._owner.remove_child(this._icon);
++                _icons.add_child(this._icon);
++                this._owner._syncIndicatorsVisible();
++            }
++        } else if (this._floating) {
++            this._floating = false;
++            _icons.remove_child(this._icon);
++            this._owner.add_child(this._icon);
++            this._icon.reactive = this._reactive;
++            this._clearOverlay();
++            this._owner._syncIndicatorsVisible();
++        }
++    }
++}

@@ -1,0 +1,257 @@
+--- a/src/shell-camera-monitor.c
++++ b/src/shell-camera-monitor.c
+@@ -24,8 +24,12 @@
+ #include "shell-camera-monitor.h"
+ 
+ #ifdef HAVE_PIPEWIRE
++#include <fcntl.h>
++#include <glib-unix.h>
++#include <gudev/gudev.h>
+ #include <pipewire/pipewire.h>
+ #include <spa/utils/result.h>
++#include <unistd.h>
+ #endif
+ 
+ #define RECONNECT_DELAY_MS 5000
+@@ -45,9 +49,11 @@
+   gboolean cameras_in_use;
+ 
+ #ifdef HAVE_PIPEWIRE
++  guint delayed_disable_id;
++  GPtrArray *isp_cameras;
++  GUdevClient *isp_udev;
+   GPtrArray *node_list;
+   guint reconnect_id;
+-  guint delayed_disable_id;
+ 
+   GSource *pipewire_source;
+   struct pw_context *context;
+@@ -61,6 +67,13 @@
+ G_DEFINE_TYPE (ShellCameraMonitor, shell_camera_monitor, G_TYPE_OBJECT);
+ 
+ #ifdef HAVE_PIPEWIRE
++typedef struct {
++  ShellCameraMonitor *monitor;
++  guint watch_id;
++  int fd;
++  gboolean active;
++} IspCamera;
++
+ typedef struct _Node {
+   ShellCameraMonitor *monitor;
+   gboolean running;
+@@ -83,18 +96,24 @@
+ {
+   ShellCameraMonitor *monitor = SHELL_CAMERA_MONITOR (data);
+ 
++  monitor->delayed_disable_id = 0;
+   monitor->cameras_in_use = FALSE;
+   g_object_notify_by_pspec (G_OBJECT (monitor),
+                             obj_props[PROP_CAMERAS_IN_USE]);
+ }
+ 
+-static void
+-shell_camera_monitor_update_state (ShellCameraMonitor *monitor)
+-{
+-  gboolean new_cameras_in_use = FALSE;
+-  int i;
+-
+-  for (i = 0; i < monitor->node_list->len; i++)
++static gboolean
++shell_camera_monitor_has_active_camera (ShellCameraMonitor *monitor)
++{
++  for (guint i = 0; i < monitor->isp_cameras->len; i++)
++    {
++      IspCamera *camera = g_ptr_array_index (monitor->isp_cameras, i);
++
++      if (camera->active)
++        return TRUE;
++    }
++
++  for (guint i = 0; i < monitor->node_list->len; i++)
+     {
+       struct pw_proxy *proxy;
+       Node *node;
+@@ -103,11 +122,15 @@
+       node = pw_proxy_get_user_data (proxy);
+ 
+       if (node->running)
+-        {
+-          new_cameras_in_use = TRUE;
+-          break;
+-        }
+-    }
++        return TRUE;
++    }
++  return FALSE;
++}
++
++static void
++shell_camera_monitor_update_state (ShellCameraMonitor *monitor)
++{
++  gboolean new_cameras_in_use = shell_camera_monitor_has_active_camera (monitor);
+ 
+   if (new_cameras_in_use)
+     g_clear_handle_id (&monitor->delayed_disable_id, g_source_remove);
+@@ -124,6 +147,95 @@
+       monitor->delayed_disable_id =
+         g_timeout_add_once (DISABLE_DELAY_MS, delayed_disable_state, monitor);
+     }
++}
++
++static gboolean
++isp_camera_read (IspCamera *camera)
++{
++  char value;
++
++  if (pread (camera->fd, &value, 1, 0) != 1)
++    return FALSE;
++
++  camera->active = value == '1';
++  return TRUE;
++}
++
++static gboolean
++isp_camera_ready (int          fd,
++                  GIOCondition condition,
++                  gpointer     data)
++{
++  IspCamera *camera = data;
++  gboolean removed = (condition & (G_IO_HUP | G_IO_NVAL)) ||
++                     !isp_camera_read (camera);
++
++  if (removed)
++    {
++      camera->active = FALSE;
++      camera->watch_id = 0;
++    }
++
++  shell_camera_monitor_update_state (camera->monitor);
++  return removed ? G_SOURCE_REMOVE : G_SOURCE_CONTINUE;
++}
++
++static void
++isp_camera_free (gpointer data)
++{
++  IspCamera *camera = data;
++
++  g_clear_handle_id (&camera->watch_id, g_source_remove);
++  close (camera->fd);
++  g_free (camera);
++}
++
++static void
++shell_camera_monitor_scan_isp (ShellCameraMonitor *monitor)
++{
++  const char *driver = "/sys/bus/platform/drivers/apple-isp";
++  g_autoptr (GDir) devices = g_dir_open (driver, 0, NULL);
++  const char *name;
++
++  g_ptr_array_set_size (monitor->isp_cameras, 0);
++  while (devices && (name = g_dir_read_name (devices)))
++    {
++      g_autofree char *path = g_build_filename (driver, name, "capture_active", NULL);
++      int fd = open (path, O_RDONLY | O_CLOEXEC);
++      IspCamera *camera;
++
++      if (fd < 0)
++        continue;
++
++      camera = g_new0 (IspCamera, 1);
++      camera->monitor = monitor;
++      camera->fd = fd;
++      if (!isp_camera_read (camera))
++        {
++          isp_camera_free (camera);
++          continue;
++        }
++
++      camera->watch_id = g_unix_fd_add (fd, G_IO_PRI, isp_camera_ready, camera);
++      g_ptr_array_add (monitor->isp_cameras, camera);
++    }
++
++  shell_camera_monitor_update_state (monitor);
++}
++
++static void
++isp_uevent (GUdevClient *client,
++            const char  *action,
++            GUdevDevice *device,
++            gpointer     data)
++{
++  const char *subsystem = g_udev_device_get_subsystem (device);
++
++  if ((g_strcmp0 (subsystem, "platform") == 0 &&
++       (g_str_equal (action, "bind") || g_str_equal (action, "unbind"))) ||
++      (g_strcmp0 (subsystem, "video4linux") == 0 &&
++       (g_str_equal (action, "add") || g_str_equal (action, "remove"))))
++    shell_camera_monitor_scan_isp (data);
+ }
+ 
+ static void
+@@ -251,12 +363,7 @@
+       ShellCameraMonitor *monitor = SHELL_CAMERA_MONITOR (data);
+ 
+       shell_camera_monitor_disconnect_core (monitor);
+-      if (monitor->cameras_in_use)
+-        {
+-          monitor->cameras_in_use = FALSE;
+-          g_object_notify_by_pspec (G_OBJECT (monitor),
+-                                    obj_props[PROP_CAMERAS_IN_USE]);
+-        }
++      shell_camera_monitor_update_state (monitor);
+ 
+       if (monitor->reconnect_id == 0)
+         monitor->reconnect_id =
+@@ -378,6 +485,10 @@
+ #ifdef HAVE_PIPEWIRE
+   ShellCameraMonitor *monitor = SHELL_CAMERA_MONITOR (object);
+ 
++  g_clear_handle_id (&monitor->delayed_disable_id, g_source_remove);
++  g_clear_object (&monitor->isp_udev);
++  g_clear_pointer (&monitor->isp_cameras, g_ptr_array_unref);
++
+   shell_camera_monitor_disconnect_core (monitor);
+   g_clear_pointer (&monitor->node_list, g_ptr_array_unref);
+   g_clear_pointer (&monitor->context, pw_context_destroy);
+@@ -428,10 +539,16 @@
+ shell_camera_monitor_init (ShellCameraMonitor *monitor)
+ {
+ #ifdef HAVE_PIPEWIRE
++  const char *subsystems[] = { "platform", "video4linux", NULL };
+   struct pw_loop *pipewire_loop;
+ 
+   monitor->node_list =
+     g_ptr_array_new_full (5, (GDestroyNotify) pw_proxy_destroy);
++
++  monitor->isp_cameras = g_ptr_array_new_with_free_func (isp_camera_free);
++  monitor->isp_udev = g_udev_client_new (subsystems);
++  g_signal_connect (monitor->isp_udev, "uevent", G_CALLBACK (isp_uevent), monitor);
++  shell_camera_monitor_scan_isp (monitor);
+ 
+   pw_init (NULL, NULL);
+ 
+--- a/meson.build
++++ b/meson.build
+@@ -124,9 +124,11 @@
+ 
+ if get_option('camera_monitor')
+   libpipewire_dep = dependency('libpipewire-0.3', version: pipewire_req)
++  gudev_dep = dependency('gudev-1.0')
+   have_pipewire = true
+ else
+   libpipewire_dep = []
++  gudev_dep = []
+   have_pipewire = false
+ endif
+ 
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -74,6 +74,7 @@
+   gcr_dep,
+   libsystemd_dep,
+   libpipewire_dep,
++  gudev_dep,
+   pango_dep,
+ ]
+ 
