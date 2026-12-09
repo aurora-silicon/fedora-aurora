@@ -1,4 +1,4 @@
-%global commit cfe9e407875ad98e7257f638e819789843c812b6
+%global commit ed8956b9e02772d5ac00689ff85fdfdaaca36c8f
 %global mesa_libclc_version 22.1.8.3
 %global debug_package %{nil}
 Name: mesa-aurora
@@ -249,7 +249,7 @@ strings "$vulkan_driver" | grep -F "Mesa " | grep -F "(git-$(echo %{commit} | cu
 
 %changelog
 * Wed Dec 09 2026 Ryan Murray <ryan@aurorasilicon.org> - 1:26.3.0-43
-- Track aurora-silicon/mesa aurora-wip at cfe9e4078.
+- Track aurora-silicon/mesa aurora-wip at ed8956b9e (includes mesa#2185 GCC test build fix).
 - Borealis geometry heap slot growth for hi-res passes (mesa#2009, Fallout 4 3456x2234).
 - i686 FEX guest query-copy/push-descriptor/packing fix (mesa#2055).
 - Host alias/compute-pair (#2112), zink default (#2129), NVK Pascal fixes (#2136-#2139), AGX3B compute/LOD hoisting (#2141).
