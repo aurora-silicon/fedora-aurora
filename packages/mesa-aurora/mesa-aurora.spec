@@ -1,9 +1,9 @@
-%global commit 5e5271b3ec23a39b14a337d0555164b0c1a2d8f3
+%global commit 07d1abe6e6c20fc4da69ee42440a9c6ae79febde
 %global mesa_libclc_version 22.1.8.3
 %global debug_package %{nil}
 Name: mesa-aurora
 Version: 26.3.0
-Release: 44%{?dist}.aurora
+Release: 45%{?dist}.aurora
 Summary: Aurora OpenGL, Vulkan and VA-API drivers for Apple Silicon and PCIe eGPUs
 License: MIT
 URL: https://github.com/aurora-silicon/mesa
@@ -246,6 +246,10 @@ strings "$vulkan_driver" | grep -F "Mesa " | grep -F "(git-$(echo %{commit} | cu
 %{_libdir}/libRusticlOpenCL.so
 
 %changelog
+* Wed Dec 09 2026 Aurora Silicon <hey@djdev.me> - 26.3.0-45
+- Track https://github.com/aurora-silicon/mesa aurora-wip at 07d1abe.
+- Upstream head: Merge pull request #2235; includes #2220, #2223, #2225, #2231, #2234, #2235
+
 * Wed Dec 09 2026 Aurora Silicon <hey@djdev.me> - 26.3.0-44
 - Track https://github.com/aurora-silicon/mesa aurora-wip at 5e5271b.
 - Upstream head: Merge pull request #2227 (M5 64-bit task payload atomics); includes #2224 (partitioned subgroup reduce fix) and #2228 (fp32 RTZ ffma fix)
