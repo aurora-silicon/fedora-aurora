@@ -1,8 +1,8 @@
 %global debug_package %{nil}
-%global commit 0eb95ea82e8abf98a58edfde0d1c6ca77e8e27da
+%global commit 89daa88a0401f02d3477b3da08ada9f0dd46a10b
 Name: uboot-aurora
 Version: 2026.07
-Release: 18%{?dist}
+Release: 19%{?dist}
 Summary: Aurora U-Boot for Apple Silicon
 License: GPL-2.0-or-later
 URL: https://github.com/aurora-silicon/u-boot
@@ -10,13 +10,14 @@ Source0: uboot-aurora-%{commit}.tar.gz
 ExclusiveArch: aarch64
 Provides: uboot-images-armv8
 Conflicts: uboot-images-armv8
+Requires: update-aura >= 20261107
 BuildRequires: gcc make bc bison flex dtc python3 python3-pyelftools swig openssl3-devel openssl3-devel-engine gnutls-devel perl-interpreter
 
 %description
 Aurora U-Boot for Apple Silicon. Built from the recorded Aurora source revision.
 
 %prep
-%autosetup -n u-boot-0eb95ea82e8abf98a58edfde0d1c6ca77e8e27da
+%autosetup -n u-boot-89daa88a0401f02d3477b3da08ada9f0dd46a10b
 
 %build
 make O=build-aurora apple_m1_defconfig
@@ -36,6 +37,11 @@ ln -s ../aurora-boot/u-boot-nodtb.bin %{buildroot}/usr/lib/asahi-boot/u-boot-nod
 /usr/lib/asahi-boot/u-boot-nodtb.bin
 
 %changelog
+* Wed Dec 09 2026 Ryan Murray <ryan@aurorasilicon.org> - 2026.07-19
+- Track U-Boot aurora-wip at 89daa88a (u-boot#86, #88): keep room in the OS
+  tree for the Aurora boot record and decompress a zboot kernel only after
+  the image is authenticated.
+- Require update-aura >= 20261107 like the F44 spec.
 * Wed Dec 09 2026 Ryan Murray <ryan@aurorasilicon.org> - 2026.07-18
 - Track U-Boot aurora-wip at 0eb95ea8 (u-boot#51, #82, #83): leave the
   T8142, T6020 and keep-running MTP keyboards to the OS, so Linux does not
