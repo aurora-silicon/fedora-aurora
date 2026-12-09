@@ -1,4 +1,4 @@
-%global commit 809961f9e7f21cc2006adc28ff84ffb3ccf44ac4
+%global commit b89f38e0f7560b984e5103d3433b8f00ff6017be
 %global shortcommit %{lua:print(string.sub(rpm.expand("%{commit}"), 1, 12))}
 %global snapdate 20261208
 %global selinuxtype targeted
@@ -207,20 +207,16 @@ install -Dpm644 %{modulename}.pp.bz2 %{buildroot}%{_datadir}/selinux/packages/%{
 %systemd_postun_with_restart speakerguardd-v2.service
 %systemd_postun speakerguardd-v2-provision.service speakerguardd-v2-mic.service speakerguardd-v2-selfcheck.service speakerguardd-v2-switchtest.service speakerguardd-v2-seat.path speakerguardd-v2-sleep.service
 
-# The sleep unit is new in the 1.0.0~alpha.1-0.13 snapshot. %%systemd_post
-# applies its preset on a first install only, so an upgrade from an older
-# build applies it once here (later upgrades keep the admin's choice).
-%triggerpostun -- speakerguardd-v2 < 1.0.0~alpha.1-0.13
-if [ -x /usr/bin/systemctl ]; then
-    systemctl --no-reload preset speakerguardd-v2-sleep.service >/dev/null 2>&1 || :
-fi
-
-# The ungated microphone unit (speakerguardd#362) is new in 1.0.0~alpha.2-0.72.
-# %%systemd_post applies presets on a first install only, so enable it once on
-# upgrades from older builds while preserving an explicit mask.
+# The sleep unit was added in 1.0.0~alpha.1-0.13 and the ungated microphone
+# unit (speakerguardd#362) is new in 1.0.0~alpha.2-0.72. %%systemd_post
+# applies presets on a first install only, and rpm allows only one
+# %%triggerpostun per triggering package, so combine both into a single
+# enable-only preset trigger on upgrades from older builds (preserving an
+# explicit mask; upgrades from 0.13 through 0.71 re-apply one idempotent,
+# enable-only sleep preset).
 %triggerpostun -- speakerguardd-v2 < 1.0.0~alpha.2-0.72
 if [ -x /usr/bin/systemctl ]; then
-    systemctl --no-reload --preset-mode=enable-only preset speakerguardd-v2-mic.service >/dev/null 2>&1 || :
+    systemctl --no-reload --preset-mode=enable-only preset speakerguardd-v2-sleep.service speakerguardd-v2-mic.service >/dev/null 2>&1 || :
 fi
 
 %pre selinux
@@ -259,8 +255,8 @@ fi
 %ghost %verify(not md5 size mode mtime) %{_sharedstatedir}/selinux/%{selinuxtype}/active/modules/200/%{modulename}
 
 %changelog
-* Tue Dec 08 2026 Ryan Murray <ryan@aurorasilicon.org> - 1.0.0~alpha.2-0.72.20261208git809961f9e7f2
-- Co-pin to speakerguardd main 809961f9: #362 (install and enable ungated speakerguardd-v2-mic.service so built-in microphones and lid-close handling work on Macs whose speakers are held), #366 (pre-seat PipeWire refresh), #364 (aurora naming), #367 (standard Apple<chassis>Mic card discovery and hidden lpai PCM), #368 (per-channel polarity in voicing).
+* Tue Dec 08 2026 Ryan Murray <ryan@aurorasilicon.org> - 1.0.0~alpha.2-0.72.20261208gitb89f38e0f756
+- Co-pin to speakerguardd main b89f38e0: #362 (install and enable ungated speakerguardd-v2-mic.service so built-in microphones and lid-close handling work on Macs whose speakers are held), #366 (pre-seat PipeWire refresh), #364 (aurora naming), #367 (standard Apple<chassis>Mic card discovery and hidden lpai PCM), #368 (per-channel polarity in voicing), #369 (tolerate pre-seat ALSA EACCES and reset failed helper), #373 (close speaker card control on card removal).
 
 * Mon Dec 07 2026 Ryan Murray <ryan@aurorasilicon.org> - 1.0.0~alpha.2-0.71.20261207gitc147e6f6b276
 - Co-pin to speakerguardd main c147e6f6: #356 (one "<Mac> Speakers" sink, with 7.1.4 spatial audio behind it when the bound blob compiles), #342, #357, #354, #359, #204.
