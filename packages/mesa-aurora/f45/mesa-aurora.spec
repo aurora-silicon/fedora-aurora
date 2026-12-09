@@ -1,10 +1,10 @@
-%global commit ed8956b9e02772d5ac00689ff85fdfdaaca36c8f
+%global commit 5e5271b3ec23a39b14a337d0555164b0c1a2d8f3
 %global mesa_libclc_version 22.1.8.3
 %global debug_package %{nil}
 Name: mesa-aurora
 Epoch: 1
 Version: 26.3.0
-Release: 43%{?dist}.aurora
+Release: 44%{?dist}.aurora
 Summary: Aurora OpenGL, Vulkan and VA-API drivers for Apple Silicon and PCIe eGPUs
 License: MIT
 URL: https://github.com/aurora-silicon/mesa
@@ -248,6 +248,10 @@ strings "$vulkan_driver" | grep -F "Mesa " | grep -F "(git-$(echo %{commit} | cu
 %{_libdir}/libRusticlOpenCL.so
 
 %changelog
+* Wed Dec 09 2026 Aurora Silicon <hey@djdev.me> - 1:26.3.0-44
+- Track https://github.com/aurora-silicon/mesa aurora-wip at 5e5271b.
+- Upstream head: Merge pull request #2227 (M5 64-bit task payload atomics); includes #2224 (partitioned subgroup reduce fix) and #2228 (fp32 RTZ ffma fix)
+
 * Wed Dec 09 2026 Ryan Murray <ryan@aurorasilicon.org> - 1:26.3.0-43
 - Track aurora-silicon/mesa aurora-wip at ed8956b9e (includes mesa#2185 GCC test build fix).
 - Borealis geometry heap slot growth for hi-res passes (mesa#2009, Fallout 4 3456x2234).
