@@ -1,8 +1,8 @@
 %global debug_package %{nil}
-%global commit 5c0d5fe1a222edac2ffad2face9c720a443b7c06
+%global commit 0eb95ea82e8abf98a58edfde0d1c6ca77e8e27da
 Name: uboot-aurora
 Version: 2026.07
-Release: 17%{?dist}
+Release: 18%{?dist}
 Summary: Aurora U-Boot for Apple Silicon
 License: GPL-2.0-or-later
 URL: https://github.com/aurora-silicon/u-boot
@@ -17,7 +17,7 @@ BuildRequires: gcc make bc bison flex dtc python3 python3-pyelftools swig openss
 Aurora U-Boot for Apple Silicon. Built from the recorded Aurora source revision.
 
 %prep
-%autosetup -n u-boot-5c0d5fe1a222edac2ffad2face9c720a443b7c06
+%autosetup -n u-boot-0eb95ea82e8abf98a58edfde0d1c6ca77e8e27da
 
 %build
 make O=build-aurora apple_m1_defconfig
@@ -37,6 +37,15 @@ ln -s ../aurora-boot/u-boot-nodtb.bin %{buildroot}/usr/lib/asahi-boot/u-boot-nod
 /usr/lib/asahi-boot/u-boot-nodtb.bin
 
 %changelog
+* Wed Dec 09 2026 Ryan Murray <ryan@aurorasilicon.org> - 2026.07-18
+- Track U-Boot aurora-wip at 0eb95ea8 (u-boot#51, #82, #83): leave the
+  T8142, T6020 and keep-running MTP keyboards to the OS, so Linux does not
+  start the MTP a second time. Fixes the built-in keyboard and trackpad on
+  the J704 MacBook Pro 14 (M5). Matches alarm-aurora#540.
+- On T8142, T6020 and keep-running MTP Macs, U-Boot no longer drives the
+  built-in keyboard, so it cannot be used at the U-Boot prompt or in the
+  GRUB menu (use a USB keyboard to pick another entry); the default entry
+  still boots on timeout.
 * Wed Dec 09 2026 Ryan Murray <ryan@aurorasilicon.org> - 2026.07-17
 - Install u-boot-nodtb.bin under /usr/lib/aurora-boot/u-boot-nodtb.bin with a
   legacy symlink at /usr/lib/asahi-boot/u-boot-nodtb.bin
