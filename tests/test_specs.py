@@ -944,7 +944,8 @@ class SpecTests(unittest.TestCase):
         sgv2_preset = (ROOT / 'packages/speakerguardd-v2/50-speakerguardd-v2.preset').read_text()
         self.assertRegex(sgv2_preset, r'(?m)^enable speakerguardd-v2-mic\.service$')
         # The speaker graph needs Aurora's PipeWire; Fedora's never provides it.
-        self.assertRegex(spec, r'(?m)^Requires: pipewire-speaker-graph >= 2$')
+        # Graph 3 (filter-graph soft-mute = false) carries speakerguardd#375's mute fade.
+        self.assertRegex(spec, r'(?m)^Requires: pipewire-speaker-graph >= 3$')
         pw = (ROOT / 'packages/pipewire/pipewire.spec').read_text()
         libs = pw.split('%package libs', 1)[1].split('%description libs', 1)[0]
         self.assertRegex(libs, r'(?m)^Provides:\s+pipewire-speaker-graph = 3$')
