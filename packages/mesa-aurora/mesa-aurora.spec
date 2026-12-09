@@ -1,9 +1,9 @@
-%global commit 73256d5c5e0b4b68b30fd657dd789994744019ec
+%global commit ed8956b9e02772d5ac00689ff85fdfdaaca36c8f
 %global mesa_libclc_version 22.1.8.3
 %global debug_package %{nil}
 Name: mesa-aurora
 Version: 26.3.0
-Release: 42%{?dist}.aurora
+Release: 43%{?dist}.aurora
 Summary: Aurora OpenGL, Vulkan and VA-API drivers for Apple Silicon and PCIe eGPUs
 License: MIT
 URL: https://github.com/aurora-silicon/mesa
@@ -246,6 +246,12 @@ strings "$vulkan_driver" | grep -F "Mesa " | grep -F "(git-$(echo %{commit} | cu
 %{_libdir}/libRusticlOpenCL.so
 
 %changelog
+* Wed Dec 09 2026 Ryan Murray <ryan@aurorasilicon.org> - 26.3.0-43
+- Track aurora-silicon/mesa aurora-wip at ed8956b9e (includes mesa#2185 GCC test build fix).
+- Borealis geometry heap slot growth for hi-res passes (mesa#2009, Fallout 4 3456x2234).
+- i686 FEX guest query-copy/push-descriptor/packing fix (mesa#2055).
+- Host alias/compute-pair (#2112), zink default (#2129), NVK Pascal fixes (#2136-#2139), AGX3B compute/LOD hoisting (#2141).
+
 * Tue Dec 08 2026 Ryan Murray <ryan@aurorasilicon.org> - 26.3.0-42
 - Accept the Vulkan driver under Mesa's new names (libvulkan_aurora.so,
   aurora_icd.aarch64.json) or the asahi names, the new name first, and check
