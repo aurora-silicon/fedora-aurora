@@ -269,6 +269,10 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/org.gnome.Shell.Porta
 %{_datadir}/glib-2.0/schemas/*.xml
 
 %changelog
+* Thu Dec 10 2026 Ryan Murray <ryan@aurorasilicon.org> - 51.1-1.aurora11
+- Remove the downstream capture privacy outline and the aurora-capture-state helper;
+  the kernel draws the capture indicator (linux#5295) and the stock icons remain.
+
 * Tue Dec 08 2026 Ryan Murray <ryan@aurorasilicon.org> - 51.1-1.aurora10
 - Yield the capture privacy overlay when the kernel owns all capture classes
 
