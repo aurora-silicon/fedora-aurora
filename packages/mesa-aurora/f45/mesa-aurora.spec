@@ -1,10 +1,10 @@
-%global commit 07d1abe6e6c20fc4da69ee42440a9c6ae79febde
+%global commit e186063e44a8d8191fdb74af5631d13b198a65c2
 %global mesa_libclc_version 22.1.8.3
 %global debug_package %{nil}
 Name: mesa-aurora
 Epoch: 1
 Version: 26.3.0
-Release: 45%{?dist}.aurora
+Release: 46%{?dist}.aurora
 Summary: Aurora OpenGL, Vulkan and VA-API drivers for Apple Silicon and PCIe eGPUs
 License: MIT
 URL: https://github.com/aurora-silicon/mesa
@@ -248,6 +248,10 @@ strings "$vulkan_driver" | grep -F "Mesa " | grep -F "(git-$(echo %{commit} | cu
 %{_libdir}/libRusticlOpenCL.so
 
 %changelog
+* Thu Dec 10 2026 Aurora Silicon <hey@djdev.me> - 1:26.3.0-46
+- Track https://github.com/aurora-silicon/mesa aurora-wip at e186063.
+- Upstream head: Merge pull request #2299; includes #1581, #2237, #2238, #2239, #2240, #2244, #2247, #2249, #2251, #2254, #2255, #2272, #2298, #2299 and the G13G/G17G/G18G feature enables #2259-#2291
+
 * Wed Dec 09 2026 Aurora Silicon <hey@djdev.me> - 1:26.3.0-45
 - Track https://github.com/aurora-silicon/mesa aurora-wip at 07d1abe.
 - Upstream head: Merge pull request #2235; includes #2220, #2223, #2225, #2231, #2234, #2235
