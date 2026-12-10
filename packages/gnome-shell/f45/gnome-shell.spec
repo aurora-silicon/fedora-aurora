@@ -23,7 +23,7 @@
 
 Name:           gnome-shell
 Version:        51.1
-Release:        1%{?dist}.aurora11
+Release:        1%{?dist}.aurora12
 Summary:        Window management and application launching for GNOME
 
 License:        GPL-2.0-or-later
@@ -43,6 +43,9 @@ Patch: 0002-screenShield-Keep-greeter-login-dialog-visible-on-deactivate.patch
 Patch: 0003-authPrompt-Do-not-emit-prompted-when-clearing-message.patch
 # Aurora: add V4L2 H.264 hardware encoder pipelines for screen recording
 Patch: 0004-screencastService-Add-V4L2-H.264-hardware-encoder-pi.patch
+# Aurora: hide the top bar capture icons where the kernel shows its own
+# indicator on the built-in panel (capture_privacy_indicator = kernel)
+Patch: 0005-status-Leave-capture-icons-to-the-kernel-s-indicator.patch
 
 BuildRequires:  pkgconfig(bash-completion)
 BuildRequires:  gcc
@@ -269,6 +272,11 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/org.gnome.Shell.Porta
 %{_datadir}/glib-2.0/schemas/*.xml
 
 %changelog
+* Thu Dec 10 2026 Ryan Murray <ryan@aurorasilicon.org> - 51.1-1.aurora12
+- Hide the top bar camera or microphone icon while every running capture of
+  that kind is covered by the kernel indicator and the top bar is on the lit
+  built-in panel alone; keep the stock icons everywhere else.
+
 * Thu Dec 10 2026 Ryan Murray <ryan@aurorasilicon.org> - 51.1-1.aurora11
 - Remove the downstream capture privacy outline and the aurora-capture-state helper;
   the kernel draws the capture indicator (linux#5295) and the stock icons remain.
