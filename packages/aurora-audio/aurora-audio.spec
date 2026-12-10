@@ -1,7 +1,7 @@
-%global commit 868401f4e7e5546c1eb90672a1d4be0d8826b2bb
+%global commit ceff5a28cf922711231a99235f177373a73cee42
 Name: aurora-audio
 Version: 4.1
-Release: 24%{?dist}
+Release: 25%{?dist}
 Summary: Aurora Apple Silicon audio profiles
 License: MIT
 URL: https://github.com/aurora-silicon/asahi-audio
@@ -147,6 +147,12 @@ cp -a legacy-speakers/. %{buildroot}/
 %{_datadir}/aurora-audio/
 
 %changelog
+* Thu Dec 10 2026 Ryan Murray <ryan@aurorasilicon.org> - 4.1-25
+- Move to asahi-audio ceff5a28: keep ALSA S/PDIF capture nodes at priority
+  1500, below the built-in microphone filters (2005) and headset microphones,
+  so a dock's unconnected S/PDIF input no longer becomes the default input
+  (asahi-audio#63, speakerguardd#381).
+
 * Wed Dec 09 2026 Ryan Murray <ryan@aurorasilicon.org> - 4.1-24
 - Move to asahi-audio 868401f4: macOS-style External Headphones jack naming
   (#54), J704/J715 microphone graphs (#55, #35), upstream jack re-plug and
