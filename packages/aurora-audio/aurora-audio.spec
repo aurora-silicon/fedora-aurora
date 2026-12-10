@@ -1,7 +1,7 @@
-%global commit ceff5a28cf922711231a99235f177373a73cee42
+%global commit d5b3dcdbc25aa2aef29f973ba2c57bc3d1264f2d
 Name: aurora-audio
 Version: 4.1
-Release: 25%{?dist}
+Release: 26%{?dist}
 Summary: Aurora Apple Silicon audio profiles
 License: MIT
 URL: https://github.com/aurora-silicon/asahi-audio
@@ -147,6 +147,11 @@ cp -a legacy-speakers/. %{buildroot}/
 %{_datadir}/aurora-audio/
 
 %changelog
+* Fri Dec 11 2026 Ryan Murray <ryan@aurorasilicon.org> - 4.1-26
+- Move to asahi-audio d5b3dcdb: S/PDIF outputs stay below the built-in
+  speakers, so a dock no longer takes the default output before one is
+  chosen (asahi-audio#64).
+
 * Thu Dec 10 2026 Ryan Murray <ryan@aurorasilicon.org> - 4.1-25
 - Move to asahi-audio ceff5a28: keep ALSA S/PDIF capture nodes at priority
   1500, below the built-in microphone filters (2005) and headset microphones,

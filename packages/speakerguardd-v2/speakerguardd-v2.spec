@@ -1,6 +1,6 @@
-%global commit e86879fb40900633495ef8fa48bf4e247b73c2ae
+%global commit b9a33b4ca07fc2826ba737204ab1c40de4399ef9
 %global shortcommit %{lua:print(string.sub(rpm.expand("%{commit}"), 1, 12))}
-%global snapdate 20261209
+%global snapdate 20261211
 %global selinuxtype targeted
 %global modulename speakerguardd
 # The crates this package ships; the rig and benchmark crates stay out.
@@ -8,7 +8,7 @@
 
 Name: speakerguardd-v2
 Version: 1.0.0~alpha.2
-Release: 0.73.%{snapdate}git%{shortcommit}%{?dist}
+Release: 0.75.%{snapdate}git%{shortcommit}%{?dist}
 Summary: In-graph speaker protection for Apple Silicon Macs (speakerguardd 1.0)
 # aurora-speaker-tuning is based on aurora-audio-dsp by saku, also MIT.
 License: MIT
@@ -256,6 +256,9 @@ fi
 %ghost %verify(not md5 size mode mtime) %{_sharedstatedir}/selinux/%{selinuxtype}/active/modules/200/%{modulename}
 
 %changelog
+* Fri Dec 11 2026 Ryan Murray <ryan@aurorasilicon.org> - 1.0.0~alpha.2-0.75.20261211gitb9a33b4ca07f
+- Co-pin to speakerguardd main b9a33b4c: #374 (the first boot's upgrade without network), #384 (the microphone's lid watch follows the card after it comes back), #382 (speakers at the login screen, handed to the login and back; a speaker sink with no saved volume starts at 40 percent), #385 (a move during provisioning keeps the right user).
+
 * Wed Dec 09 2026 Ryan Murray <ryan@aurorasilicon.org> - 1.0.0~alpha.2-0.73.20261209gite86879fb4090
 - Co-pin to speakerguardd main e86879fb: #376 (LSM2 thermal and model banks indexed by ChTuning, parity.json carried), #377 (AID49 playback rows: the K114s, MacBook Pro 14-inch M5 Pro OLED, gets v2 speakers by default), #375 (a mute or zero volume fades instead of cutting the output; voicing:volume carries the mute), CI-only #378.
 - Require pipewire-speaker-graph >= 3: #375 sets the filter graph's soft-mute to false, which needs Aurora's PipeWire 1.6.11-1.aurora5 (Patch1015); with an older PipeWire the graph would still zero its input on mute and ring the voicing filters.
