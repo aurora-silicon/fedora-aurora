@@ -7,7 +7,7 @@ track the same merged content using each distribution's existing version scheme.
 | --- | --- | --- | --- | --- |
 | aurora-sep | 1-14 | 1-14 | 1.14 | Vendored integration from linux `7cc30f35ecea3e90ceedd44babbde128c1d487a6`, with the already merged Touch ID setup adaptations |
 | aurora-audio / asahi-audio | 4.1-7 | 4.1.aurora2-7 | 4.1-aurora7 | asahi-audio `d957fabbacbe7dd67b39f052b2ff21edea7ee038` |
-| speakerguardd-v2 (the only speaker stack since 2026-11-28; see below) | 1.0.0~alpha.2-0.73.20261209gite86879fb4090 | 1.0.0alpha.2-23 | 1.0.0-alpha.2 | speakerguardd main `e86879fb40900633495ef8fa48bf4e247b73c2ae` |
+| speakerguardd-v2 (the only speaker stack since 2026-11-28; see below) | 1.0.0~alpha.2-0.74.20261210gitc6c7ee623515 | 1.0.0alpha.2-24 | 1.0.0-alpha.2 | speakerguardd main `c6c7ee623515075808da34c918f7fa9081a75973` |
 
 Arch retains `4.1.aurora2` so this remains an upgrade from `4.1.aurora2-4`.
 Nix keeps the upstream audio version in sources.json and adds the Fedora
