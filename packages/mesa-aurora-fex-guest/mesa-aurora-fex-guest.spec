@@ -10,9 +10,9 @@
 #            --define 'host_release 0.12.aurora.borealis.<12-hex>%%{?dist}' ...
 # Both lines provide mesa-dri-drivers and mesa-vulkan-drivers at their own
 # version-release, which is what this package requires.
-%{!?commit:%global commit 07d1abe6e6c20fc4da69ee42440a9c6ae79febde}
+%{!?commit:%global commit e186063e44a8d8191fdb74af5631d13b198a65c2}
 %{!?host_version:%global host_version 26.3.0}
-%{!?host_release:%global host_release 45%{?dist}.aurora}
+%{!?host_release:%global host_release 46%{?dist}.aurora}
 %global debug_package %{nil}
 # Fedora's x86_64 build flags carry -m64 and would turn the i686 build into a
 # second x86_64 one; meson's release buildtype sets the optimisation instead.
@@ -212,6 +212,9 @@ fi
 %{_presetdir}/80-aurora-fex-mesa.preset
 
 %changelog
+* Thu Dec 10 2026 Aurora Silicon <hey@djdev.me> - 26.3.0-46
+- Move with mesa-aurora 26.3.0-46 (aurora-wip e186063e4).
+
 * Wed Dec 09 2026 Aurora Silicon <hey@djdev.me> - 26.3.0-45
 - Move with mesa-aurora 26.3.0-45 (aurora-wip 07d1abe6e); 26.3.0-44 moved with aurora-wip 5e5271b3e.
 
