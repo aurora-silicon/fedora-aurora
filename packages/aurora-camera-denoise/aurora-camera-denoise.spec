@@ -1,7 +1,7 @@
-%global commit 7dbd80373c72d74871818c62734049896e57cafa
+%global commit 13b0c7c6e83fcefbe28d113b500c5eaf1045ae98
 Name: aurora-camera-denoise
 Version: 0.1.0
-Release: 14%{?dist}
+Release: 15%{?dist}
 Summary: Noise filter for the built-in camera on Apple silicon
 License: MIT
 URL: https://github.com/aurora-silicon/camera-denoise
@@ -85,6 +85,10 @@ install -Dm644 %{SOURCE1} %{buildroot}%{_userpresetdir}/80-aurora-camera-denoise
 %{_datadir}/aurora-camera-denoise/framing/
 
 %changelog
+* Fri Dec 11 2026 Ryan Murray <ryan@aurorasilicon.org> - 0.1.0-15
+- Update to 13b0c7c6 so each denoise output identifies its source device
+  path (camera-denoise#29).
+
 * Mon Dec 07 2026 Ryan Murray <ryan@aurorasilicon.org> - 0.1.0-14
 - Update to 7dbd8037: Center Stage face framing (camera-denoise#25), shipped
   as the new aurora-camera-denoise-framing subpackage (OpenCV YuNet detector,
