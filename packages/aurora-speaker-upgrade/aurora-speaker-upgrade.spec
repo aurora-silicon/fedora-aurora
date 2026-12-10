@@ -1,10 +1,10 @@
-%global commit b89f38e0f7560b984e5103d3433b8f00ff6017be
+%global commit e86879fb40900633495ef8fa48bf4e247b73c2ae
 %global shortcommit %{lua:print(string.sub(rpm.expand("%{commit}"), 1, 12))}
-%global snapdate 20261208
+%global snapdate 20261209
 
 Name: aurora-speaker-upgrade
 Version: 0.1
-Release: 0.38.%{snapdate}git%{shortcommit}%{?dist}
+Release: 0.39.%{snapdate}git%{shortcommit}%{?dist}
 Summary: Move the speakers to speakerguardd v2 with this Mac's own tuning
 # The vendored installer collector (asahi_firmware) and the AEA range port
 # (from macos-firmware-extract) are MIT as well.
@@ -69,6 +69,9 @@ systemctl --no-reload --preset-mode=enable-only preset aurora-speaker-upgrade.se
 %{_presetdir}/50-aurora-speaker-upgrade.preset
 
 %changelog
+* Wed Dec 09 2026 Ryan Murray <ryan@aurorasilicon.org> - 0.1-0.39.20261209gite86879fb4090
+- Co-pin to speakerguardd main e86879fb alongside speakerguardd-v2: #376, #377 (the K114s AID49 speakers switch to v2 on the boot migration: playback rows on record), #375, CI-only #378.
+
 * Tue Dec 08 2026 Ryan Murray <ryan@aurorasilicon.org> - 0.1-0.38.20261208gitb89f38e0f756
 - Co-pin to speakerguardd main b89f38e0 alongside speakerguardd-v2: #362 (ungated mic provisioning unit), #366 (pre-seat PipeWire refresh), #364 (aurora naming), #367 (standard Apple<chassis>Mic card discovery and hidden lpai PCM), #368 (per-channel polarity in voicing), #369 (pre-seat ALSA EACCES tolerance), #373 (close speaker card control on card removal).
 

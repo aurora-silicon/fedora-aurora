@@ -1,6 +1,6 @@
-%global commit b89f38e0f7560b984e5103d3433b8f00ff6017be
+%global commit e86879fb40900633495ef8fa48bf4e247b73c2ae
 %global shortcommit %{lua:print(string.sub(rpm.expand("%{commit}"), 1, 12))}
-%global snapdate 20261208
+%global snapdate 20261209
 %global selinuxtype targeted
 %global modulename speakerguardd
 # The crates this package ships; the rig and benchmark crates stay out.
@@ -8,7 +8,7 @@
 
 Name: speakerguardd-v2
 Version: 1.0.0~alpha.2
-Release: 0.72.%{snapdate}git%{shortcommit}%{?dist}
+Release: 0.73.%{snapdate}git%{shortcommit}%{?dist}
 Summary: In-graph speaker protection for Apple Silicon Macs (speakerguardd 1.0)
 # aurora-speaker-tuning is based on aurora-audio-dsp by saku, also MIT.
 License: MIT
@@ -26,9 +26,10 @@ Requires: (%{name}-selinux = %{version}-%{release} if selinux-policy-%{selinuxty
 Requires: pipewire-module-filter-chain-lv2
 # Aurora's PipeWire build: it applies the volume once, on the voicing
 # control (Fedora's attenuates a second time after a repeated volume or mute
-# update), and recovers a start the kernel refused. The unversioned
-# requirement above is met by Fedora's PipeWire, which lacks both.
-Requires: pipewire-speaker-graph >= 2
+# update), recovers a start the kernel refused, and (graph 3) leaves the
+# graph's input alone on a mute so the voicing control fades it. The
+# unversioned requirement above is met by Fedora's PipeWire, which lacks these.
+Requires: pipewire-speaker-graph >= 3
 # Provisioning, the gate, the self-check and the session helper: Python,
 # the ALSA tools (the gate's interface probe and the silent switch test),
 # pw-link/pw-dump for the speaker graph, loginctl for the seat user and
@@ -255,6 +256,10 @@ fi
 %ghost %verify(not md5 size mode mtime) %{_sharedstatedir}/selinux/%{selinuxtype}/active/modules/200/%{modulename}
 
 %changelog
+* Wed Dec 09 2026 Ryan Murray <ryan@aurorasilicon.org> - 1.0.0~alpha.2-0.73.20261209gite86879fb4090
+- Co-pin to speakerguardd main e86879fb: #376 (LSM2 thermal and model banks indexed by ChTuning, parity.json carried), #377 (AID49 playback rows: the K114s, MacBook Pro 14-inch M5 Pro OLED, gets v2 speakers by default), #375 (a mute or zero volume fades instead of cutting the output; voicing:volume carries the mute), CI-only #378.
+- Require pipewire-speaker-graph >= 3: #375 sets the filter graph's soft-mute to false, which needs Aurora's PipeWire 1.6.11-1.aurora5 (Patch1015); with an older PipeWire the graph would still zero its input on mute and ring the voicing filters.
+
 * Tue Dec 08 2026 Ryan Murray <ryan@aurorasilicon.org> - 1.0.0~alpha.2-0.72.20261208gitb89f38e0f756
 - Co-pin to speakerguardd main b89f38e0: #362 (install and enable ungated speakerguardd-v2-mic.service so built-in microphones and lid-close handling work on Macs whose speakers are held), #366 (pre-seat PipeWire refresh), #364 (aurora naming), #367 (standard Apple<chassis>Mic card discovery and hidden lpai PCM), #368 (per-channel polarity in voicing), #369 (tolerate pre-seat ALSA EACCES and reset failed helper), #373 (close speaker card control on card removal).
 
