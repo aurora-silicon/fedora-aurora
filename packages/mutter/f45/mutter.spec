@@ -20,7 +20,7 @@
 
 Name:          mutter
 Version:       51.1
-Release:       30%{?dist}.aurora
+Release:       31%{?dist}.aurora
 Summary:       Window and compositing manager based on Clutter
 
 # Automatically converted from old format: GPLv2+ - review is highly recommended.
@@ -107,6 +107,9 @@ Patch63:       0063-backends-udev-Don-t-treat-PCI-GPUs-behind-a-platform-bridge-
 
 # Aurora: remove unplugged secondary GPUs and release their fds so eGPU unplug/replug works cleanly
 Patch64:       0064-backends-native-remove-unplugged-secondary-GPUs-and-release-their-fds.patch
+
+# Aurora: VRR follows the user's setting only; external desktops are held at the highest rate
+Patch65:       0065-onscreen-native-Keep-VRR-on-and-hold-external-desktops-at-the-highest-rate.patch
 
 BuildRequires: cvt
 BuildRequires: desktop-file-utils
@@ -325,6 +328,11 @@ xvfb-run -a meson test -C %{_vpath_builddir} --no-rebuild --print-errorlogs --nu
 %{_libexecdir}/mutter-devkit
 
 %changelog
+* Fri Dec 11 2026 Ryan Murray <ryan@aurorasilicon.org> - 51.1-31.aurora
+- Keep variable refresh rate on while the user's display mode has it, instead
+  of only for fullscreen windows, and hold external desktops at the highest
+  refresh rate of the mode.
+
 * Tue Dec 08 2026 Ryan Murray <ryan@aurorasilicon.org> - 51.1-30.aurora
 - Remove unplugged secondary GPUs from MetaBackend/MetaKms and release their
   KMS/GBM fds so repeated eGPU hot-unplug/replug cycles work cleanly.
