@@ -47,7 +47,7 @@ Signed-off-by: Ryan Murray <81541646+RyanTheTide@users.noreply.github.com>
                                flags,
                                sequence);
 +
-+  /* Throttled, so that the next frame is prepared as late as possible and
++  /* The frame clock prepares the next frame as late as possible, so it
 +   * includes what clients commit until then. */
 +  onscreen_native =
 +    META_ONSCREEN_NATIVE (clutter_stage_view_get_onscreen (stage_view));
@@ -56,7 +56,7 @@ Signed-off-by: Ryan Murray <81541646+RyanTheTide@users.noreply.github.com>
 +      ClutterFrameClock *frame_clock =
 +        clutter_stage_view_get_frame_clock (stage_view);
 +
-+      clutter_frame_clock_schedule_update_throttled (frame_clock);
++      clutter_frame_clock_schedule_update (frame_clock);
 +    }
  }
  
