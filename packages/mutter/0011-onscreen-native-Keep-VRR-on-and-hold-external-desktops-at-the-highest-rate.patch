@@ -61,7 +61,34 @@ Signed-off-by: Ryan Murray <81541646+RyanTheTide@users.noreply.github.com>
  }
  
  static void
-@@ -2311,31 +2326,33 @@
+@@ -2092,7 +2107,12 @@
+   if (sync_fd >= 0)
+     meta_kms_update_set_sync_fd (kms_update, g_steal_fd (&sync_fd));
+ 
+-  if (frame->is_target_presentation_time)
++  if (onscreen_native->hold_max_refresh_rate)
++    {
++      /* A late frame is shown late, so do not wait for the deadline. */
++      meta_kms_update_set_flushing (kms_update, kms_crtc);
++    }
++  else if (frame->is_target_presentation_time)
+     {
+       meta_kms_update_set_target_presentation_time (kms_update,
+                                                     frame->expected_presentation_time_us);
+@@ -2296,6 +2316,12 @@
+   onscreen_native->vrr_allowed = allowed;
+ }
+ 
++gboolean
++meta_onscreen_native_is_holding_max_refresh_rate (MetaOnscreenNative *onscreen_native)
++{
++  return onscreen_native->hold_max_refresh_rate;
++}
++
+ static void
+ maybe_update_vrr (MetaOnscreenNative *onscreen_native,
+                   ClutterFrame       *frame)
+@@ -2311,31 +2337,33 @@
      clutter_stage_view_get_frame_clock (stage_view);
    ClutterFrameClockMode frame_clock_mode;
    MetaKmsUpdate *kms_update;
@@ -115,7 +142,7 @@ Signed-off-by: Ryan Murray <81541646+RyanTheTide@users.noreply.github.com>
      }
  
    if (crtc_state->vrr.supported &&
-@@ -2470,6 +2487,63 @@
+@@ -2470,6 +2498,63 @@
    .feedback = finish_frame_result_feedback,
  };
  
@@ -179,7 +206,7 @@ Signed-off-by: Ryan Murray <81541646+RyanTheTide@users.noreply.github.com>
  void
  meta_onscreen_native_finish_frame (CoglOnscreen *onscreen,
                                     ClutterFrame *frame)
-@@ -2484,6 +2558,14 @@
+@@ -2484,6 +2569,14 @@
    onscreen_native->needs_flush |= meta_kms_device_handle_flush (kms_device,
                                                                  kms_crtc);
  
@@ -194,3 +221,52 @@ Signed-off-by: Ryan Murray <81541646+RyanTheTide@users.noreply.github.com>
    if (!meta_frame_native_has_kms_update (frame_native))
      {
        if (!onscreen_native->needs_flush ||
+--- a/src/backends/native/meta-onscreen-native.h
++++ b/src/backends/native/meta-onscreen-native.h
+@@ -68,5 +68,7 @@
+ 
+ void meta_onscreen_native_detach (MetaOnscreenNative *onscreen_native);
+ 
++gboolean meta_onscreen_native_is_holding_max_refresh_rate (MetaOnscreenNative *onscreen_native);
++
+ void meta_onscreen_native_allow_vrr (MetaOnscreenNative *onscreen_native,
+                                      gboolean            allowed);
+--- a/src/backends/native/meta-renderer-view-native.c
++++ b/src/backends/native/meta-renderer-view-native.c
+@@ -26,6 +26,15 @@
+ 
+ #include "backends/native/meta-crtc-native.h"
+ #include "backends/native/meta-frame-native.h"
++#include "backends/native/meta-onscreen-native.h"
++
++/*
++ * While variable refresh rate is on, a display shows a frame that comes too
++ * late for the highest refresh rate as soon as it can, and the rate drops.
++ * Finish frames this much earlier when the rate is to be held: display
++ * hardware can need a frame more than 2 ms ahead.
++ */
++#define HOLD_MAX_REFRESH_RATE_MARGIN_US 2500
+ 
+ struct _MetaRendererViewNative
+ {
+@@ -42,6 +51,7 @@
+   ClutterFrameClock *frame_clock;
+   MetaCrtc *crtc;
+   MetaCrtcNative *crtc_native;
++  CoglFramebuffer *onscreen;
+   int64_t deadline_evasion_us;
+ 
+   frame_clock = clutter_stage_view_get_frame_clock (stage_view);
+@@ -49,6 +59,12 @@
+   crtc_native = META_CRTC_NATIVE (crtc);
+ 
+   deadline_evasion_us = meta_crtc_native_get_deadline_evasion (crtc_native);
++
++  onscreen = clutter_stage_view_get_onscreen (stage_view);
++  if (META_IS_ONSCREEN_NATIVE (onscreen) &&
++      meta_onscreen_native_is_holding_max_refresh_rate (META_ONSCREEN_NATIVE (onscreen)))
++    deadline_evasion_us += HOLD_MAX_REFRESH_RATE_MARGIN_US;
++
+   clutter_frame_clock_set_deadline_evasion (frame_clock,
+                                             deadline_evasion_us);
+ }
