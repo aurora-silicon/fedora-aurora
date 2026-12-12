@@ -8,22 +8,39 @@ import tempfile
 
 PRODUCER = "gstreamer1-plugins-base"
 CONSUMER = "gstreamer1-plugins-bad-free"
+GOOD = "gstreamer1-plugins-good"
 
 
 def group_native_rows(rows, available):
-    """Replace each release's selected GStreamer pair with one ordered job."""
+    """Group each release's selected GStreamer consumers behind their base build."""
+    selected_by_release = {}
+    ordered_packages = {PRODUCER, CONSUMER, GOOD}
+    for row in rows:
+        if row["package"] in ordered_packages:
+            selected_by_release.setdefault(row["release"], set()).add(row["package"])
+
     paired_releases = set()
     grouped = []
     for row in rows:
-        if row["package"] not in (PRODUCER, CONSUMER):
+        if row["package"] not in ordered_packages:
             grouped.append(row)
             continue
-        if not {PRODUCER, CONSUMER} <= available:
-            raise ValueError("GStreamer native build pair is incomplete")
         release = row["release"]
-        if release not in paired_releases:
-            grouped.append({"release": release, "package": CONSUMER, "producer": PRODUCER})
-            paired_releases.add(release)
+        if release in paired_releases:
+            continue
+        selected = selected_by_release[release]
+        consumers = []
+        if selected & {PRODUCER, CONSUMER}:
+            consumers.append(CONSUMER)
+        if GOOD in selected:
+            consumers.append(GOOD)
+        if not {PRODUCER, *consumers} <= available:
+            raise ValueError("GStreamer native build group is incomplete")
+        job = {"release": release, "package": consumers[0], "producer": PRODUCER}
+        if len(consumers) > 1:
+            job["additional_consumer"] = consumers[1]
+        grouped.append(job)
+        paired_releases.add(release)
     return grouped
 
 
@@ -53,7 +70,7 @@ def rpm_receipt(source, package, fedora):
 
 
 def split_uploads(source, destination, packages, fedora):
-    """Validate both receipts, then stage each archive at its canonical root."""
+    """Validate all receipts, then stage each archive at its canonical root."""
     files = {package: rpm_receipt(source, package, fedora) for package in packages}
     listed = Counter(path for _, rpm_files in files.values() for path in rpm_files)
     actual = {path for kind in ("rpms", "srpms") for path in (source / kind).glob("*.rpm")}
@@ -76,4 +93,5 @@ if __name__ == "__main__":
     import sys
 
     root = Path(sys.argv[1])
-    split_uploads(root, root / "paired", (PRODUCER, CONSUMER), int(sys.argv[2]))
+    packages = sys.argv[3:] or (PRODUCER, CONSUMER)
+    split_uploads(root, root / "paired", packages, int(sys.argv[2]))
