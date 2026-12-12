@@ -1,4 +1,4 @@
-%global commit 8f77689e2774d2cc915635d5f1bc6c96d1631845
+%global commit 32e6fbc04d730ef1b547eca5d4a842845dda53e0
 %global mesa_libclc_version 22.1.8.3
 %global debug_package %{nil}
 Name: mesa-aurora
@@ -247,7 +247,7 @@ strings "$vulkan_driver" | grep -F "Mesa " | grep -F "(git-$(echo %{commit} | cu
 
 %changelog
 * Sat Dec 12 2026 Aurora Silicon <hey@djdev.me> - 27.0.0-1
-- Track aurora-silicon/mesa aurora-wip at 8f77689.
+- Track aurora-silicon/mesa aurora-wip at 32e6fbc.
 
 * Thu Dec 10 2026 Aurora Silicon <hey@djdev.me> - 26.3.0-46
 - Track https://github.com/aurora-silicon/mesa aurora-wip at e186063.
