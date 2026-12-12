@@ -103,6 +103,20 @@ the receipt and attempt record for inspection. If interruption leaves a
 `.prev.saved` file, preserve it and the trial evidence for recovery. Further
 trials stop until the backup state has been reconciled.
 
+For the CTXR path the updater requires a Stage 1 that reports pin support and
+measures the selected image. Before rotating either file it writes the digest
+of the configured image to `m1n1/ctxr.pin`. Until the pin is removed Stage 1
+selects only that image from the configured path or its backup.
+
+After an interrupted CTXR publication, preserve the ESP and attempt records.
+On an ordinary boot of the measured saved image, use
+`sudo update-aura --recover-ctxr` on its own. It runs under the updater locks.
+With a pending receipt it restores the previous image and retains the candidate.
+With a committed record it verifies the publication and finishes cleanup.
+It does not arm a trial or reboot. An incomplete temporary pin, an unrelated
+marker or inconsistent records require inspection. Do not delete the pin or
+use this command to dispose of another tool's spent marker.
+
 The trial retains Stage 1's watchdog fallback. A twelve-minute `aurora-stage2-guard.timer` also reboots
 an uncommitted trial, covering a Linux boot that feeds the hardware watchdog but cannot pass the checks
 or reach the commit service. It does nothing after a successful commit or on an ordinary boot.

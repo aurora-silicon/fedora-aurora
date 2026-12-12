@@ -644,6 +644,21 @@ class Recipes(unittest.TestCase):
                                     capture_output=True, text=True)
             return result, calls.read_text().split() if calls.exists() else []
 
+    def test_recover_ctxr_routes_only_to_mounted_recovery(self):
+        mode = '--recover-ctxr'
+        target = '/esp/m1n1/boot.bin'
+        result, calls = self.run_entry_point(mode, target=target, check=1)
+        self.assertEqual((result.returncode, calls), (0, [mode]), result.stderr)
+        result, calls = self.run_entry_point(mode)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('MOUNTED', result.stdout)
+        self.assertEqual(calls, [])
+        result, calls = self.run_entry_point(mode, target=target, AURA_UPDATE_DISABLED='1')
+        self.assertEqual((result.returncode, calls), (1, []))
+        for args in ((mode, '--commit'), ('--retry', mode), ('--allow-downgrade', mode)):
+            result, calls = self.run_entry_point(*args, target=target)
+            self.assertEqual((result.returncode, calls), (2, []))
+
     def test_explicit_check_reaches_mounted_esp_without_apply(self):
         result, calls = self.run_entry_point('--check', target='/esp/m1n1/boot.bin')
         self.assertEqual((result.returncode, calls), (0, ['--check', '--check']), result.stderr)

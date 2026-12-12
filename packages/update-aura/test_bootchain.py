@@ -673,6 +673,35 @@ class TrialTests(unittest.TestCase):
                 self.assertEqual(bootchain.main(args, self.root, self.env), 1)
                 run.assert_not_called()
 
+    def test_recover_ctxr_requires_a_pin_and_preserves_unrelated_state(self):
+        self.ctxr_setup()
+        self.apply()
+        self.marker.write_bytes(b'spent\nm1n1/j700-daily7.bin\n')
+        args = ['--recover-ctxr']
+        self.assertEqual(bootchain.main(args, self.root, self.env), 1)
+        pin = self.put('/esp/m1n1/ctxr.pin', hashlib.sha256(self.ctxr.read_bytes()).digest())
+        self.assertEqual(bootchain.main(args, self.root, self.env), 1)
+        self.assertEqual(self.marker.read_bytes(), b'spent\nm1n1/j700-daily7.bin\n')
+        self.assertTrue(pin.exists())
+
+    def test_recover_ctxr_rolls_back_an_interrupted_publication(self):
+        self.ctxr_setup()
+        self.apply()
+        payload = self.candidate.read_bytes()
+        self.marker.write_bytes(b'spent\nm1n1/boot-ctxr.bin.next\n')
+        pin = self.put('/esp/m1n1/ctxr.pin', hashlib.sha256(self.ctxr.read_bytes()).digest())
+        self.ctxr.rename(self.ctxr.with_name('boot-ctxr.bin.prev'))
+        self.candidate.rename(self.ctxr)
+        args = ['--recover-ctxr']
+        for options in (['--commit'], ['--allow-downgrade'], args):
+            self.assertEqual(bootchain.main(args + options, self.root, self.env), 1)
+        self.assertTrue(pin.exists())
+        self.assertEqual(bootchain.main(args, self.root, self.env), 0)
+        self.assertEqual(self.ctxr.read_bytes(), b'GOOD-CTXR')
+        self.assertEqual(self.candidate.read_bytes(), payload)
+        self.assertFalse(pin.exists())
+        self.assertEqual(bootchain.main(args, self.root, self.env), 1)
+
     def test_ctxr_commit_needs_loaded_candidate(self):
         self.ctxr_setup()
         self.apply()

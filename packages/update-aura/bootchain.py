@@ -876,6 +876,8 @@ class Update:
         # Never overwrite a late owner. FAT does not support link(2).
         import ctypes
         c = ctypes.CDLL(None, use_errno=True)
+        c.renameat2.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
+        c.renameat2.restype = ctypes.c_int
         if c.renameat2(-100, os.fsencode(source), -100, os.fsencode(dest), 1):
             error = ctypes.get_errno()
             raise OSError(error, os.strerror(error), str(dest))
@@ -1943,13 +1945,14 @@ def refuse(error):
 
 
 def main(argv=None, root=Path('/'), env=None):
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument('--check', action='store_true')
     # After a refused --check for an added kernel: exit 0 when kernel-install may finish adding it.
     parser.add_argument('--finish-add', action='store_true')
     parser.add_argument('--commit', action='store_true')
     parser.add_argument('--guard', action='store_true')
     parser.add_argument('--retry', action='store_true')
+    parser.add_argument('--recover-ctxr', action='store_true')
     parser.add_argument('--wait-probe', action='store_true')
     parser.add_argument('--cleanup-remove', action='store_true')
     # Exit 0 when the removal was left to the running package transaction.
@@ -1961,6 +1964,12 @@ def main(argv=None, root=Path('/'), env=None):
     args = parser.parse_args(argv)
     try:
         update = Update(root, env, allow_downgrade=args.allow_downgrade)
+        if args.recover_ctxr:
+            if list(sys.argv[1:] if argv is None else argv) != ['--recover-ctxr'] or update.action != 'refresh':
+                raise Refused('CTXR recovery must run alone')
+            update.recover_ctxr()
+            print('update-aura: recovered CTXR publication, no trial armed')
+            return 0
         update.check_pin()
         if args.guard:
             update.guard()
