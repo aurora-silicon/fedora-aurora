@@ -9,7 +9,7 @@
 
 Name:           gstreamer1-plugins-base
 Version:        1.28.9
-Release:        1%{?dist}.aurora1
+Release:        1%{?dist}.aurora2
 Summary:        GStreamer streaming media framework base plugins
 
 License:        LGPL-2.1-or-later
@@ -23,6 +23,7 @@ Source0:        http://gstreamer.freedesktop.org/src/gst-plugins-base/gst-plugin
 %endif
 Patch0:         0001-missing-plugins-Remove-the-mpegaudioversion-field.patch
 Patch900:       0001-gstvideo-p210.diff
+Patch901:       gst-plugins-base-p216-p416.patch
 
 BuildRequires:  meson >= 0.48.0
 BuildRequires:  gcc
@@ -67,6 +68,7 @@ BuildRequires: pkgconfig(wayland-egl) >= 9.0
 BuildRequires: pkgconfig(wayland-protocols) >= 1.15
 
 Requires:       iso-codes
+Provides:       gstreamer1-video-formats-p216-p416%{?_isa}
 # Both capabilities describe the P210 enum and memory layout ABI.
 Provides:       aurora-gstvideo-p210%{?_isa} = 1
 
@@ -104,6 +106,7 @@ These include:
 
 
 %package devel
+Provides:       gstreamer1-video-formats-p216-p416-devel
 Summary:        GStreamer Base Plugins Development files
 Requires:       %{name}%{?_isa} = %{version}-%{release}
 
@@ -130,6 +133,7 @@ for the GStreamer Base Plugins library.
 %setup -q -n gst-plugins-base-%{version}
 %patch -P 0 -p1
 %patch -P 900 -p3
+%patch -P 901 -p1
 
 %build
 %meson \

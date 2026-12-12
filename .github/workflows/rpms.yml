@@ -100,7 +100,7 @@ jobs:
     # the Flatpak GL builder (privileged bubblewrap sandbox), libva's
     # ThreadSanitizer test (SIGILL on the pool) and mil-hwx-compiler (its
     # Objective-C configure check fails there); .github/ci/build-rpm-on-gcp.sh
-    # refuses the same three. The GStreamer pair (a row with a producer) builds
+    # refuses the same three. The GStreamer group (a row with a producer) builds
     # the producer first and installs it, which only the hosted step does.
     runs-on: >-
       ${{ vars.AURORA_FEDORA_GCP_ARM64 == 'on' && github.repository == 'aurora-silicon/fedora-aurora' &&
@@ -134,6 +134,7 @@ jobs:
         if: runner.environment == 'github-hosted'
         env:
           RPM_PRODUCER: ${{ matrix.producer }}
+          RPM_ADDITIONAL_CONSUMER: ${{ matrix.additional_consumer }}
         run: |
           set -euo pipefail
           # bubblewrap needs namespaces/mounts for the unprivileged GL builder.
@@ -161,9 +162,14 @@ jobs:
               fi
               bash scripts/build-rpm "$1"
               if [[ -n $2 ]]; then
-                python3 scripts/gstreamer_rpm_pair.py out "$AURORA_FEDORA_RELEASE"
+                packages=("$2" "$1")
+                if [[ -n $3 ]]; then
+                  bash scripts/build-rpm "$3"
+                  packages+=("$3")
+                fi
+                python3 scripts/gstreamer_rpm_pair.py out "$AURORA_FEDORA_RELEASE" "${packages[@]}"
               fi
-            ' build '${{ matrix.package }}' "$RPM_PRODUCER" 2>&1 | tee build.log
+            ' build '${{ matrix.package }}' "$RPM_PRODUCER" "$RPM_ADDITIONAL_CONSUMER" 2>&1 | tee build.log
       - name: Build Fedora ${{ matrix.release }} RPMs on the 32-vCPU pool
         if: runner.environment == 'self-hosted'
         env:
@@ -208,6 +214,14 @@ jobs:
         with:
           name: ${{ matrix.release == '44' && 'rpm-' || 'rpm-f45-' }}${{ matrix.package }}
           path: out/paired/${{ matrix.release == '44' && 'rpm-' || 'rpm-f45-' }}${{ matrix.package }}/
+          if-no-files-found: error
+          compression-level: ${{ inputs.gcp_f44_candidate && '0' || '6' }}
+          retention-days: 30
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: success() && matrix.additional_consumer != ''
+        with:
+          name: ${{ matrix.release == '44' && 'rpm-' || 'rpm-f45-' }}${{ matrix.additional_consumer }}
+          path: out/paired/${{ matrix.release == '44' && 'rpm-' || 'rpm-f45-' }}${{ matrix.additional_consumer }}/
           if-no-files-found: error
           compression-level: ${{ inputs.gcp_f44_candidate && '0' || '6' }}
           retention-days: 30
