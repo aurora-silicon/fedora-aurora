@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <schema id="org.gnome.shell.extensions.aurora-topbar" path="/org/gnome/shell/extensions/aurora-topbar/">
+    <key name="match-cutout-height" type="b">
+      <default>true</default>
+      <summary>Match display cutout height</summary>
+      <description>Resize GNOME's top bar to enclose the detected display notch or camera cutout band, scaled to the current display resolution and scale factor. When disabled, Aurora Top Bar leaves top bar height completely untouched.</description>
+    </key>
+  </schema>
+</schemalist>
