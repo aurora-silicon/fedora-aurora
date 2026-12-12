@@ -1,4 +1,4 @@
-%global commit 1051852f6bff87e1d8d0d5df1ad53c4444479912
+%global commit f02aed54995db5fd90fe6fa9bdb010e5f1385047
 %global krel %{version}-%{release}.aarch64
 %global debug_package %{nil}
 # modules_install signs every module (CONFIG_MODULE_SIG_ALL) after
@@ -207,7 +207,7 @@ fi
 
 %changelog
 * Sat Dec 12 2026 Aurora Silicon <hey@djdev.me> - 7.3.0-59
-- Track aurora-silicon/linux main at 1051852.
+- Track aurora-silicon/linux main at f02aed5.
 
 * Wed Dec 09 2026 Ryan Murray <ryan@aurorasilicon.org> - 7.3.0-58
 - Pin aurora-silicon/linux main at 5c54ae5ad223 (aurora-edge-20261209-1223,
