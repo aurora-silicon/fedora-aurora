@@ -665,6 +665,24 @@ class SpecTests(unittest.TestCase):
         self.assertIn('Requires: mesa-dri-drivers = %{epoch}:%{version}-%{release}', guest)
         self.assertIn('Requires: mesa-vulkan-drivers = %{epoch}:%{version}-%{release}', guest)
 
+    def test_mesa_aurora_ships_vulkan_device_select_layer(self):
+        import sys
+        sys.path.insert(0, str(ROOT / 'scripts'))
+        import fedoralib
+        for release in (44, 45):
+            spec = fedoralib.recipe_files(ROOT, 'mesa-aurora', release)['mesa-aurora.spec'].read_text()
+            self.assertIn('-Dvulkan-layers=device-select', spec, release)
+            self.assertIn('tools_options=("${tools_options[@]/#-Dvulkan-layers=*/-Dvulkan-layers=}")', spec, release)
+            self.assertIn('libVkLayer_MESA_device_select\\.so', spec, release)
+            self.assertIn('vulkan/implicit_layer\\.d/VkLayer_MESA_device_select\\.json', spec, release)
+            # Ensure the layer is routed to vulkan.files and excluded from dri.files.
+            vulkan_line = re.search(r'(?m)^grep -E .+ > vulkan\.files$', spec).group(0)
+            dri_line = re.search(r'(?m)^grep -vE .+ > dri\.files$', spec).group(0)
+            for token in ('libVkLayer_MESA_device_select\\.so',
+                          'vulkan/implicit_layer\\.d/VkLayer_MESA_device_select\\.json'):
+                self.assertIn(token, vulkan_line, (release, token))
+                self.assertIn(token, dri_line, (release, token))
+
     def test_flatpak_gl_settings_name_the_files_the_extension_ships(self):
         d = ROOT / 'packages' / 'aurora-flatpak-gl'
         helper = (d / 'aurora-flatpak-gl').read_text()
