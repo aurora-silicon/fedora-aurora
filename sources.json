@@ -15,6 +15,28 @@
     "archive_root": "linux-5c54ae5ad2231652c146d6d45f2e52a2fef6b952",
     "sha256": "f901965fe857167271014774dd4f0ba08fba9b49eb711d2c7af8c753cb8a2792"
   },
+  "aura-guest-check": {
+    "repository": "https://github.com/aurora-silicon/aura",
+    "commit": "b7f9a3f96798844715352d3b433039f3ae2af70b",
+    "version": "20261212",
+    "source_url": "https://codeload.github.com/aurora-silicon/aura/tar.gz/b7f9a3f96798844715352d3b433039f3ae2af70b",
+    "archive_root": "aura-b7f9a3f96798844715352d3b433039f3ae2af70b",
+    "archive_file": "aura-b7f9a3f96798844715352d3b433039f3ae2af70b.tar.gz",
+    "sha256": "fe1d8fb56c687d46190154703a976a0613165784e52b0416ee3ff91a2801c63d",
+    "redistribute_source": false,
+    "extra_sources": {
+      "aura-control": {
+        "repository": "https://github.com/aurora-silicon/aura",
+        "commit": "4b565ff8bf5de2a3e8f3b14f7c05fdf9315c75f7",
+        "version": "20261212",
+        "source_url": "https://codeload.github.com/aurora-silicon/aura/tar.gz/4b565ff8bf5de2a3e8f3b14f7c05fdf9315c75f7",
+        "archive_root": "aura-4b565ff8bf5de2a3e8f3b14f7c05fdf9315c75f7",
+        "archive_file": "aura-4b565ff8bf5de2a3e8f3b14f7c05fdf9315c75f7.tar.gz",
+        "sha256": "133327ed8114350e3cef6a0d5d95e56637bf7fdb0d33846f81330de3537bd9de",
+        "redistribute_source": false
+      }
+    }
+  },
   "aura": {
     "repository": "https://github.com/aurora-silicon/aura",
     "commit": "faaeed17ca249a81b1a377b64afef770c19c7b6b",
