@@ -94,14 +94,16 @@ class FedoraSpecTests(unittest.TestCase):
         self.assertTrue(item.get('needs_review'))
 
     def test_mesa_keeps_its_numeric_version(self):
-        item = self.item('mesa-aurora', version='26.3.0', upstream_version='26.3.0-devel')
+        version = self.pins['mesa-aurora']['version']
+        item = self.item('mesa-aurora', version=version, upstream_version=f'{version}-devel')
         module.update_recipe(self.root, item, TODAY)
-        self.assertEqual(module.tl.spec_field(self.spec('mesa-aurora'), 'Version'), '26.3.0')
+        self.assertEqual(module.tl.spec_field(self.spec('mesa-aurora'), 'Version'), version)
 
     def test_mesa_moves_the_flatpak_gl_package_with_it(self):
         name = module.FLATPAK_GL
         shutil.copytree(ROOT / 'packages' / name, self.root / 'packages' / name)
-        module.update_recipe(self.root, self.item('mesa-aurora', version='26.3.0'), TODAY)
+        version = self.pins['mesa-aurora']['version']
+        module.update_recipe(self.root, self.item('mesa-aurora', version=version), TODAY)
         host, gl = self.spec('mesa-aurora'), self.spec(name)
         self.assertIn(f'%{{!?commit:%global commit {NEW}}}\n', gl)
         self.assertIn('%{!?host_version:%global host_version '
@@ -120,15 +122,17 @@ class FedoraSpecTests(unittest.TestCase):
         name = module.GUEST
         shutil.copytree(ROOT / 'packages' / name, self.root / 'packages' / name)
         shutil.copy(ROOT / 'sources.json', self.root / 'sources.json')
-        module.update_recipe(self.root, self.item('mesa-aurora', version='26.3.0'), TODAY)
+        version = self.pins['mesa-aurora']['version']
+        module.update_recipe(self.root, self.item('mesa-aurora', version=version), TODAY)
         host = self.spec('mesa-aurora')
         overlay = (self.root / 'packages/mesa-aurora/f45/mesa-aurora.spec').read_text()
         guest = (self.root / 'packages' / name / 'f45' / f'{name}.spec').read_text()
         self.assertIn(f'%global commit {NEW}\n', overlay)
+        self.assertEqual(module.tl.spec_field(overlay, 'Version'), version)
         self.assertEqual(module.tl.spec_field(overlay, 'Release'), module.tl.spec_field(host, 'Release'))
         self.assertRegex(overlay, r'(?m)^Epoch: 1$')
         release = module.tl.spec_field(host, 'Release').split('%')[0]
-        self.assertIn(f'%changelog\n* Fri Oct 23 2026 Aurora Silicon <hey@djdev.me> - 1:26.3.0-{release}\n', overlay)
+        self.assertIn(f'%changelog\n* Fri Oct 23 2026 Aurora Silicon <hey@djdev.me> - 1:{version}-{release}\n', overlay)
         self.assertIn(f'%{{!?commit:%global commit {NEW}}}\n', guest)
         self.assertIn('%{!?host_release:%global host_release ' + module.tl.spec_field(host, 'Release') + '}\n', guest)
         for path in ('packages/mesa-aurora/f45/mesa-aurora.spec', f'packages/{name}/f45/{name}.spec'):
