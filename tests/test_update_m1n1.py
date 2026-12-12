@@ -423,6 +423,18 @@ class Recipes(unittest.TestCase):
         self.assertIn('%{_kernel_install_dir}/15-update-aura.install', spec)
         self.assertIn('%transfiletriggerin -- /usr/lib/aurora-boot /etc/aura.conf /usr/lib/m1n1 /usr/lib64/m1n1 /usr/share/uboot/apple_m1 /etc/m1n1.conf', spec)
 
+    def test_boot_input_trigger_propagates_updater_refusal(self):
+        body = SPEC.read_text().split('%transfiletriggerin -- /usr/lib/aurora-boot ', 1)[1]
+        script = body.split('\n', 1)[1].split('\n%', 1)[0]
+        with tempfile.TemporaryDirectory() as directory:
+            updater = Path(directory) / 'update-aura'
+            updater.write_text('#!/bin/sh\nexit "$result"\n')
+            updater.chmod(0o755)
+            for status in (0, 1, 37):
+                result = subprocess.run(['sh', '-c', script.replace('%{_sbindir}', '"$bindir"')],
+                                        env=dict(os.environ, bindir=directory, result=str(status)))
+                self.assertEqual(result.returncode, status)
+
     def test_kernel_transactions_are_recorded_before_and_closed_after(self):
         spec = SPEC.read_text()
         # Before the transaction, with the rpm process that runs it.

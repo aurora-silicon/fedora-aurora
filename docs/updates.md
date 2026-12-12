@@ -52,7 +52,11 @@ entry. The `15-update-aura.install` plugin runs `update-aura` with the kernel ve
 being added or removed. It prepares the versioned DTB directory and changes `/boot/dtb` only after
 validating the shared Stage 2 update. aura and U-Boot updates use the same updater through RPM file
 triggers on `/usr/lib/aurora-boot` and `/etc/aura.conf` (plus legacy `/usr/lib64/m1n1`,
-`/usr/share/uboot/apple_m1`, and `/etc/m1n1.conf`).
+`/usr/share/uboot/apple_m1`, and `/etc/m1n1.conf`). This boot input trigger returns the
+updater's exit status. A failed trigger can leave new RPMs installed while the live
+image stays unchanged. Resolve the reason shown by the updater before rebooting.
+A pending trial still needs a successful boot and commit. An image build with no
+device tree or target can install its boot inputs before its first kernel.
 
 ## Device trees and the next boot
 
@@ -96,7 +100,10 @@ the disk passphrase prompt (for example, powered off or left unattended) spends 
 way as a failed Stage 2, because Stage 1 cannot distinguish the two. Before arming the marker, the
 updater records the attempt under `/var/lib/aurora-stage2/attempts/<candidate sha256>`. Package
 triggers and later boots never automatically try a candidate that fell back or whose arming was
-interrupted. To retry a fell-back candidate explicitly (for example after a trial boot stopped at
+interrupted. If only the attempt record remains, the updater reports the live Stage 2 as
+unchanged. An explicit retry requires the matching spent marker, candidate and receipt.
+Keep the attempt record even if the trial files are gone. A changed payload gets its own
+trial once the ESP marker is free. To retry a fell-back candidate explicitly (for example after a trial boot stopped at
 the LUKS passphrase prompt), run `sudo update-aura --retry` (or `sudo update-m1n1 --retry` on Arch
 Linux ARM): it re-validates the candidate, receipt, recorded attempt, kernel selection and DT ABI
 generation, and rearms `aura-try` for one more boot. Any change to the Stage 2 inputs (kernel

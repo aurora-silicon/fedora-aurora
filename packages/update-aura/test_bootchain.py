@@ -660,6 +660,77 @@ class TrialTests(unittest.TestCase):
         receipt = json.loads(self.candidate.with_name('boot.bin.next.json').read_text())
         self.assertEqual(receipt['sha256'], hashlib.sha256(candidate).hexdigest())
 
+    def test_only_empty_rpm_image_check_defers_until_first_kernel(self):
+        def check(**env):
+            return bootchain.main(['--check'], root=self.root, env=env)
+        self.assertEqual(check(), 1)
+        self.assertEqual(check(AURORA_RPM_BOOT_INPUT='1'), 0)
+        self.assertEqual(check(AURORA_RPM_BOOT_INPUT='1', TARGET='/esp/m1n1/boot.bin'), 1)
+        self.put('/proc/device-tree/compatible', b'apple,j700\0')
+        self.assertEqual(check(AURORA_RPM_BOOT_INPUT='1'), 1)
+        self.assertEqual(check(AURORA_RPM_BOOT_INPUT='1', AURORA_DEVICE_TREE_COMPATIBLE='/missing'), 0)
+        self.put('/usr/lib/modules/7.3/vmlinuz', b'kernel without trees')
+        self.assertEqual(check(AURORA_RPM_BOOT_INPUT='1', AURORA_DEVICE_TREE_COMPATIBLE='/missing'), 1)
+
+    def test_new_and_repeated_trials_do_not_report_live_verification(self):
+        self.ctxr_setup()
+        for firmware in ('False', 'True'):
+            self.env['AURORA_FIRMWARE_DT'] = firmware
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                self.apply()
+            self.assertIn('Stage 2 trial pending', out.getvalue())
+            self.assertNotIn('Stage 2 verified', out.getvalue())
+            self.assertEqual(self.ctxr.read_bytes(), b'GOOD-CTXR')
+
+    def interrupted_ctxr(self):
+        self.ctxr_setup()
+        self.apply()
+        attempt = self.attempt(self.candidate.read_bytes())
+        self.marker.unlink()
+        self.candidate.unlink()
+        self.candidate.with_name('boot-ctxr.bin.next.json').unlink()
+        return attempt
+
+    def test_interrupted_ctxr_is_held_until_inputs_change(self):
+        attempt = self.interrupted_ctxr()
+        record = attempt.read_bytes()
+        for firmware in ('False', 'True'):
+            self.env['AURORA_FIRMWARE_DT'] = firmware
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                self.apply()
+            self.assertIn('Stage 2 left unchanged', out.getvalue())
+            self.assertNotIn('Stage 2 verified', out.getvalue())
+            self.assertNotIn('--retry', out.getvalue())
+            self.assertFalse(self.marker.exists())
+            self.assertFalse(self.candidate.exists())
+            self.assertEqual(self.ctxr.read_bytes(), b'GOOD-CTXR')
+            self.assertEqual(attempt.read_bytes(), record)
+        self.put('/usr/lib64/m1n1/m1n1.bin', b'AURA-2')
+        self.apply()
+        self.assertEqual(self.marker.read_bytes(), b'armed\nm1n1/boot-ctxr.bin.next\n')
+        self.assertTrue(self.candidate.read_bytes().startswith(b'AURA-2'))
+        self.assertEqual(self.ctxr.read_bytes(), b'GOOD-CTXR')
+        self.assertEqual(attempt.read_bytes(), record)
+
+    def test_interrupted_ctxr_checks_live_generation(self):
+        self.interrupted_ctxr()
+        self.attempt(self.ctxr.read_bytes()).write_text(json.dumps({'generation': 1}))
+        self.put('/usr/lib/modules/7.3/dtb-abi', b'2\n')
+        with self.assertRaisesRegex(bootchain.Refused, 'live Stage 2 carries generation 1'):
+            self.apply()
+        self.assertFalse(self.marker.exists())
+        self.assertEqual(self.ctxr.read_bytes(), b'GOOD-CTXR')
+
+    def test_spent_foreign_marker_still_protects_ctxr(self):
+        self.ctxr_setup()
+        foreign = b'spent\nm1n1/other.bin\n'
+        self.marker.write_bytes(foreign)
+        with self.assertRaisesRegex(bootchain.Refused, 'another aura-try'):
+            self.apply()
+        self.assertEqual(self.marker.read_bytes(), foreign)
+        self.assertFalse(self.candidate.exists())
+        self.assertEqual(self.ctxr.read_bytes(), b'GOOD-CTXR')
+
     def test_ctxr_trial_keeps_both_live_slots(self):
         self.ctxr_setup()
         self.apply()
@@ -788,6 +859,7 @@ class TrialTests(unittest.TestCase):
         with patch('builtins.print') as log:
             self.apply()  # Reverting to the failed candidate does not retry it.
         self.assertIn('already attempted', log.call_args_list[0][0][0])
+        self.assertNotIn('--retry', log.call_args_list[0][0][0])
         self.assertEqual(self.marker.read_bytes(), b'spent\nm1n1/boot.bin.next\n')
         self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
 
