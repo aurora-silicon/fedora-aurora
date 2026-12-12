@@ -54,12 +54,13 @@ class HardwareMuxTests(unittest.TestCase):
                                 self.assertFalse(output.exists() and output.stat().st_size)
                                 continue
                             self.assertEqual(result.returncode, 0, result.stderr)
+                            # Count muxed packets even when the host lacks a software HEVC decoder.
                             info = subprocess.check_output([
-                                'ffprobe', '-v', 'error', '-select_streams', 'v:0', '-count_frames',
-                                '-show_entries', 'stream=codec_name,extradata_size,nb_read_frames',
+                                'ffprobe', '-v', 'error', '-select_streams', 'v:0', '-count_packets',
+                                '-show_entries', 'stream=codec_name,extradata_size,nb_read_packets',
                                 '-of', 'json', output,
                             ], timeout=15)
                             stream, = json.loads(info)['streams']
                             self.assertEqual(stream['codec_name'], codec)
                             self.assertGreater(stream['extradata_size'], 0)
-                            self.assertEqual(int(stream['nb_read_frames']), count)
+                            self.assertEqual(int(stream['nb_read_packets']), count)
