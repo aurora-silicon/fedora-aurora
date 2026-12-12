@@ -100,7 +100,7 @@ Name:           ffmpeg
 %global pkg_name %{name}%{?pkg_suffix}
 
 Version:        9.0.2
-Release:        4%{?dist}.aurora4
+Release:        4%{?dist}.aurora5
 Summary:        A complete solution to record, convert and stream audio and video
 License:        GPL-3.0-or-later
 URL:            https://ffmpeg.org/
@@ -114,6 +114,7 @@ Source21:       enable_encoders
 Source22:       ffmpeg-first-packet-headers.patch
 Source23:       ffmpeg-v4l2-early-eof.patch
 Source24:       ffmpeg-upstream-empty-flush.patch
+Source25:       ffmpeg-v4l2-output-color.patch
 
 # Fixes for reduced codec selection on free build
 Patch1:         ffmpeg-codec-choice.patch
@@ -713,6 +714,7 @@ This build includes native H.264 and HEVC decoding and Aurora's V4L2 codecs.
 %{__patch} -p1 --fuzz=0 --no-backup-if-mismatch < %{SOURCE22}
 %{__patch} -p1 --fuzz=0 --no-backup-if-mismatch < %{SOURCE23}
 %{__patch} -p1 --fuzz=0 --no-backup-if-mismatch < %{SOURCE24}
+%{__patch} -p1 --fuzz=0 --no-backup-if-mismatch < %{SOURCE25}
 install -m 0644 %{SOURCE20} enable_decoders
 install -m 0644 %{SOURCE21} enable_encoders
 # fix -O3 -g in host_cflags
@@ -1037,6 +1039,9 @@ rm -rf %{buildroot}%{_datadir}
 
 
 %changelog
+* Sat Dec 12 2026 Ryan Murray <ryan@aurorasilicon.org> - 9.0.2-4.aurora5
+- Pass color metadata to V4L2 encoders before setting the output format.
+
 * Sat Dec 12 2026 Ryan Murray <ryan@aurorasilicon.org> - 9.0.2-4.aurora4
 - Collect missing H.264 and HEVC global headers before starting the muxer.
 - Handle empty hardware encoding jobs in V4L2 and the shared hardware encoder.

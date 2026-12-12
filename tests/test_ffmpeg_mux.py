@@ -21,7 +21,7 @@ class HardwareMuxTests(unittest.TestCase):
             spec = files['ffmpeg.spec'].read_text()
             prep = spec.split('%autosetup -S git_am', 1)[1].split('%build', 1)[0]
             for name in ('ffmpeg-first-packet-headers.patch', 'ffmpeg-v4l2-early-eof.patch',
-                         'ffmpeg-upstream-empty-flush.patch'):
+                         'ffmpeg-upstream-empty-flush.patch', 'ffmpeg-v4l2-output-color.patch'):
                 with self.subTest(release=release, patch=name):
                     self.assertEqual(files[name], ROOT / 'packages' / 'ffmpeg' / name)
                     numbers = re.findall(rf'(?m)^Source(\d+):\s+{re.escape(name)}$', spec)
@@ -64,3 +64,28 @@ class HardwareMuxTests(unittest.TestCase):
                             self.assertEqual(stream['codec_name'], codec)
                             self.assertGreater(stream['extradata_size'], 0)
                             self.assertEqual(int(stream['nb_read_packets']), count)
+
+    @unittest.skipUnless(os.environ.get('V4L2_TEST_FFMPEG'), 'requires V4L2 HEVC and trace_headers')
+    def test_hevc_encoder_color_signaling(self):
+        """Inspect the actual SPS so a correct container tag cannot hide a wrong VUI."""
+        ffmpeg = Path(os.environ['V4L2_TEST_FFMPEG']).resolve(strict=True)
+        frame = bytes([64]) * (640 * 480) + bytes([128]) * (640 * 240)
+        bt709 = 'color_primaries=bt709:color_trc=bt709:colorspace=bt709:'
+        for tags, color_range, full in ((bt709, 'tv', 0), (bt709, 'pc', 1), ('', 'pc', 1)):
+            with self.subTest(tags=tags, color_range=color_range):
+                result = subprocess.run([
+                    ffmpeg, '-nostdin', '-hide_banner', '-loglevel', 'info',
+                    '-f', 'rawvideo', '-pixel_format', 'nv12', '-video_size', '640x480',
+                    '-framerate', '30', '-i', 'pipe:0', '-an', '-frames:v', '2',
+                    '-vf', f'setparams={tags}range={color_range}', '-c:v', 'hevc_v4l2m2m',
+                    '-b:v', '2M', '-bf', '0', '-bsf:v', 'trace_headers', '-f', 'hevc', 'pipe:1',
+                ], input=frame * 2, capture_output=True, timeout=15)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertTrue(result.stdout)
+                trace = result.stderr.decode(errors='replace')
+                expected = {'video_full_range_flag': full}
+                if tags:
+                    expected.update(colour_primaries=1, transfer_characteristics=1, matrix_coefficients=1)
+                for field, value in expected.items():
+                    found = re.findall(rf'\b{field}\s+[01]+\s*=\s*(\d+)', trace)
+                    self.assertEqual(set(found), {str(value)}, field)
