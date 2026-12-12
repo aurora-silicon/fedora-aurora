@@ -97,7 +97,9 @@ path names that candidate. It saves `<target>.prev`, atomically renames `.next` 
 flushes the ESP, verifies the live image's SHA-256, and removes the marker.
 During rotation, an older backup is kept as `<target>.prev.saved` until the
 marker removal is flushed. On publication failure the updater restores the live
-image and older backup and keeps the candidate. If interruption leaves a
+image and older backup by renaming them before recreating the candidate. If
+the ESP is full or another write fails, the candidate may be missing. Preserve
+the receipt and attempt record for inspection. If interruption leaves a
 `.prev.saved` file, preserve it and the trial evidence for recovery. Further
 trials stop until the backup state has been reconciled.
 

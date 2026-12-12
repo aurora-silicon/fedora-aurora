@@ -1,4 +1,5 @@
 import contextlib
+import errno
 import functools
 import gzip
 import hashlib
@@ -1453,6 +1454,59 @@ soc@200000000 {{ {first_soc} }}; soc@2308000000 {{}}; soc {{ {plain_soc} }}; }};
         self.assertEqual(self.target.read_bytes(), payload)
         self.assertFalse(self.marker.exists())
         self.assertFalse(self.prev.with_suffix('.prev.saved').exists())
+
+    def test_full_esp_after_publication_restores_live_before_recreating_candidate(self):
+        self.trial_setup()
+        self.apply()
+        self.trial_boot()
+        self.sane()
+        payload = self.candidate.read_bytes()
+        self.prev.write_bytes(b'OLDER')
+        attempt = self.attempt(payload)
+        pending = attempt.read_bytes()
+        receipt = self.candidate.with_name(self.candidate.name + '.json')
+        self.assertEqual(receipt.read_bytes(), pending)
+        replace = bootchain.replace_file
+
+        def fail_after_publish(path, data):
+            if not self.candidate.exists():
+                raise OSError(errno.ENOSPC, 'ESP full', str(path))
+            replace(path, data)
+
+        self.flush.reset_mock()
+        self.flush.side_effect = [None, OSError('publication flush failed'), None]
+        with patch.object(bootchain, 'replace_file', fail_after_publish):
+            with self.assertRaisesRegex(OSError, 'ESP full'):
+                self.commit()
+        self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
+        self.assertEqual(self.prev.read_bytes(), b'OLDER')
+        self.assertFalse(self.prev.with_suffix('.prev.saved').exists())
+        self.assertFalse(self.candidate.exists())
+        self.assertEqual(receipt.read_bytes(), pending)
+        self.assertEqual(attempt.read_bytes(), pending)
+        self.assertEqual(self.marker.read_bytes(), b'spent\nm1n1/boot.bin.next\n')
+        self.assertEqual(self.flush.call_count, 3)
+
+    def test_candidate_rewrite_error_without_previous_backup_keeps_live(self):
+        self.trial_setup()
+        self.apply()
+        self.trial_boot()
+        self.sane()
+        replace = bootchain.replace_file
+
+        def fail_candidate(path, data):
+            if path == self.candidate:
+                raise OSError(errno.EIO, 'candidate write failed')
+            replace(path, data)
+
+        self.flush.reset_mock()
+        self.flush.side_effect = [None, OSError('publication flush failed'), None]
+        with patch.object(bootchain, 'replace_file', fail_candidate):
+            with self.assertRaisesRegex(OSError, 'candidate write failed'):
+                self.commit()
+        self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
+        self.assertTrue(self.marker.exists())
+        self.assertEqual(self.flush.call_count, 3)
 
     def test_failed_marker_removal_restores_both_images(self):
         self.trial_setup()

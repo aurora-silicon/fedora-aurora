@@ -1350,6 +1350,7 @@ class Update:
         previous = target.read_bytes()
         backup, saved = self.backup_paths(target)
         rotating = backup.is_file()
+        published = False
         if rotating:
             # Keep the old inode until commit. Rollback needs no space for another copy.
             os.replace(backup, saved)
@@ -1360,19 +1361,27 @@ class Update:
             self.flush_esp()
             # Same-directory rename publishes exactly the verified trial file.
             os.replace(candidate, target)
+            published = True
             sync_dir(target.parent)
             self.flush_esp()
             if hashlib.sha256(target.read_bytes()).hexdigest() != details['sha256']:
                 raise Refused('committed Stage 2 read-back sha256 mismatch')
             marker.unlink()
         except (OSError, Refused, subprocess.SubprocessError):
-            if not candidate.exists():
-                replace_file(candidate, payload)
-                replace_file(target, previous)
+            # Restore both original names before allocating any more ESP space.
+            # A failed restore must leave the older backup in .prev.saved.
+            if published:
+                os.replace(backup, target)
             if rotating:
                 os.replace(saved, backup)
-                sync_dir(backup.parent)
-            self.flush_esp()
+            try:
+                sync_dir(target.parent)
+                if published:
+                    replace_file(candidate, payload)
+                    if not rotating:
+                        replace_file(backup, previous)
+            finally:
+                self.flush_esp()
             raise
         sync_dir(marker.parent)
         self.flush_esp()
