@@ -6,9 +6,11 @@ set -euo pipefail
 [[ ! -f /etc/sysconfig/update-m1n1 ]] || source /etc/sysconfig/update-m1n1
 # shellcheck disable=SC1091
 [[ ! -f /etc/sysconfig/update-aura ]] || source /etc/sysconfig/update-aura
-if [[ -n ${AURA_UPDATE_DISABLED+x} ]]; then
-    [[ -z $AURA_UPDATE_DISABLED ]] || exit 0
-elif [[ -n ${M1N1_UPDATE_DISABLED:-} ]]; then
+if [[ -n ${AURA_UPDATE_DISABLED-${M1N1_UPDATE_DISABLED:-}} ]]; then
+    if [[ ${1:-} == --check ]]; then
+        echo 'update-aura: updates disabled, ESP not checked' >&2
+        exit 1
+    fi
     exit 0
 fi
 # shellcheck disable=SC1091
@@ -61,7 +63,7 @@ if [[ ${1:-} == --allow-downgrade ]]; then
 fi
 mode=${1:-}
 case $mode in
-    --commit|--guard|--retry|--transaction-begin|--transaction-end)
+    --check|--commit|--guard|--retry|--transaction-begin|--transaction-end)
         ! $allow_downgrade || [[ $mode == --retry ]] || { echo "unknown update-aura option" >&2; exit 2; }
         export AURORA_KERNEL_ACTION=refresh AURORA_KERNEL_VERSION=
         export TARGET=${TARGET:-}
@@ -137,7 +139,7 @@ ESP_DEVICE=$(findmnt -nro SOURCE --target "$ESP_ROOT")
 ESP_FSTYPE=$(findmnt -nro FSTYPE --target "$ESP_ROOT")
 export ESP_ROOT ESP_DEVICE ESP_FSTYPE
 args=()
-[[ $mode != --commit && $mode != --guard && $mode != --retry ]] || args+=("$mode")
+[[ $mode != --check && $mode != --commit && $mode != --guard && $mode != --retry ]] || args+=("$mode")
 ! $refused || args=(--finish-add)
 ! $allow_downgrade || args+=(--allow-downgrade)
 if ! python3 /usr/libexec/aurora/bootchain.py "${args[@]}"; then

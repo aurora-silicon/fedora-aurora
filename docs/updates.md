@@ -58,6 +58,13 @@ image stays unchanged. Resolve the reason shown by the updater before rebooting.
 A pending trial still needs a successful boot and commit. An image build with no
 device tree or target can install its boot inputs before its first kernel.
 
+Before installing boot inputs on a Mac, run `sudo update-aura --check` with
+an updater that supports it. This checks the current inputs and, on trial-capable
+systems, the mounted ESP for a conflicting trial. It does not arm a trial or
+reserve the slot. If another tool owns the marker, leave it in place and have
+that tool's owner finish the trial first. The RPM trigger checks again during
+apply. The check cannot predict whether new packages will compose or boot.
+
 ## Device trees and the next boot
 
 Device trees describe the Mac's hardware. They ship with the kernel, but the bootloader needs them
@@ -87,8 +94,12 @@ without a uevent. A device that never binds, one whose probe ended in an error i
 trial uncommitted, to the guard below.
 The service also checks that the candidate still matches its recorded hash and that the booted trial
 path names that candidate. It saves `<target>.prev`, atomically renames `.next` over the live image,
-flushes the ESP, verifies the live image's SHA-256, and removes the marker. The backup remains available
-for recovery. If a write or read-back fails, it restores the previous live image and keeps the candidate.
+flushes the ESP, verifies the live image's SHA-256, and removes the marker.
+During rotation, an older backup is kept as `<target>.prev.saved` until the
+marker removal is flushed. On publication failure the updater restores the live
+image and older backup and keeps the candidate. If interruption leaves a
+`.prev.saved` file, preserve it and the trial evidence for recovery. Further
+trials stop until the backup state has been reconciled.
 
 The trial retains Stage 1's watchdog fallback. A twelve-minute `aurora-stage2-guard.timer` also reboots
 an uncommitted trial, covering a Linux boot that feeds the hardware watchdog but cannot pass the checks

@@ -644,6 +644,14 @@ class Recipes(unittest.TestCase):
                                     capture_output=True, text=True)
             return result, calls.read_text().split() if calls.exists() else []
 
+    def test_explicit_check_reaches_mounted_esp_without_apply(self):
+        result, calls = self.run_entry_point('--check', target='/esp/m1n1/boot.bin')
+        self.assertEqual((result.returncode, calls), (0, ['--check', '--check']), result.stderr)
+
+    def test_disabled_updater_cannot_report_a_successful_check(self):
+        result, calls = self.run_entry_point('--check', AURA_UPDATE_DISABLED='1')
+        self.assertEqual((result.returncode, calls), (1, []))
+
     def test_a_removal_inside_a_package_transaction_stops_before_the_esp(self):
         result, calls = self.run_entry_point(defer=0, AURORA_KERNEL_ACTION='remove',
                                              AURORA_KERNEL_VERSION='7.3.0-40.fc44.aurora.aarch64')

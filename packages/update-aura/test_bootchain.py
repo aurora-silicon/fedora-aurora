@@ -721,6 +721,20 @@ class TrialTests(unittest.TestCase):
         self.assertFalse(self.marker.exists())
         self.assertEqual(self.ctxr.read_bytes(), b'GOOD-CTXR')
 
+    def test_mounted_check_refuses_foreign_marker_even_before_inputs_change(self):
+        self.ctxr_setup()
+        self.ctxr.write_bytes(bootchain.Update(self.root, self.env).plan()[3])
+        self.assertEqual(bootchain.main(['--check'], self.root, self.env), 0)
+        for state in ('armed', 'spent'):
+            foreign = f'{state}\nm1n1/lab.bin\n'.encode()
+            self.marker.write_bytes(foreign)
+            with contextlib.redirect_stderr(io.StringIO()) as log:
+                self.assertEqual(bootchain.main(['--check'], self.root, self.env), 1)
+            self.assertIn('another aura-try owns', log.getvalue())
+            self.assertEqual(self.marker.read_bytes(), foreign)
+        self.assertFalse(self.candidate.exists())
+        self.assertFalse((self.root / 'boot/dtb-7.3').exists())
+
     def test_spent_foreign_marker_still_protects_ctxr(self):
         self.ctxr_setup()
         foreign = b'spent\nm1n1/other.bin\n'
@@ -728,6 +742,7 @@ class TrialTests(unittest.TestCase):
         with self.assertRaisesRegex(bootchain.Refused, 'another aura-try'):
             self.apply()
         self.assertEqual(self.marker.read_bytes(), foreign)
+        self.assertFalse((self.root / 'boot/dtb-7.3').exists())
         self.assertFalse(self.candidate.exists())
         self.assertEqual(self.ctxr.read_bytes(), b'GOOD-CTXR')
 
@@ -1416,6 +1431,68 @@ soc@200000000 {{ {first_soc} }}; soc@2308000000 {{}}; soc {{ {plain_soc} }}; }};
         with patch.object(bootchain.subprocess, 'run') as command:
             bootchain.Update(self.root, self.env).guard()
         command.assert_not_called()
+
+    def test_previous_backup_survives_failed_commit_then_rotates_on_success(self):
+        self.trial_setup()
+        self.apply()
+        self.trial_boot()
+        self.sane()
+        payload = self.candidate.read_bytes()
+        self.prev.write_bytes(b'OLDER')
+        for fail in (0, 1):
+            self.flush.side_effect = [None] * fail + [OSError('flush failed'), None]
+            with self.assertRaisesRegex(OSError, 'flush failed'):
+                self.commit()
+            self.assertEqual(self.prev.read_bytes(), b'OLDER')
+            self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
+            self.assertEqual(self.candidate.read_bytes(), payload)
+            self.assertEqual(self.marker.read_bytes(), b'spent\nm1n1/boot.bin.next\n')
+        self.flush.side_effect = None
+        self.commit()
+        self.assertEqual(self.prev.read_bytes(), b'GOOD-STAGE2')
+        self.assertEqual(self.target.read_bytes(), payload)
+        self.assertFalse(self.marker.exists())
+        self.assertFalse(self.prev.with_suffix('.prev.saved').exists())
+
+    def test_failed_marker_removal_restores_both_images(self):
+        self.trial_setup()
+        self.apply()
+        self.trial_boot()
+        self.sane()
+        payload = self.candidate.read_bytes()
+        self.prev.write_bytes(b'OLDER')
+        unlink = Path.unlink
+
+        def fail_marker(path, *args, **kwargs):
+            if path == self.marker:
+                raise OSError('marker removal failed')
+            return unlink(path, *args, **kwargs)
+
+        with patch.object(Path, 'unlink', fail_marker):
+            with self.assertRaisesRegex(OSError, 'marker removal failed'):
+                self.commit()
+        self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
+        self.assertEqual(self.prev.read_bytes(), b'OLDER')
+        self.assertEqual(self.candidate.read_bytes(), payload)
+        self.assertTrue(self.marker.exists())
+
+    def test_interrupted_backup_rotation_is_preserved(self):
+        self.trial_setup()
+        saved = self.prev.with_suffix('.prev.saved')
+        saved.write_bytes(b'OLDER')
+        with self.assertRaisesRegex(bootchain.Refused, 'backup'):
+            self.apply()
+        self.assertFalse(self.marker.exists())
+        saved.unlink()
+        self.apply()
+        self.trial_boot()
+        self.sane()
+        saved.write_bytes(b'OLDER')
+        with self.assertRaisesRegex(bootchain.Refused, 'backup'):
+            self.commit()
+        self.assertEqual(saved.read_bytes(), b'OLDER')
+        self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
+        self.assertTrue(self.candidate.exists())
 
     def test_commit_flush_failure_restores_live_and_keeps_candidate(self):
         self.trial_setup()
