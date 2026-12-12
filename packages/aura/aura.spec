@@ -1,5 +1,5 @@
 %global debug_package %{nil}
-%global commit 1b941fea2069f4049960bcf5ad496252400d0ff9
+%global commit 92bd56f8a310bd7d0858cb7b1dd4745e406ef95b
 # Keep both Stage 1 variants and their tools on the existing handoff.
 %global stage1_commit faaeed17ca249a81b1a377b64afef770c19c7b6b
 # 1 once the pinned source has no monitor (aura#77); %%prep checks it. Such an aura
@@ -29,7 +29,7 @@ Requires: aurora-ctxr-execmem
 Aurora bootloader for Apple Silicon. Built from the recorded Aurora source revision.
 
 %prep
-%autosetup -n aura-1b941fea2069f4049960bcf5ad496252400d0ff9
+%autosetup -n aura-92bd56f8a310bd7d0858cb7b1dd4745e406ef95b
 tar -xzf %{SOURCE1} -C ..
 found=0
 if [ -f src/ctxr_exec.c ] || [ ! -f src/monitor.c ]; then found=1; fi
@@ -90,7 +90,7 @@ install -Dm644 ../aura-%{stage1_commit}/tools/recovery/enroll-stage1.sh %{buildr
 
 %changelog
 * Sat Dec 12 2026 Aurora Silicon <hey@djdev.me> - 1.0.0~b20-4
-- Refresh ESP Stage 2 to 1b941fea2069 and retain the Stage 1 sources.
+- Refresh ESP Stage 2 to 92bd56f8a310 and retain the Stage 1 sources.
 
 * Sat Dec 12 2026 Aurora Silicon <hey@djdev.me> - 1.0.0~b20-3
 - Refresh ESP Stage 2 only. Keep both Stage 1 builds and tools at faaeed17.
