@@ -538,6 +538,29 @@ class SpecTests(unittest.TestCase):
             conf.write_text('GRUB_TERMINAL_OUTPUT="gfxterm"\n')
             run()
             self.assertEqual(conf.read_text(), 'GRUB_TERMINAL_OUTPUT="gfxterm"\n')
+    def test_aura_refresh_keeps_stage1_builds_and_tools_on_their_own_source(self):
+        pin = json.loads((ROOT / 'sources.json').read_text())['aura']
+        stage1 = pin['extra_sources']['aura-stage1']
+        commit = stage1['commit']
+        self.assertEqual(stage1['archive_root'], 'aura-' + commit)
+        self.assertEqual(stage1['source_url'], pin['repository'].replace(
+            'https://github.com/', 'https://codeload.github.com/') + '/tar.gz/' + commit)
+        self.assertRegex(stage1['sha256'], r'^[0-9a-f]{64}$')
+        spec = (ROOT / 'packages/aura/aura.spec').read_text()
+        self.assertIn(f'%global stage1_commit {commit}\n', spec)
+        self.assertIn('Source1: aura-stage1-%{stage1_commit}.tar.gz\n', spec)
+        self.assertIn('tar -xzf %{SOURCE1} -C ..\n', spec)
+        build, install = spec.split('%build\n', 1)[1].split('%install\n', 1)
+        before, after = build.split('cd ../aura-%{commit}\n')
+        setup, builds = before.split('cd ../aura-%{stage1_commit}\n')
+        self.assertNotIn('make ', setup)
+        self.assertEqual(builds.count('make %{?_smp_mflags}'), 2)
+        self.assertNotIn('ESP_STAGE2', builds)
+        self.assertNotIn('release_tag', builds)
+        self.assertIn('ESP_STAGE2=1', after)
+        self.assertIn('../aura-%{stage1_commit}/tools/$t ', install)
+        self.assertIn('../aura-%{stage1_commit}/tools/recovery/enroll-stage1.sh ', install)
+
     def test_aura_ships_both_stage1_forms_from_the_stage1_build(self):
         spec = (ROOT / 'packages' / 'aura' / 'aura.spec').read_text()
         # Both come from the Stage 1 build, before `make clean` rebuilds for Stage 2.
