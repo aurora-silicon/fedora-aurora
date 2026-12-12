@@ -1900,9 +1900,8 @@ class SpecTests(unittest.TestCase):
         self.assertIn('enable aurora-cec-sleep.service', spec)
         self.assertIn('%systemd_post aurora-cec-sleep.service', spec)
         self.assertIn('%{_udevrulesdir}/70-aurora-cec.rules', spec)
-        self.assertIn('Patch0: 0001-cec-mixed-adapters.patch', spec)
-        patch = (ROOT / 'packages/aurora-cec/0001-cec-mixed-adapters.patch').read_text()
-        self.assertIn('test_mixed_apple_then_usb_selects_builtin', patch)
+        self.assertNotIn('Patch0: 0001-cec-mixed-adapters.patch', spec)
+        self.assertFalse((ROOT / 'packages/aurora-cec/0001-cec-mixed-adapters.patch').exists())
         platform = (ROOT / 'packages/aurora-platform/aurora-platform.spec').read_text()
         core = platform.split('%package core', 1)[1].split('%description core', 1)[0]
         self.assertRegex(core, r'(?m)^Requires: .*\baurora-cec\b')
