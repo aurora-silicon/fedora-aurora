@@ -103,12 +103,31 @@ the receipt and attempt record for inspection. If interruption leaves a
 `.prev.saved` file, preserve it and the trial evidence for recovery. Further
 trials stop until the backup state has been reconciled.
 
+For the CTXR path the updater requires a Stage 1 that reports pin support and
+measures the selected image. Before rotating either file it writes the digest
+of the configured image to `m1n1/ctxr.pin`. Until the pin is removed Stage 1
+selects only that image from the configured path or its backup.
+
+After an interrupted CTXR publication, preserve the ESP and attempt records.
+On an ordinary boot of the measured saved image, use
+`sudo update-aura --recover-ctxr` on its own. It runs under the updater locks.
+With a pending receipt it restores the previous image and retains the candidate.
+With a committed record it verifies the publication and finishes cleanup.
+It does not arm a trial or reboot. An incomplete temporary pin, an unrelated
+marker or inconsistent records require inspection. Do not delete the pin or
+use this command to dispose of another tool's spent marker.
+
 The trial retains Stage 1's watchdog fallback. A twelve-minute `aurora-stage2-guard.timer` also reboots
 an uncommitted trial, covering a Linux boot that feeds the hardware watchdog but cannot pass the checks
 or reach the commit service. It does nothing after a successful commit or on an ordinary boot.
 
-If Stage 1 fell back, the commit service logs a notice saying so, keeps the working image, and
-leaves `.next` and `.next.json` for inspection. On an encrypted install, a trial boot that stops at
+When a marker is spent and the boot reports no trial, the commit service checks the
+candidate, receipt and pending attempt. It compares the configured file with the SHA-256
+recorded before arming. This checks the previous image on disk. It cannot establish which
+image ran. An interrupted backup rotation, inconsistent files or an older receipt without
+the previous hash requires inspection. The service leaves the files untouched.
+
+On an encrypted install, a trial boot that stops at
 the disk passphrase prompt (for example, powered off or left unattended) spends `aura-try` the same
 way as a failed Stage 2, because Stage 1 cannot distinguish the two. Before arming the marker, the
 updater records the attempt under `/var/lib/aurora-stage2/attempts/<candidate sha256>`. Package

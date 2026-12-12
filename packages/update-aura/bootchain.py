@@ -846,7 +846,177 @@ class Update:
                 not stat.S_ISBLK(os.stat(device).st_mode)):
             raise Refused('aura-try requires a mounted block-device FAT ESP')
 
-    def trial_paths(self):
+    def check_pin(self):
+        if not self.env.get('ESP_ROOT'):
+            return
+        directory = self.path(self.env['ESP_ROOT']) / 'm1n1'
+        for name in ('ctxr.pin', 'ctxr.tmp'):
+            path = directory / name
+            if path.exists() or path.is_symlink():
+                raise Refused(f'interrupted CTXR publication: preserve {path}')
+
+    def pin_target(self, target):
+        return self.esp_relative(target) == 'm1n1/boot-ctxr.bin'
+
+    def pin_capability(self, image):
+        prop = self.path('/proc/device-tree/chosen/aurora,stage1-ctxr-pin')
+        version, aura = self.stage1_version()
+        if (not prop.is_file() or prop.read_bytes() != b'v1\0'
+                or (aura_release(version, aura) or ()) < RECORDING_STAGE1
+                or self.stage1_loaded() != {loaded_digest(image)}):
+            raise Refused('missing CTXR pin capability or wrong Stage 1 measurement')
+
+    @staticmethod
+    def file_hash(path):
+        if path.is_symlink() or (path.exists() and not path.is_file()):
+            raise Refused(f'unsafe CTXR file: {path}')
+        return hashlib.sha256(path.read_bytes()).hexdigest() if path.exists() else None
+
+    def pin_move(self, source, dest):
+        # Never overwrite a late owner. FAT does not support link(2).
+        import ctypes
+        c = ctypes.CDLL(None, use_errno=True)
+        c.renameat2.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
+        c.renameat2.restype = ctypes.c_int
+        if c.renameat2(-100, os.fsencode(source), -100, os.fsencode(dest), 1):
+            error = ctypes.get_errno()
+            raise OSError(error, os.strerror(error), str(dest))
+        sync_dir(dest.parent)
+
+    def publish_ctxr(self, paths, details, attempt, payload, previous):
+        target, candidate, receipt, marker, relative = paths
+        backup, older = self.backup_paths(target)
+        pin, temp = target.parent / 'ctxr.pin', target.parent / 'ctxr.tmp'
+        self.pin_capability(payload)
+        digest = hashlib.sha256(previous).digest()
+        if (not previous or max(len(previous), len(payload)) > 16 * 1024 * 1024
+                or details.get('previous_sha256') != digest.hex()
+                or details['sha256'] == digest.hex() or 'result' in details
+                or attempt != self.attempts() / details['sha256']
+                or 'backup_sha256' not in details or self.file_hash(backup) != details['backup_sha256']):
+            raise Refused('CTXR parent or backup changed')
+        with temp.open('xb', buffering=0) as stream:
+            if stream.write(digest) != len(digest):
+                raise Refused('short CTXR pin write')
+            os.fsync(stream.fileno())
+        self.pin_move(temp, pin)
+        self.flush_esp()
+        if (pin.read_bytes() != digest or target.read_bytes() != previous
+                or candidate.read_bytes() != payload or self.marker(marker) != ('spent', relative)
+                or self.file_hash(backup) != details['backup_sha256']
+                or json.loads(attempt.read_bytes()) != details or json.loads(receipt.read_bytes()) != details):
+            raise Refused('CTXR inputs changed during pin installation')
+        if backup.exists():
+            self.pin_move(backup, older)
+        replace_file(backup, previous)
+        self.flush_esp()
+        if backup.read_bytes() != previous or pin.read_bytes() != digest:
+            raise Refused('CTXR rollback readback failed')
+        os.replace(candidate, target)
+        sync_dir(target.parent)
+        self.flush_esp()
+        if (target.read_bytes() != payload or backup.read_bytes() != previous
+                or pin.read_bytes() != digest or self.marker(marker) != ('spent', relative)):
+            raise Refused('CTXR publication readback failed')
+        marker.unlink()
+        sync_dir(marker.parent)
+        self.flush_esp()
+        if (json.loads(attempt.read_bytes()) != details or json.loads(receipt.read_bytes()) != details
+                or self.file_hash(older) != details['backup_sha256']):
+            raise Refused('CTXR publication evidence changed')
+        completed = dict(details, result='committed')
+        replace_file(attempt, (json.dumps(completed, sort_keys=True) + '\n').encode())
+        self.finish_ctxr(paths, details)
+        print(f'committed {relative}, sha256 {details["sha256"]}')
+
+    def finish_ctxr(self, paths, details):
+        target, candidate, receipt, marker, _ = paths
+        backup = target.with_name(target.name + '.prev')
+        older = backup.with_name(backup.name + '.saved')
+        pin = target.parent / 'ctxr.pin'
+        self.flush_esp()
+        if (json.loads(receipt.read_bytes()) != details
+                or self.attempt(details['sha256'])[1] != dict(details, result='committed')
+                or marker.exists() or candidate.exists() or (target.parent / 'ctxr.tmp').exists()
+                or self.file_hash(target) != details['sha256']
+                or self.file_hash(backup) != details['previous_sha256']
+                or pin.read_bytes().hex() != details['previous_sha256']):
+            raise Refused('CTXR commit not verified')
+        if older.exists():
+            if self.file_hash(older) != details['backup_sha256']:
+                raise Refused('unexpected rotated CTXR backup')
+            older.unlink()
+            sync_dir(older.parent)
+            self.flush_esp()
+            return self.finish_ctxr(paths, details)
+        self.clear_pin(pin)
+
+    def clear_pin(self, pin):
+        pin.unlink()
+        sync_dir(pin.parent)
+        self.flush_esp()
+        if pin.exists():
+            raise Refused('CTXR pin removal uncertain')
+
+    def recover_ctxr(self):
+        """Explicit recovery under the updater lock, on a measured ordinary boot only."""
+        paths = self.trial_paths(recovery=True)
+        target, candidate, receipt, marker, relative = paths
+        pin, temp = target.parent / 'ctxr.pin', target.parent / 'ctxr.tmp'
+        backup = target.with_name(target.name + '.prev')
+        older = backup.with_name(backup.name + '.saved')
+        if (not self.pin_target(target) or self.chosen('aurora,trial') or temp.exists()
+                or pin.is_symlink() or not pin.is_file() or not receipt.is_file()):
+            raise Refused('no recoverable CTXR pin on this boot')
+        details = json.loads(receipt.read_bytes())
+        if (not isinstance(details, dict) or 'backup_sha256' not in details
+                or any(not isinstance(details.get(key), str) or not re.fullmatch('[0-9a-f]{64}', details[key])
+                       for key in ('previous_sha256', 'sha256')) or details.get('path') != relative):
+            raise Refused('invalid CTXR recovery receipt')
+        before, after = details['previous_sha256'], details['sha256']
+        prior = details['backup_sha256']
+        attempt, recorded = self.attempt(after)
+        if (pin.stat().st_size != 32 or pin.read_bytes().hex() != before or before == after
+                or 'result' in details or attempt.is_symlink()
+                or attempt != self.attempts() / after or self.marker(marker) not in (None, ('spent', relative))):
+            raise Refused('unrecognized CTXR recovery state')
+        live, saved, rotated, trial = map(self.file_hash, (target, backup, older, candidate))
+        if live != before and saved != before:
+            raise Refused('CTXR rollback missing')
+        self.pin_capability((target if live == before else backup).read_bytes())
+        if recorded == dict(details, result='committed'):
+            self.finish_ctxr(paths, details)
+            return
+        if (recorded != details or (live, trial) not in ((before, after), (after, None), (None, after))
+                or not ((rotated == prior and saved in (None, before))
+                        or (rotated is None and saved == prior and live == before))):
+            raise Refused('inconsistent CTXR rollback evidence')
+        # Move the candidate aside first. The pin still selects the backup
+        # during the interval in which the configured name is absent.
+        if live == after:
+            self.pin_move(target, candidate)
+        if live != before:
+            self.pin_move(backup, target)
+        self.flush_esp()
+        if self.file_hash(target) != before:
+            raise Refused('CTXR rollback readback failed')
+        if rotated is not None:
+            os.replace(older, backup)
+            sync_dir(backup.parent)
+        elif prior is None and backup.exists():
+            backup.unlink()
+            sync_dir(backup.parent)
+        self.flush_esp()
+        if (self.file_hash(target) != before or self.file_hash(candidate) != after
+                or self.file_hash(backup) != prior or older.exists() or pin.read_bytes().hex() != before
+                or json.loads(attempt.read_bytes()) != details or json.loads(receipt.read_bytes()) != details
+                or self.marker(marker) not in (None, ('spent', relative))):
+            raise Refused('CTXR rollback not verified')
+        self.clear_pin(pin)
+
+    def trial_paths(self, *, recovery=False):
+        if not recovery:
+            self.check_pin()
         self.check_esp()
         target = self.target()
         esp = self.path(self.env['ESP_ROOT'])
@@ -1029,6 +1199,9 @@ class Update:
         if current and current[1] != relative:
             raise Refused('another aura-try owns the ESP marker')
         self.backup_paths(target)
+        if (self.pin_target(target) and target.exists()
+                and (self.chosen('aurora,stage1-ctxr-pin') or not self.stage1_hold(target))):
+            self.pin_capability(target.read_bytes())
         return current
 
     def stage_trial(self, selected, payload):
@@ -1087,7 +1260,10 @@ class Update:
         replace_file(candidate, payload)
         self.verify_stage2(candidate.read_bytes(), offset)
         details = {'kernel': selected, 'path': relative, 'sha256': hashlib.sha256(payload).hexdigest(),
+                   'previous_sha256': hashlib.sha256(target.read_bytes()).hexdigest(),
                    'dtb_offset': offset, 'generation': self.selected_generation}
+        if self.pin_target(target):
+            details['backup_sha256'] = self.file_hash(self.backup_paths(target)[0])
         replace_file(receipt, (json.dumps(details, sort_keys=True) + '\n').encode())
         # Persist before arming. An interrupted update must never automatically
         # grant this kernel another attempt. Marker is always the last write.
@@ -1123,6 +1299,8 @@ class Update:
         if current != ('spent', relative):
             raise Refused('no spent Stage 2 trial to retry')
         self.backup_paths(target)
+        if self.pin_target(target):
+            self.pin_capability(target.read_bytes())
         if not candidate.exists() or not receipt.exists():
             raise Refused(f'trial {relative} is missing its candidate or receipt')
         details = json.loads(receipt.read_text())
@@ -1142,6 +1320,10 @@ class Update:
         _, recorded = self.attempt(digest)
         if recorded != details or recorded.get('result') is not None:
             raise Refused('trial receipt does not match an uncommitted attempt')
+        if self.pin_target(target) and (self.file_hash(target) != details.get('previous_sha256')
+                                        or 'backup_sha256' not in details
+                                        or self.file_hash(self.backup_paths(target)[0]) != details['backup_sha256']):
+            raise Refused('CTXR retry parent or backup changed')
         selected, _, _, _ = self.plan()
         if details['kernel'] != selected:
             raise Refused(f'spent trial is for kernel {details["kernel"]}, not {selected}')
@@ -1319,7 +1501,18 @@ class Update:
                   'that trial is not managed here, nothing to commit')
             return
         if current[0] == 'spent' and not trial:
-            print(f'aurora-stage2-commit: trial {relative} fell back; live Stage 2 kept, '
+            # A restart after publishing .next can leave a spent marker with
+            # the candidate at the configured path. Older Stage 1s (e.g. b8)
+            # report a version but no digest of the image they actually loaded.
+            self.backup_paths(target)
+            details = self.armed_trial(candidate, receipt, relative)
+            if not details or details.get('result') is not None or not target.is_file():
+                raise Refused(f'cannot verify fallback for {relative}')
+            current_hash = hashlib.sha256(target.read_bytes()).hexdigest()
+            if (current_hash == details['sha256'] or current_hash != details.get('previous_sha256')
+                    or self.stage1_hold(target)):
+                raise Refused(f'cannot verify the previous Stage 2 for {relative}')
+            print(f'aurora-stage2-commit: trial {relative} spent; previous Stage 2 verified on disk, '
                   f'candidate left for inspection (if the trial stopped before unlocking '
                   f'the disk, run {self.retry_command!r} to try it once more)')
             return
@@ -1349,6 +1542,8 @@ class Update:
         self.sanity()
         previous = target.read_bytes()
         backup, saved = self.backup_paths(target)
+        if self.pin_target(target):
+            return self.publish_ctxr(self.trial_paths(), details, attempt, payload, previous)
         rotating = backup.is_file()
         published = False
         if rotating:
@@ -1430,6 +1625,7 @@ class Update:
         return output
 
     def apply(self):
+        self.check_pin()
         selected, source, own, payload = self.plan()
         payload = self.sign(payload)
         target = self.target()
@@ -1437,6 +1633,8 @@ class Update:
             raise Refused('Stage 2 target is a symlink')
         previous = target.read_bytes() if target.exists() else None
         trial = previous is not None and self.supports_trial()
+        if self.pin_target(target) and (previous is None or (previous != payload and not trial)):
+            raise Refused('CTXR update needs a saved image and pin-capable trial loader')
         if trial and previous != payload:
             # Check before publishing DTBs, then recheck when arming the trial.
             self.check_trial_owner(self.trial_paths())
@@ -1743,17 +1941,18 @@ REFUSALS = (Refused, OSError, ValueError, subprocess.SubprocessError)
 
 
 def refuse(error):
-    print(f'update-aura: {error}; keeping the last complete Stage 2 and trial evidence', file=sys.stderr)
+    print(f'update-aura: {error}; preserve the Stage 2 files and trial evidence', file=sys.stderr)
 
 
 def main(argv=None, root=Path('/'), env=None):
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument('--check', action='store_true')
     # After a refused --check for an added kernel: exit 0 when kernel-install may finish adding it.
     parser.add_argument('--finish-add', action='store_true')
     parser.add_argument('--commit', action='store_true')
     parser.add_argument('--guard', action='store_true')
     parser.add_argument('--retry', action='store_true')
+    parser.add_argument('--recover-ctxr', action='store_true')
     parser.add_argument('--wait-probe', action='store_true')
     parser.add_argument('--cleanup-remove', action='store_true')
     # Exit 0 when the removal was left to the running package transaction.
@@ -1765,6 +1964,13 @@ def main(argv=None, root=Path('/'), env=None):
     args = parser.parse_args(argv)
     try:
         update = Update(root, env, allow_downgrade=args.allow_downgrade)
+        if args.recover_ctxr:
+            if list(sys.argv[1:] if argv is None else argv) != ['--recover-ctxr'] or update.action != 'refresh':
+                raise Refused('CTXR recovery must run alone')
+            update.recover_ctxr()
+            print('update-aura: recovered CTXR publication, no trial armed')
+            return 0
+        update.check_pin()
         if args.guard:
             update.guard()
         elif args.wait_probe:

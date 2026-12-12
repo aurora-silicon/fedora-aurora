@@ -647,6 +647,70 @@ class TrialTests(unittest.TestCase):
         self.kernel('7.3', board='j700')
         self.ctxr = self.put('/esp/m1n1/boot-ctxr.bin', b'GOOD-CTXR')
         self.candidate = self.ctxr.with_name('boot-ctxr.bin.next')
+        self.put('/proc/device-tree/chosen/aura,stage1-version', b'1.0.0b20\0')
+        self.capability = self.put('/proc/device-tree/chosen/aurora,stage1-ctxr-pin', b'v1\0')
+        self.measure_ctxr(self.ctxr)
+
+    def measure_ctxr(self, path):
+        self.put('/proc/device-tree/chosen/aurora,measure-0',
+                 b'stage1;0;next-stage;0;0;0;' + hashlib.sha256(path.read_bytes()).hexdigest().encode() + b'\0')
+
+    def test_ctxr_protocol_required_before_arming(self):
+        self.ctxr_setup()
+        self.capability.unlink()
+        with self.assertRaisesRegex(bootchain.Refused, 'pin capability'):
+            self.apply()
+        self.assertFalse(self.marker.exists())
+
+    def test_ctxr_pin_blocks_mutation_and_guard(self):
+        self.ctxr_setup()
+        self.apply()
+        self.marker.write_bytes(b'spent\nm1n1/boot-ctxr.bin.next\n')
+        self.put('/proc/device-tree/chosen/aurora,trial', b'm1n1/boot-ctxr.bin.next\0')
+        self.put('/esp/m1n1/ctxr.pin', hashlib.sha256(self.ctxr.read_bytes()).digest())
+        for args in (['--check'], [], ['--commit'], ['--retry'], ['--guard']):
+            with patch.object(bootchain.subprocess, 'run') as run:
+                self.assertEqual(bootchain.main(args, self.root, self.env), 1)
+                run.assert_not_called()
+
+    def test_recover_ctxr_requires_a_pin_and_preserves_unrelated_state(self):
+        self.ctxr_setup()
+        self.apply()
+        self.marker.write_bytes(b'spent\nm1n1/j700-daily7.bin\n')
+        args = ['--recover-ctxr']
+        self.assertEqual(bootchain.main(args, self.root, self.env), 1)
+        pin = self.put('/esp/m1n1/ctxr.pin', hashlib.sha256(self.ctxr.read_bytes()).digest())
+        self.assertEqual(bootchain.main(args, self.root, self.env), 1)
+        self.assertEqual(self.marker.read_bytes(), b'spent\nm1n1/j700-daily7.bin\n')
+        self.assertTrue(pin.exists())
+
+    def test_recover_ctxr_rolls_back_an_interrupted_publication(self):
+        self.ctxr_setup()
+        self.apply()
+        payload = self.candidate.read_bytes()
+        self.marker.write_bytes(b'spent\nm1n1/boot-ctxr.bin.next\n')
+        pin = self.put('/esp/m1n1/ctxr.pin', hashlib.sha256(self.ctxr.read_bytes()).digest())
+        self.ctxr.rename(self.ctxr.with_name('boot-ctxr.bin.prev'))
+        self.candidate.rename(self.ctxr)
+        args = ['--recover-ctxr']
+        for options in (['--commit'], ['--allow-downgrade'], args):
+            self.assertEqual(bootchain.main(args + options, self.root, self.env), 1)
+        self.assertTrue(pin.exists())
+        self.assertEqual(bootchain.main(args, self.root, self.env), 0)
+        self.assertEqual(self.ctxr.read_bytes(), b'GOOD-CTXR')
+        self.assertEqual(self.candidate.read_bytes(), payload)
+        self.assertFalse(pin.exists())
+        self.assertEqual(bootchain.main(args, self.root, self.env), 1)
+
+    def test_ctxr_commit_needs_loaded_candidate(self):
+        self.ctxr_setup()
+        self.apply()
+        self.marker.write_bytes(b'spent\nm1n1/boot-ctxr.bin.next\n')
+        self.put('/proc/device-tree/chosen/aurora,trial', b'm1n1/boot-ctxr.bin.next\0')
+        self.sane()
+        with self.assertRaisesRegex(bootchain.Refused, 'measurement'):
+            self.commit()
+        self.assertFalse((self.ctxr.parent / 'ctxr.pin').exists())
 
     def test_trial_candidate_is_the_signed_stage2(self):
         self.trial_setup()
@@ -725,6 +789,7 @@ class TrialTests(unittest.TestCase):
     def test_mounted_check_refuses_foreign_marker_even_before_inputs_change(self):
         self.ctxr_setup()
         self.ctxr.write_bytes(bootchain.Update(self.root, self.env).plan()[3])
+        self.measure_ctxr(self.ctxr)
         self.assertEqual(bootchain.main(['--check'], self.root, self.env), 0)
         for state in ('armed', 'spent'):
             foreign = f'{state}\nm1n1/lab.bin\n'.encode()
@@ -763,6 +828,7 @@ class TrialTests(unittest.TestCase):
         self.marker.write_bytes(b'spent\nm1n1/boot-ctxr.bin.next\n')
         self.put('/proc/device-tree/chosen/aurora,trial', b'm1n1/boot-ctxr.bin.next\0')
         self.sane()
+        self.measure_ctxr(self.candidate)
         self.commit()
         self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
         self.assertEqual(self.ctxr.read_bytes(), payload)
@@ -797,6 +863,60 @@ class TrialTests(unittest.TestCase):
         self.apply()  # Package triggers on the same boot do not rearm.
         self.assertFalse(self.marker.exists())
 
+    def test_b8_interrupted_ctxr_publication_is_not_fallback(self):
+        self.ctxr_setup()
+        self.put('/proc/device-tree/chosen/asahi,m1n1-stage1-version', b'1.0.0b8\0')
+        self.apply()
+        self.marker.write_bytes(b'spent\nm1n1/boot-ctxr.bin.next\n')
+        previous = self.ctxr.with_name('boot-ctxr.bin.prev')
+        saved = previous.with_name(previous.name + '.saved')
+        receipt = self.candidate.with_name(self.candidate.name + '.json')
+        payload = self.candidate.read_bytes()
+        attempt = self.attempt(payload)
+        previous.write_bytes(self.ctxr.read_bytes())
+        saved.write_bytes(b'OLDER')
+        self.candidate.replace(self.ctxr)  # Interrupted before marker removal.
+        paths = (self.marker, self.ctxr, previous, saved, self.candidate, receipt, attempt)
+
+        def inventory():
+            return [p.read_bytes() if p.exists() else None for p in paths]
+
+        for state in ('rotating', 'published', 'duplicate', 'wrong previous', 'missing target'):
+            with self.subTest(state=state):
+                if state == 'published':
+                    saved.unlink()  # No prior backup to rotate.
+                elif state == 'duplicate':
+                    self.candidate.write_bytes(payload)
+                elif state == 'wrong previous':
+                    self.ctxr.write_bytes(b'UNRELATED')
+                elif state == 'missing target':
+                    self.ctxr.unlink()
+                before = inventory()
+                with self.assertRaises(bootchain.Refused):
+                    self.commit()
+                self.assertEqual(inventory(), before)
+
+    def test_spent_trial_requires_matching_uncommitted_receipts(self):
+        self.trial_setup()
+        self.apply()
+        self.marker.write_bytes(b'spent\nm1n1/boot.bin.next\n')
+        receipt = self.candidate.with_name(self.candidate.name + '.json')
+        attempt = self.attempt(self.candidate.read_bytes())
+        details = json.loads(receipt.read_text())
+        self.assertEqual(details.get('previous_sha256'), hashlib.sha256(self.target.read_bytes()).hexdigest())
+        for path in (self.candidate, receipt, attempt):
+            data = path.read_bytes()
+            path.unlink()
+            with self.assertRaises(bootchain.Refused):
+                self.commit()
+            path.write_bytes(data)
+        for invalid in (dict(details, result='committed'),
+                        {k: v for k, v in details.items() if k != 'previous_sha256'}):
+            for path in (receipt, attempt):
+                path.write_text(json.dumps(invalid))
+            with self.assertRaises(bootchain.Refused):
+                self.commit()
+
     def test_fallback_keeps_live_and_never_rearms_this_kernel(self):
         self.trial_setup()
         self.apply()
@@ -805,7 +925,7 @@ class TrialTests(unittest.TestCase):
         with patch('builtins.print') as log:
             self.commit()
         self.assertEqual(log.call_count, 1)
-        self.assertIn('fell back', log.call_args[0][0])
+        self.assertIn('previous Stage 2 verified on disk', log.call_args[0][0])
         self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
         self.assertEqual(self.candidate.read_bytes(), payload)
         self.apply()
@@ -1675,6 +1795,7 @@ class Stage1PathTests(unittest.TestCase):
     def test_stage1_loading_the_ctxr_slot_arms_its_trial(self):
         self.j713_setup()
         self.loaded(self.ctxr.read_bytes())
+        self.put('/proc/device-tree/chosen/aurora,stage1-ctxr-pin', b'v1\0')
         self.hook()
         self.assert_armed('boot-ctxr.bin')
         self.assertEqual(self.ctxr.read_bytes(), b'IMAGE-CTXR##aura_ver##1.0.0b13-g3c491419\0')
@@ -2654,7 +2775,7 @@ class TrialRetryTests(unittest.TestCase):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             self.commit()
-        self.assertIn('fell back', out.getvalue())
+        self.assertIn('previous Stage 2 verified on disk', out.getvalue())
         self.assertIn('sudo update-aura --retry', out.getvalue())
 
         # Automatic re-apply still never rearms, and points to --retry.
