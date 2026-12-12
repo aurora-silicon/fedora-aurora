@@ -1,12 +1,12 @@
 %global debug_package %{nil}
-%global commit faaeed17ca249a81b1a377b64afef770c19c7b6b
+%global commit ab72147f803e04c791bd302c6459524a1eadaf3b
 # 1 once the pinned source has no monitor (aura#77); %%prep checks it. Such an aura
 # moves the kernel into the CTXR window, so it requires a kernel built with
 # CONFIG_ARM64_CTXR_EXECMEM, which kernel-aurora-core provides as aurora-ctxr-execmem.
 %global monitor_free 1
 Name: aura
 Version: 1.0.0~b20
-Release: 2%{?dist}
+Release: 3%{?dist}
 Summary: Aurora bootloader for Apple Silicon
 License: MIT AND GPL-2.0-only
 URL: https://github.com/aurora-silicon/aura
@@ -26,7 +26,7 @@ Requires: aurora-ctxr-execmem
 Aurora bootloader for Apple Silicon. Built from the recorded Aurora source revision.
 
 %prep
-%autosetup -n aura-faaeed17ca249a81b1a377b64afef770c19c7b6b
+%autosetup -n aura-ab72147f803e04c791bd302c6459524a1eadaf3b
 found=0
 if [ -f src/ctxr_exec.c ] || [ ! -f src/monitor.c ]; then found=1; fi
 if [ "$found" != %{monitor_free} ]; then
