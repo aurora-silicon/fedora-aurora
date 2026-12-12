@@ -35,7 +35,7 @@
 
 Name:           gstreamer1-plugins-good
 Version:        1.28.9
-Release:        1%{?dist}.aurora4
+Release:        1%{?dist}.aurora5
 Summary:        GStreamer plugins with good code and licensing
 
 License:        CC0-1.0 AND GPL-2.0-only AND LGPL-2.0-only AND LGPL-2.0-or-later AND LGPL-2.1-only AND LGPL-2.1-or-later AND xlock AND MIT AND BSD-3-Clause AND CC-BY-3.0 
@@ -68,6 +68,9 @@ Patch903:       0004-v4l2videodec-register-JPEG-decoders-at-secondary-rank.patch
 Patch904:       gst-plugins-good-p216-p416.patch
 # Preserve ProRes profile tags through Matroska remux.
 Patch905:       0005-matroska-preserve-ProRes-profile-tags.patch
+# Aurora: decode ProRes 4444/XQ alpha planes (RDD 36) in v4l2proresdec so
+# hardware decoding preserves coded alpha (including mid-stream late alpha)
+Patch906:       0006-v4l2-decode-ProRes-alpha-planes.patch
 
 BuildRequires:  meson >= 0.48.0
 BuildRequires:  gcc

@@ -162,6 +162,13 @@ class P210PatchTests(unittest.TestCase):
         self.assertIn("case GST_MAKE_FOURCC ('a', 'p', '4', 'x'):", patch)
         self.assertIn('context->codec_priv = g_strdup ("ap4x");', patch)
 
+    def test_v4l2_prores_alpha_patch_is_wired_in_spec(self):
+        spec = (ROOT / 'packages' / GOOD / f'{GOOD}.spec').read_text()
+        patch = (ROOT / 'packages' / GOOD / '0006-v4l2-decode-ProRes-alpha-planes.patch').read_text()
+        self.assertIn('Patch906:       0006-v4l2-decode-ProRes-alpha-planes.patch', spec)
+        self.assertIn('gst_v4l2_prores_decode_alpha', patch)
+        self.assertIn('gst_pad_check_reconfigure (decoder->srcpad)', patch)
+
 
 if __name__ == '__main__':
     unittest.main()
