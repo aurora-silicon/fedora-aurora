@@ -1011,14 +1011,30 @@ class Update:
             return
         self.withdraw_trial(paths, armed, reason or f'the Stage 2 for kernel {selected} is already live')
 
-    def stage_trial(self, selected, payload):
-        paths = self.trial_paths()
-        target, candidate, receipt, marker, relative = paths
+    @staticmethod
+    def backup_paths(target):
+        backup = target.with_name(target.name + '.prev')
+        saved = backup.with_name(backup.name + '.saved')
+        if saved.exists() or saved.is_symlink():
+            raise Refused(f'interrupted backup rotation: preserve {saved} for recovery')
+        if backup.is_symlink():
+            raise Refused(f'backup is a symlink: {backup}')
+        return backup, saved
+
+    def check_trial_owner(self, paths):
+        target, _, _, marker, relative = paths
         current = self.marker(marker)
         if self.trial_running(current):
             raise Refused('a trial is running; preserve its candidate until the next boot')
         if current and current[1] != relative:
             raise Refused('another aura-try owns the ESP marker')
+        self.backup_paths(target)
+        return current
+
+    def stage_trial(self, selected, payload):
+        paths = self.trial_paths()
+        target, candidate, receipt, marker, relative = paths
+        current = self.check_trial_owner(paths)
         digest = hashlib.sha256(payload).hexdigest()
         # A trial at a file Stage 1 does not load boots once and commits where nothing reads it.
         unloaded = self.stage1_hold(target)
@@ -1045,11 +1061,17 @@ class Update:
         # Only a committed candidate may be tried again, e.g. after a package
         # revert. One that fell back or was interrupted is never rearmed.
         if recorded is not None and recorded.get('result') != 'committed':
+            retryable = (current == ('spent', relative)
+                         and recorded.get('sha256') == digest
+                         and recorded.get('kernel') == selected
+                         and recorded.get('result') is None
+                         and self.armed_trial(candidate, receipt, relative) == recorded)
             note = (f'; if that trial stopped before unlocking the disk, run '
                     f'{self.retry_command!r} to try it once more'
-                    if current == ('spent', relative) else '')
+                    if retryable else '')
             print(f'Stage 2 trial already attempted for candidate {digest} '
                   f'(kernel {recorded.get("kernel")}); not rearming{note}')
+            self.keep(selected, target, 'the selected Stage 2 was already attempted')
             return
         attempt = self.attempts() / digest
         if current and current[0] == 'armed':
@@ -1100,6 +1122,7 @@ class Update:
             raise Refused('a Stage 2 trial is already armed')
         if current != ('spent', relative):
             raise Refused('no spent Stage 2 trial to retry')
+        self.backup_paths(target)
         if not candidate.exists() or not receipt.exists():
             raise Refused(f'trial {relative} is missing its candidate or receipt')
         details = json.loads(receipt.read_text())
@@ -1325,24 +1348,49 @@ class Update:
             raise Refused('retained kernels now require an older DT ABI generation: ' + ', '.join(sorted(older)))
         self.sanity()
         previous = target.read_bytes()
-        replace_file(target.with_name(target.name + '.prev'), previous)
-        self.flush_esp()
+        backup, saved = self.backup_paths(target)
+        rotating = backup.is_file()
+        published = False
+        if rotating:
+            # Keep the old inode until commit. Rollback needs no space for another copy.
+            os.replace(backup, saved)
         try:
+            if rotating:
+                sync_dir(backup.parent)
+            replace_file(backup, previous)
+            self.flush_esp()
             # Same-directory rename publishes exactly the verified trial file.
             os.replace(candidate, target)
+            published = True
             sync_dir(target.parent)
             self.flush_esp()
             if hashlib.sha256(target.read_bytes()).hexdigest() != details['sha256']:
                 raise Refused('committed Stage 2 read-back sha256 mismatch')
+            marker.unlink()
         except (OSError, Refused, subprocess.SubprocessError):
-            if not candidate.exists():
-                replace_file(candidate, payload)
-            replace_file(target, previous)
-            self.flush_esp()
+            # Restore both original names before allocating any more ESP space.
+            # A failed restore must leave the older backup in .prev.saved.
+            if published:
+                os.replace(backup, target)
+            if rotating:
+                os.replace(saved, backup)
+            try:
+                sync_dir(target.parent)
+                if published:
+                    replace_file(candidate, payload)
+                    if not rotating:
+                        replace_file(backup, previous)
+            finally:
+                self.flush_esp()
             raise
-        marker.unlink()
         sync_dir(marker.parent)
         self.flush_esp()
+        if rotating:
+            try:
+                saved.unlink()
+                sync_dir(backup.parent)
+            except OSError as error:
+                print(f'aurora-stage2-commit: check old backup {saved}: {error}', file=sys.stderr)
         print(f'aurora-stage2-commit: committed {relative}, sha256 {details["sha256"]}; backup {target.name}.prev')
         # The marker removal above is the commit. Recording the result lets a
         # later update try this exact candidate again; failing to record it
@@ -1387,6 +1435,11 @@ class Update:
         target = self.target()
         if target.is_symlink():
             raise Refused('Stage 2 target is a symlink')
+        previous = target.read_bytes() if target.exists() else None
+        trial = previous is not None and self.supports_trial()
+        if trial and previous != payload:
+            # Check before publishing DTBs, then recheck when arming the trial.
+            self.check_trial_owner(self.trial_paths())
         # Make the versioned boot DTB directory complete before exposing it.
         destination = self.path(f'/boot/dtb-{selected}')
         if destination.exists():
@@ -1412,10 +1465,11 @@ class Update:
             finally:
                 if staged.exists():
                     shutil.rmtree(staged)
-        previous = target.read_bytes() if target.exists() else None
-        if previous is not None and self.supports_trial():
+        status = 'verified'
+        if trial:
             if previous != payload:
                 self.stage_trial(selected, payload)
+                status = 'trial pending'
             else:
                 unloaded = self.stage1_hold(target)
                 self.withdraw_stale_trial(selected, reason=unloaded)
@@ -1443,6 +1497,8 @@ class Update:
                 staged.unlink(missing_ok=True)
         elif (unloaded := self.stage1_hold(target)):
             self.keep(selected, target, unloaded)
+        if self.held:
+            status = 'left unchanged'
         link = self.path('/boot/dtb')
         if self.env.get('AURORA_FIRMWARE_DT') == 'True':
             # Preserve grubby's firmware-DT policy, but defer link removal
@@ -1450,7 +1506,7 @@ class Update:
             if link.is_symlink():
                 link.unlink()
                 sync_dir(link.parent)
-            print(f'Stage 2 {"left unchanged" if self.held else "verified"} at {target}; firmware DT policy retained')
+            print(f'Stage 2 {status} at {target}; firmware DT policy retained')
             return
         if not link.is_symlink() or os.readlink(link) != destination.name:
             fd, name = tempfile.mkstemp(prefix='.dtb-link-', dir=link.parent)
@@ -1463,7 +1519,7 @@ class Update:
                 sync_dir(link.parent)
             finally:
                 temporary.unlink(missing_ok=True)
-        print(f'Stage 2 {"left unchanged" if self.held else "verified"} at {target}; /boot/dtb -> {destination.name}')
+        print(f'Stage 2 {status} at {target}; /boot/dtb -> {destination.name}')
 
     def next_boot_images(self):
         """The Stage 2 images the next boot can start.
@@ -1726,7 +1782,18 @@ def main(argv=None, root=Path('/'), env=None):
         elif args.transaction_end:
             return 0 if update.end_transaction() else 1
         elif args.check:
+            # An image transaction can install the boot inputs before its first
+            # kernel. There is no ESP to refresh in that case.
+            compatible = update.env.get('AURORA_DEVICE_TREE_COMPATIBLE', '/proc/device-tree/compatible')
+            if (update.env.get('AURORA_RPM_BOOT_INPUT') == '1' and update.action == 'refresh'
+                    and not update.env.get('TARGET') and not update.path(compatible).exists()
+                    and not update.kernel_images()):
+                print('update-aura: image build awaiting its first kernel')
+                return 0
             update.plan()
+            # The shell also uses --check before mounting, with no ESP to inspect.
+            if update.env.get('ESP_ROOT') and update.supports_trial():
+                update.check_trial_owner(update.trial_paths())
         elif args.finish_add:
             return 0 if update.finish_add() else 1
         elif update.action == 'add':

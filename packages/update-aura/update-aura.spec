@@ -1,6 +1,6 @@
 Name: update-aura
 Version: 20261124
-Release: 11%{?dist}.aurora
+Release: 12%{?dist}.aurora
 Summary: Transactional Aurora Stage 2 updates with retained-kernel DTB checks
 License: MIT
 URL: https://github.com/aurora-silicon/fedora-aurora
@@ -139,7 +139,7 @@ else
 fi
 
 %transfiletriggerin -- /usr/lib/aurora-boot /etc/aura.conf /usr/lib/m1n1 /usr/lib64/m1n1 /usr/share/uboot/apple_m1 /etc/m1n1.conf
-%{_sbindir}/update-aura || :
+AURORA_RPM_BOOT_INPUT=1 %{_sbindir}/update-aura
 
 # A transaction runs kernel-install remove for every kernel it erases, also
 # for one it reinstalls, before the kernels it installs are added. Record the

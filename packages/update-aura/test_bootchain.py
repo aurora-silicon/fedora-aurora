@@ -1,4 +1,5 @@
 import contextlib
+import errno
 import functools
 import gzip
 import hashlib
@@ -660,6 +661,92 @@ class TrialTests(unittest.TestCase):
         receipt = json.loads(self.candidate.with_name('boot.bin.next.json').read_text())
         self.assertEqual(receipt['sha256'], hashlib.sha256(candidate).hexdigest())
 
+    def test_only_empty_rpm_image_check_defers_until_first_kernel(self):
+        def check(**env):
+            return bootchain.main(['--check'], root=self.root, env=env)
+        self.assertEqual(check(), 1)
+        self.assertEqual(check(AURORA_RPM_BOOT_INPUT='1'), 0)
+        self.assertEqual(check(AURORA_RPM_BOOT_INPUT='1', TARGET='/esp/m1n1/boot.bin'), 1)
+        self.put('/proc/device-tree/compatible', b'apple,j700\0')
+        self.assertEqual(check(AURORA_RPM_BOOT_INPUT='1'), 1)
+        self.assertEqual(check(AURORA_RPM_BOOT_INPUT='1', AURORA_DEVICE_TREE_COMPATIBLE='/missing'), 0)
+        self.put('/usr/lib/modules/7.3/vmlinuz', b'kernel without trees')
+        self.assertEqual(check(AURORA_RPM_BOOT_INPUT='1', AURORA_DEVICE_TREE_COMPATIBLE='/missing'), 1)
+
+    def test_new_and_repeated_trials_do_not_report_live_verification(self):
+        self.ctxr_setup()
+        for firmware in ('False', 'True'):
+            self.env['AURORA_FIRMWARE_DT'] = firmware
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                self.apply()
+            self.assertIn('Stage 2 trial pending', out.getvalue())
+            self.assertNotIn('Stage 2 verified', out.getvalue())
+            self.assertEqual(self.ctxr.read_bytes(), b'GOOD-CTXR')
+
+    def interrupted_ctxr(self):
+        self.ctxr_setup()
+        self.apply()
+        attempt = self.attempt(self.candidate.read_bytes())
+        self.marker.unlink()
+        self.candidate.unlink()
+        self.candidate.with_name('boot-ctxr.bin.next.json').unlink()
+        return attempt
+
+    def test_interrupted_ctxr_is_held_until_inputs_change(self):
+        attempt = self.interrupted_ctxr()
+        record = attempt.read_bytes()
+        for firmware in ('False', 'True'):
+            self.env['AURORA_FIRMWARE_DT'] = firmware
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                self.apply()
+            self.assertIn('Stage 2 left unchanged', out.getvalue())
+            self.assertNotIn('Stage 2 verified', out.getvalue())
+            self.assertNotIn('--retry', out.getvalue())
+            self.assertFalse(self.marker.exists())
+            self.assertFalse(self.candidate.exists())
+            self.assertEqual(self.ctxr.read_bytes(), b'GOOD-CTXR')
+            self.assertEqual(attempt.read_bytes(), record)
+        self.put('/usr/lib64/m1n1/m1n1.bin', b'AURA-2')
+        self.apply()
+        self.assertEqual(self.marker.read_bytes(), b'armed\nm1n1/boot-ctxr.bin.next\n')
+        self.assertTrue(self.candidate.read_bytes().startswith(b'AURA-2'))
+        self.assertEqual(self.ctxr.read_bytes(), b'GOOD-CTXR')
+        self.assertEqual(attempt.read_bytes(), record)
+
+    def test_interrupted_ctxr_checks_live_generation(self):
+        self.interrupted_ctxr()
+        self.attempt(self.ctxr.read_bytes()).write_text(json.dumps({'generation': 1}))
+        self.put('/usr/lib/modules/7.3/dtb-abi', b'2\n')
+        with self.assertRaisesRegex(bootchain.Refused, 'live Stage 2 carries generation 1'):
+            self.apply()
+        self.assertFalse(self.marker.exists())
+        self.assertEqual(self.ctxr.read_bytes(), b'GOOD-CTXR')
+
+    def test_mounted_check_refuses_foreign_marker_even_before_inputs_change(self):
+        self.ctxr_setup()
+        self.ctxr.write_bytes(bootchain.Update(self.root, self.env).plan()[3])
+        self.assertEqual(bootchain.main(['--check'], self.root, self.env), 0)
+        for state in ('armed', 'spent'):
+            foreign = f'{state}\nm1n1/lab.bin\n'.encode()
+            self.marker.write_bytes(foreign)
+            with contextlib.redirect_stderr(io.StringIO()) as log:
+                self.assertEqual(bootchain.main(['--check'], self.root, self.env), 1)
+            self.assertIn('another aura-try owns', log.getvalue())
+            self.assertEqual(self.marker.read_bytes(), foreign)
+        self.assertFalse(self.candidate.exists())
+        self.assertFalse((self.root / 'boot/dtb-7.3').exists())
+
+    def test_spent_foreign_marker_still_protects_ctxr(self):
+        self.ctxr_setup()
+        foreign = b'spent\nm1n1/other.bin\n'
+        self.marker.write_bytes(foreign)
+        with self.assertRaisesRegex(bootchain.Refused, 'another aura-try'):
+            self.apply()
+        self.assertEqual(self.marker.read_bytes(), foreign)
+        self.assertFalse((self.root / 'boot/dtb-7.3').exists())
+        self.assertFalse(self.candidate.exists())
+        self.assertEqual(self.ctxr.read_bytes(), b'GOOD-CTXR')
+
     def test_ctxr_trial_keeps_both_live_slots(self):
         self.ctxr_setup()
         self.apply()
@@ -788,6 +875,7 @@ class TrialTests(unittest.TestCase):
         with patch('builtins.print') as log:
             self.apply()  # Reverting to the failed candidate does not retry it.
         self.assertIn('already attempted', log.call_args_list[0][0][0])
+        self.assertNotIn('--retry', log.call_args_list[0][0][0])
         self.assertEqual(self.marker.read_bytes(), b'spent\nm1n1/boot.bin.next\n')
         self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
 
@@ -1344,6 +1432,121 @@ soc@200000000 {{ {first_soc} }}; soc@2308000000 {{}}; soc {{ {plain_soc} }}; }};
         with patch.object(bootchain.subprocess, 'run') as command:
             bootchain.Update(self.root, self.env).guard()
         command.assert_not_called()
+
+    def test_previous_backup_survives_failed_commit_then_rotates_on_success(self):
+        self.trial_setup()
+        self.apply()
+        self.trial_boot()
+        self.sane()
+        payload = self.candidate.read_bytes()
+        self.prev.write_bytes(b'OLDER')
+        for fail in (0, 1):
+            self.flush.side_effect = [None] * fail + [OSError('flush failed'), None]
+            with self.assertRaisesRegex(OSError, 'flush failed'):
+                self.commit()
+            self.assertEqual(self.prev.read_bytes(), b'OLDER')
+            self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
+            self.assertEqual(self.candidate.read_bytes(), payload)
+            self.assertEqual(self.marker.read_bytes(), b'spent\nm1n1/boot.bin.next\n')
+        self.flush.side_effect = None
+        self.commit()
+        self.assertEqual(self.prev.read_bytes(), b'GOOD-STAGE2')
+        self.assertEqual(self.target.read_bytes(), payload)
+        self.assertFalse(self.marker.exists())
+        self.assertFalse(self.prev.with_suffix('.prev.saved').exists())
+
+    def test_full_esp_after_publication_restores_live_before_recreating_candidate(self):
+        self.trial_setup()
+        self.apply()
+        self.trial_boot()
+        self.sane()
+        payload = self.candidate.read_bytes()
+        self.prev.write_bytes(b'OLDER')
+        attempt = self.attempt(payload)
+        pending = attempt.read_bytes()
+        receipt = self.candidate.with_name(self.candidate.name + '.json')
+        self.assertEqual(receipt.read_bytes(), pending)
+        replace = bootchain.replace_file
+
+        def fail_after_publish(path, data):
+            if not self.candidate.exists():
+                raise OSError(errno.ENOSPC, 'ESP full', str(path))
+            replace(path, data)
+
+        self.flush.reset_mock()
+        self.flush.side_effect = [None, OSError('publication flush failed'), None]
+        with patch.object(bootchain, 'replace_file', fail_after_publish):
+            with self.assertRaisesRegex(OSError, 'ESP full'):
+                self.commit()
+        self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
+        self.assertEqual(self.prev.read_bytes(), b'OLDER')
+        self.assertFalse(self.prev.with_suffix('.prev.saved').exists())
+        self.assertFalse(self.candidate.exists())
+        self.assertEqual(receipt.read_bytes(), pending)
+        self.assertEqual(attempt.read_bytes(), pending)
+        self.assertEqual(self.marker.read_bytes(), b'spent\nm1n1/boot.bin.next\n')
+        self.assertEqual(self.flush.call_count, 3)
+
+    def test_candidate_rewrite_error_without_previous_backup_keeps_live(self):
+        self.trial_setup()
+        self.apply()
+        self.trial_boot()
+        self.sane()
+        replace = bootchain.replace_file
+
+        def fail_candidate(path, data):
+            if path == self.candidate:
+                raise OSError(errno.EIO, 'candidate write failed')
+            replace(path, data)
+
+        self.flush.reset_mock()
+        self.flush.side_effect = [None, OSError('publication flush failed'), None]
+        with patch.object(bootchain, 'replace_file', fail_candidate):
+            with self.assertRaisesRegex(OSError, 'candidate write failed'):
+                self.commit()
+        self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
+        self.assertTrue(self.marker.exists())
+        self.assertEqual(self.flush.call_count, 3)
+
+    def test_failed_marker_removal_restores_both_images(self):
+        self.trial_setup()
+        self.apply()
+        self.trial_boot()
+        self.sane()
+        payload = self.candidate.read_bytes()
+        self.prev.write_bytes(b'OLDER')
+        unlink = Path.unlink
+
+        def fail_marker(path, *args, **kwargs):
+            if path == self.marker:
+                raise OSError('marker removal failed')
+            return unlink(path, *args, **kwargs)
+
+        with patch.object(Path, 'unlink', fail_marker):
+            with self.assertRaisesRegex(OSError, 'marker removal failed'):
+                self.commit()
+        self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
+        self.assertEqual(self.prev.read_bytes(), b'OLDER')
+        self.assertEqual(self.candidate.read_bytes(), payload)
+        self.assertTrue(self.marker.exists())
+
+    def test_interrupted_backup_rotation_is_preserved(self):
+        self.trial_setup()
+        saved = self.prev.with_suffix('.prev.saved')
+        saved.write_bytes(b'OLDER')
+        with self.assertRaisesRegex(bootchain.Refused, 'backup'):
+            self.apply()
+        self.assertFalse(self.marker.exists())
+        saved.unlink()
+        self.apply()
+        self.trial_boot()
+        self.sane()
+        saved.write_bytes(b'OLDER')
+        with self.assertRaisesRegex(bootchain.Refused, 'backup'):
+            self.commit()
+        self.assertEqual(saved.read_bytes(), b'OLDER')
+        self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
+        self.assertTrue(self.candidate.exists())
 
     def test_commit_flush_failure_restores_live_and_keeps_candidate(self):
         self.trial_setup()
