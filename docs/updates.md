@@ -107,8 +107,13 @@ The trial retains Stage 1's watchdog fallback. A twelve-minute `aurora-stage2-gu
 an uncommitted trial, covering a Linux boot that feeds the hardware watchdog but cannot pass the checks
 or reach the commit service. It does nothing after a successful commit or on an ordinary boot.
 
-If Stage 1 fell back, the commit service logs a notice saying so, keeps the working image, and
-leaves `.next` and `.next.json` for inspection. On an encrypted install, a trial boot that stops at
+When a marker is spent and the boot reports no trial, the commit service checks the
+candidate, receipt and pending attempt. It compares the configured file with the SHA-256
+recorded before arming. This checks the previous image on disk. It cannot establish which
+image ran. An interrupted backup rotation, inconsistent files or an older receipt without
+the previous hash requires inspection. The service leaves the files untouched.
+
+On an encrypted install, a trial boot that stops at
 the disk passphrase prompt (for example, powered off or left unattended) spends `aura-try` the same
 way as a failed Stage 2, because Stage 1 cannot distinguish the two. Before arming the marker, the
 updater records the attempt under `/var/lib/aurora-stage2/attempts/<candidate sha256>`. Package

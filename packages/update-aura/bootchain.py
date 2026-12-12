@@ -1087,6 +1087,7 @@ class Update:
         replace_file(candidate, payload)
         self.verify_stage2(candidate.read_bytes(), offset)
         details = {'kernel': selected, 'path': relative, 'sha256': hashlib.sha256(payload).hexdigest(),
+                   'previous_sha256': hashlib.sha256(target.read_bytes()).hexdigest(),
                    'dtb_offset': offset, 'generation': self.selected_generation}
         replace_file(receipt, (json.dumps(details, sort_keys=True) + '\n').encode())
         # Persist before arming. An interrupted update must never automatically
@@ -1319,7 +1320,18 @@ class Update:
                   'that trial is not managed here, nothing to commit')
             return
         if current[0] == 'spent' and not trial:
-            print(f'aurora-stage2-commit: trial {relative} fell back; live Stage 2 kept, '
+            # A restart after publishing .next can leave a spent marker with
+            # the candidate at the configured path. Older Stage 1s (e.g. b8)
+            # report a version but no digest of the image they actually loaded.
+            self.backup_paths(target)
+            details = self.armed_trial(candidate, receipt, relative)
+            if not details or details.get('result') is not None or not target.is_file():
+                raise Refused(f'cannot verify fallback for {relative}')
+            current_hash = hashlib.sha256(target.read_bytes()).hexdigest()
+            if (current_hash == details['sha256'] or current_hash != details.get('previous_sha256')
+                    or self.stage1_hold(target)):
+                raise Refused(f'cannot verify the previous Stage 2 for {relative}')
+            print(f'aurora-stage2-commit: trial {relative} spent; previous Stage 2 verified on disk, '
                   f'candidate left for inspection (if the trial stopped before unlocking '
                   f'the disk, run {self.retry_command!r} to try it once more)')
             return
@@ -1743,7 +1755,7 @@ REFUSALS = (Refused, OSError, ValueError, subprocess.SubprocessError)
 
 
 def refuse(error):
-    print(f'update-aura: {error}; keeping the last complete Stage 2 and trial evidence', file=sys.stderr)
+    print(f'update-aura: {error}; preserve the Stage 2 files and trial evidence', file=sys.stderr)
 
 
 def main(argv=None, root=Path('/'), env=None):

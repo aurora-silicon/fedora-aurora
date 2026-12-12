@@ -797,6 +797,60 @@ class TrialTests(unittest.TestCase):
         self.apply()  # Package triggers on the same boot do not rearm.
         self.assertFalse(self.marker.exists())
 
+    def test_b8_interrupted_ctxr_publication_is_not_fallback(self):
+        self.ctxr_setup()
+        self.put('/proc/device-tree/chosen/asahi,m1n1-stage1-version', b'1.0.0b8\0')
+        self.apply()
+        self.marker.write_bytes(b'spent\nm1n1/boot-ctxr.bin.next\n')
+        previous = self.ctxr.with_name('boot-ctxr.bin.prev')
+        saved = previous.with_name(previous.name + '.saved')
+        receipt = self.candidate.with_name(self.candidate.name + '.json')
+        payload = self.candidate.read_bytes()
+        attempt = self.attempt(payload)
+        previous.write_bytes(self.ctxr.read_bytes())
+        saved.write_bytes(b'OLDER')
+        self.candidate.replace(self.ctxr)  # Interrupted before marker removal.
+        paths = (self.marker, self.ctxr, previous, saved, self.candidate, receipt, attempt)
+
+        def inventory():
+            return [p.read_bytes() if p.exists() else None for p in paths]
+
+        for state in ('rotating', 'published', 'duplicate', 'wrong previous', 'missing target'):
+            with self.subTest(state=state):
+                if state == 'published':
+                    saved.unlink()  # No prior backup to rotate.
+                elif state == 'duplicate':
+                    self.candidate.write_bytes(payload)
+                elif state == 'wrong previous':
+                    self.ctxr.write_bytes(b'UNRELATED')
+                elif state == 'missing target':
+                    self.ctxr.unlink()
+                before = inventory()
+                with self.assertRaises(bootchain.Refused):
+                    self.commit()
+                self.assertEqual(inventory(), before)
+
+    def test_spent_trial_requires_matching_uncommitted_receipts(self):
+        self.trial_setup()
+        self.apply()
+        self.marker.write_bytes(b'spent\nm1n1/boot.bin.next\n')
+        receipt = self.candidate.with_name(self.candidate.name + '.json')
+        attempt = self.attempt(self.candidate.read_bytes())
+        details = json.loads(receipt.read_text())
+        self.assertEqual(details.get('previous_sha256'), hashlib.sha256(self.target.read_bytes()).hexdigest())
+        for path in (self.candidate, receipt, attempt):
+            data = path.read_bytes()
+            path.unlink()
+            with self.assertRaises(bootchain.Refused):
+                self.commit()
+            path.write_bytes(data)
+        for invalid in (dict(details, result='committed'),
+                        {k: v for k, v in details.items() if k != 'previous_sha256'}):
+            for path in (receipt, attempt):
+                path.write_text(json.dumps(invalid))
+            with self.assertRaises(bootchain.Refused):
+                self.commit()
+
     def test_fallback_keeps_live_and_never_rearms_this_kernel(self):
         self.trial_setup()
         self.apply()
@@ -805,7 +859,7 @@ class TrialTests(unittest.TestCase):
         with patch('builtins.print') as log:
             self.commit()
         self.assertEqual(log.call_count, 1)
-        self.assertIn('fell back', log.call_args[0][0])
+        self.assertIn('previous Stage 2 verified on disk', log.call_args[0][0])
         self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
         self.assertEqual(self.candidate.read_bytes(), payload)
         self.apply()
@@ -2654,7 +2708,7 @@ class TrialRetryTests(unittest.TestCase):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             self.commit()
-        self.assertIn('fell back', out.getvalue())
+        self.assertIn('previous Stage 2 verified on disk', out.getvalue())
         self.assertIn('sudo update-aura --retry', out.getvalue())
 
         # Automatic re-apply still never rearms, and points to --retry.
