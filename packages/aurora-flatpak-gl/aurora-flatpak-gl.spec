@@ -17,9 +17,9 @@
 #
 # Source10 is mandatory. scripts/build-rpm builds it for both supported
 # runtimes (or consumes AURORA_FLATPAK_GL_REPO_TAR). Never publish settings alone.
-%{!?commit:%global commit e186063e44a8d8191fdb74af5631d13b198a65c2}
-%{!?host_version:%global host_version 26.3.0}
-%{!?host_release:%global host_release 46%{?dist}.aurora}
+%{!?commit:%global commit 4a60de0bb165d830f927bfd3fcdcda988b7545b3}
+%{!?host_version:%global host_version 27.0.0}
+%{!?host_release:%global host_release 1%{?dist}.aurora}
 %global shortcommit %{sub %{commit} 1 12}
 %global debug_package %{nil}
 %global __requires_exclude_from ^%{_datadir}/aurora-flatpak-gl/
