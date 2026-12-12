@@ -647,6 +647,41 @@ class TrialTests(unittest.TestCase):
         self.kernel('7.3', board='j700')
         self.ctxr = self.put('/esp/m1n1/boot-ctxr.bin', b'GOOD-CTXR')
         self.candidate = self.ctxr.with_name('boot-ctxr.bin.next')
+        self.put('/proc/device-tree/chosen/aura,stage1-version', b'1.0.0b20\0')
+        self.capability = self.put('/proc/device-tree/chosen/aurora,stage1-ctxr-pin', b'v1\0')
+        self.measure_ctxr(self.ctxr)
+
+    def measure_ctxr(self, path):
+        self.put('/proc/device-tree/chosen/aurora,measure-0',
+                 b'stage1;0;next-stage;0;0;0;' + hashlib.sha256(path.read_bytes()).hexdigest().encode() + b'\0')
+
+    def test_ctxr_protocol_required_before_arming(self):
+        self.ctxr_setup()
+        self.capability.unlink()
+        with self.assertRaisesRegex(bootchain.Refused, 'pin capability'):
+            self.apply()
+        self.assertFalse(self.marker.exists())
+
+    def test_ctxr_pin_blocks_mutation_and_guard(self):
+        self.ctxr_setup()
+        self.apply()
+        self.marker.write_bytes(b'spent\nm1n1/boot-ctxr.bin.next\n')
+        self.put('/proc/device-tree/chosen/aurora,trial', b'm1n1/boot-ctxr.bin.next\0')
+        self.put('/esp/m1n1/ctxr.pin', hashlib.sha256(self.ctxr.read_bytes()).digest())
+        for args in (['--check'], [], ['--commit'], ['--retry'], ['--guard']):
+            with patch.object(bootchain.subprocess, 'run') as run:
+                self.assertEqual(bootchain.main(args, self.root, self.env), 1)
+                run.assert_not_called()
+
+    def test_ctxr_commit_needs_loaded_candidate(self):
+        self.ctxr_setup()
+        self.apply()
+        self.marker.write_bytes(b'spent\nm1n1/boot-ctxr.bin.next\n')
+        self.put('/proc/device-tree/chosen/aurora,trial', b'm1n1/boot-ctxr.bin.next\0')
+        self.sane()
+        with self.assertRaisesRegex(bootchain.Refused, 'measurement'):
+            self.commit()
+        self.assertFalse((self.ctxr.parent / 'ctxr.pin').exists())
 
     def test_trial_candidate_is_the_signed_stage2(self):
         self.trial_setup()
@@ -725,6 +760,7 @@ class TrialTests(unittest.TestCase):
     def test_mounted_check_refuses_foreign_marker_even_before_inputs_change(self):
         self.ctxr_setup()
         self.ctxr.write_bytes(bootchain.Update(self.root, self.env).plan()[3])
+        self.measure_ctxr(self.ctxr)
         self.assertEqual(bootchain.main(['--check'], self.root, self.env), 0)
         for state in ('armed', 'spent'):
             foreign = f'{state}\nm1n1/lab.bin\n'.encode()
@@ -763,6 +799,7 @@ class TrialTests(unittest.TestCase):
         self.marker.write_bytes(b'spent\nm1n1/boot-ctxr.bin.next\n')
         self.put('/proc/device-tree/chosen/aurora,trial', b'm1n1/boot-ctxr.bin.next\0')
         self.sane()
+        self.measure_ctxr(self.candidate)
         self.commit()
         self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
         self.assertEqual(self.ctxr.read_bytes(), payload)
@@ -1729,6 +1766,7 @@ class Stage1PathTests(unittest.TestCase):
     def test_stage1_loading_the_ctxr_slot_arms_its_trial(self):
         self.j713_setup()
         self.loaded(self.ctxr.read_bytes())
+        self.put('/proc/device-tree/chosen/aurora,stage1-ctxr-pin', b'v1\0')
         self.hook()
         self.assert_armed('boot-ctxr.bin')
         self.assertEqual(self.ctxr.read_bytes(), b'IMAGE-CTXR##aura_ver##1.0.0b13-g3c491419\0')
