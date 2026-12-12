@@ -1,10 +1,10 @@
-%global commit e186063e44a8d8191fdb74af5631d13b198a65c2
+%global commit 685a9097e452356743494fdc2dbc52f21c110729
 %global mesa_libclc_version 22.1.8.3
 %global debug_package %{nil}
 Name: mesa-aurora
 Epoch: 1
-Version: 26.3.0
-Release: 46%{?dist}.aurora
+Version: 27.0.0
+Release: 1%{?dist}.aurora
 Summary: Aurora OpenGL, Vulkan and VA-API drivers for Apple Silicon and PCIe eGPUs
 License: MIT
 URL: https://github.com/aurora-silicon/mesa
@@ -171,11 +171,12 @@ options=(--prefix=/usr --libdir=lib64 --libexecdir=libexec --buildtype=release -
   -Dplatforms=x11,wayland -Dgallium-drivers=asahi,radeonsi,r600,r300,iris,crocus,nouveau,zink,softpipe -Dvulkan-drivers=asahi,amd,intel,intel_hasvk,nouveau
   -Damd-use-llvm=false -Dgallium-va=enabled
   -Degl=enabled -Dgbm=enabled -Dglx=dri -Dgles1=enabled -Dgles2=enabled
-  -Dglvnd=enabled -Dvideo-codecs=all -Dvulkan-layers=
+  -Dglvnd=enabled -Dvideo-codecs=all -Dvulkan-layers=device-select
   -Dexpat=enabled -Dzstd=enabled -Dlmsensors=enabled -Dlibunwind=disabled -Dvalgrind=disabled)
 tools_options=("${options[@]/#-Dvulkan-drivers=*/-Dvulkan-drivers=asahi,swrast}")
 tools_options=("${tools_options[@]/#-Dgallium-drivers=*/-Dgallium-drivers=asahi,zink,softpipe}")
 tools_options=("${tools_options[@]/#-Dgallium-va=*/-Dgallium-va=disabled}")
+tools_options=("${tools_options[@]/#-Dvulkan-layers=*/-Dvulkan-layers=}")
 meson setup tools "${tools_options[@]}" \
   --pkg-config-path="$PWD/mesa-libclc" -Dstatic-libclc=all \
   -Dllvm=enabled -Ddraw-use-llvm=true -Dgallium-rusticl=true -Dbuild-tests=false
@@ -215,14 +216,17 @@ done < <(find %{buildroot} -type f -name '*.so*')
 find %{buildroot} -type f -o -type l | sed 's@%{buildroot}@@' > all.files
 # Mesa renamed the Aurora Vulkan driver to libvulkan_aurora.so and
 # aurora_icd.<arch>.json; older pinned commits install the asahi names.
-grep -E 'libvulkan_(aurora|asahi|radeon|intel|intel_hasvk|nouveau)\.so|vulkan/icd\.d/.*(aurora|asahi|radeon|intel|intel_hasvk|nouveau).*\.json' all.files > vulkan.files
+grep -E 'libvulkan_(aurora|asahi|radeon|intel|intel_hasvk|nouveau)\.so|vulkan/icd\.d/.*(aurora|asahi|radeon|intel|intel_hasvk|nouveau).*\.json|libVkLayer_MESA_device_select\.so|vulkan/implicit_layer\.d/VkLayer_MESA_device_select\.json' all.files > vulkan.files
 grep -E '/dri/.*_drv_video\.so$' all.files > va.files
 grep -E '^/usr/include/|/pkgconfig/|^/usr/lib64/libgbm\.so$' all.files > devel.files
-grep -vE 'libvulkan_(aurora|asahi|radeon|intel|intel_hasvk|nouveau|lvp)\.so|vulkan/icd\.d/.*(aurora|asahi|radeon|intel|intel_hasvk|nouveau|lvp).*\.json|/dri/.*_drv_video\.so$|libRusticlOpenCL|/OpenCL/vendors/' all.files | grep -vxF -f devel.files > dri.files
+grep -vE 'libvulkan_(aurora|asahi|radeon|intel|intel_hasvk|nouveau|lvp)\.so|vulkan/icd\.d/.*(aurora|asahi|radeon|intel|intel_hasvk|nouveau|lvp).*\.json|libVkLayer_MESA_device_select\.so|vulkan/implicit_layer\.d/VkLayer_MESA_device_select\.json|/dri/.*_drv_video\.so$|libRusticlOpenCL|/OpenCL/vendors/' all.files | grep -vxF -f devel.files > dri.files
 grep -Eq 'libvulkan_(aurora|asahi)\.so$' vulkan.files || { echo 'Missing Vulkan driver libvulkan_aurora.so (or libvulkan_asahi.so)' >&2; exit 1; }
 for icd in radeon intel intel_hasvk nouveau; do
   grep -Eq "libvulkan_${icd}\.so$" vulkan.files || { echo "Missing Vulkan driver libvulkan_${icd}.so" >&2; exit 1; }
 done
+grep -Eq '/libVkLayer_MESA_device_select\.so$' vulkan.files || { echo 'Missing Vulkan layer libVkLayer_MESA_device_select.so' >&2; exit 1; }
+grep -Eq '/vulkan/implicit_layer\.d/VkLayer_MESA_device_select\.json$' vulkan.files || { echo 'Missing Vulkan implicit layer manifest VkLayer_MESA_device_select.json' >&2; exit 1; }
+grep -F '"library_path": "libVkLayer_MESA_device_select.so"' %{buildroot}%{_datadir}/vulkan/implicit_layer.d/VkLayer_MESA_device_select.json
 grep -Eq '/dri/radeonsi_drv_video\.so$' va.files || { echo "Missing VA-API driver radeonsi_drv_video.so" >&2; exit 1; }
 # Check the installed driverInfo, not just the build environment variable.
 vulkan_driver=%{buildroot}%{_libdir}/libvulkan_aurora.so
@@ -248,6 +252,15 @@ strings "$vulkan_driver" | grep -F "Mesa " | grep -F "(git-$(echo %{commit} | cu
 %{_libdir}/libRusticlOpenCL.so
 
 %changelog
+* Sun Dec 13 2026 Aurora Silicon <hey@djdev.me> - 1:27.0.0-1
+- Track Mesa 685a9097e452 with device selection retained.
+
+* Sun Dec 13 2026 Ryan Murray <ryan@aurorasilicon.org> - 1:26.3.0-47
+- Build and ship Mesa's Vulkan device-select implicit layer in
+  mesa-aurora-vulkan-drivers so Wayland/X11 desktop clients prefer the
+  display GPU (Borealis) when an eGPU is attached (aurora-silicon/mesa#1868,
+  aurora-silicon/linux#4736).
+
 * Thu Dec 10 2026 Aurora Silicon <hey@djdev.me> - 1:26.3.0-46
 - Track https://github.com/aurora-silicon/mesa aurora-wip at e186063.
 - Upstream head: Merge pull request #2299; includes #1581, #2237, #2238, #2239, #2240, #2244, #2247, #2249, #2251, #2254, #2255, #2272, #2298, #2299 and the G13G/G17G/G18G feature enables #2259-#2291
