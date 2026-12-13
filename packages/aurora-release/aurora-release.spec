@@ -1,6 +1,6 @@
 Name: aurora-release
 Version: 44
-Release: 10%{?dist}
+Release: 11%{?dist}
 Summary: Aurora Fedora Remix release identity
 License: MIT
 URL: https://github.com/aurora-silicon/fedora-aurora
@@ -33,6 +33,7 @@ Source108: 80-aurora-image.preset
 Source109: drkonqi-ordering.conf
 Source110: nm-dispatcher-persist.conf
 Source111: plasma-setup-xdg-autostart.conf
+Source112: rsyslog-ordering.conf
 
 %description
 Aurora Fedora Remix release identity.
@@ -78,6 +79,7 @@ for unit in drkonqi-coredump-cleanup.timer drkonqi-sentry-postman.path; do
 done
 install -Dm644 %{SOURCE110} %{buildroot}%{_unitdir}/NetworkManager-dispatcher.service.d/50-aurora-persist.conf
 install -Dm644 %{SOURCE111} %{buildroot}%{_tmpfilesdir}/plasma-setup-xdg-autostart.conf
+install -Dm644 %{SOURCE112} %{buildroot}%{_unitdir}/rsyslog.service.d/50-aurora-ordering.conf
 
 
 %files
@@ -101,8 +103,13 @@ install -Dm644 %{SOURCE111} %{buildroot}%{_tmpfilesdir}/plasma-setup-xdg-autosta
 %dir %{_unitdir}/NetworkManager-dispatcher.service.d
 %{_unitdir}/NetworkManager-dispatcher.service.d/50-aurora-persist.conf
 %{_tmpfilesdir}/plasma-setup-xdg-autostart.conf
+%dir %{_unitdir}/rsyslog.service.d
+%{_unitdir}/rsyslog.service.d/50-aurora-ordering.conf
 
 %changelog
+* Sun Dec 13 2026 DjDeveloperr <hey@djdev.me> - 44-11
+- Let multi-user.target start while rsyslog waits for the network.
+
 * Mon Nov 02 2026 Aurora Silicon <hey@djdev.me> - 44-10
 - Break drkonqi's ordering cycle that every Plasma session stop logged
   (KDE bug 528003).

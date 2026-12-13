@@ -152,12 +152,14 @@ class SpecTests(unittest.TestCase):
         files = text.split('%files -n aurora-system-fixes', 1)[1].split('%changelog', 1)[0]
         for source, target in (('drkonqi-ordering.conf', '%{buildroot}%{_userunitdir}/$unit.d/50-aurora-ordering.conf'),
                                ('nm-dispatcher-persist.conf', '%{buildroot}%{_unitdir}/NetworkManager-dispatcher.service.d/50-aurora-persist.conf'),
+                               ('rsyslog-ordering.conf', '%{buildroot}%{_unitdir}/rsyslog.service.d/50-aurora-ordering.conf'),
                                ('plasma-setup-xdg-autostart.conf', '%{buildroot}%{_tmpfilesdir}/plasma-setup-xdg-autostart.conf')):
             self.assertRegex(text, rf'(?m)^Source\d+: {re.escape(source)}$')
             self.assertIn(target, text)
         self.assertIn('for unit in drkonqi-coredump-cleanup.timer drkonqi-sentry-postman.path; do', text)
         for path in ('%{_userunitdir}/drkonqi-*.d/50-aurora-ordering.conf',
                      '%{_unitdir}/NetworkManager-dispatcher.service.d/50-aurora-persist.conf',
+                     '%{_unitdir}/rsyslog.service.d/50-aurora-ordering.conf',
                      '%{_tmpfilesdir}/plasma-setup-xdg-autostart.conf'):
             self.assertIn(path, files)
 
@@ -176,6 +178,11 @@ class SpecTests(unittest.TestCase):
         # Fedora installs the dispatcher in libexec.
         self.assertEqual(lines, ['[Unit]', 'Before=NetworkManager.service', '[Service]', 'ExecStart=',
                                  'ExecStart=/usr/libexec/nm-dispatcher --persist'])
+
+    def test_rsyslog_waits_for_the_network_outside_the_boot_path(self):
+        lines = [line for line in (ROOT / 'packages/aurora-release/rsyslog-ordering.conf').read_text().splitlines()
+                 if line and not line.startswith('#')]
+        self.assertEqual(lines, ['[Unit]', 'After=multi-user.target'])
 
     def test_plasma_setup_autostart_entry_is_not_executable(self):
         # Mode adjustments run in file name order: the fix must follow
