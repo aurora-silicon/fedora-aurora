@@ -9,11 +9,11 @@
   },
   "kernel-aurora": {
     "repository": "https://github.com/aurora-silicon/linux",
-    "commit": "acc5677327eb01f2ae9c0411d46c4ce13666cfa3",
+    "commit": "ea11026018dbb891671fe65c12443f7c299e1ab6",
     "version": "7.3.0",
-    "source_url": "https://codeload.github.com/aurora-silicon/linux/tar.gz/acc5677327eb01f2ae9c0411d46c4ce13666cfa3",
-    "archive_root": "linux-acc5677327eb01f2ae9c0411d46c4ce13666cfa3",
-    "sha256": "2a6d81081aca586dc141e759808a948442f48863ba3f2d1cc569a2809f606e4d"
+    "source_url": "https://codeload.github.com/aurora-silicon/linux/tar.gz/ea11026018dbb891671fe65c12443f7c299e1ab6",
+    "archive_root": "linux-ea11026018dbb891671fe65c12443f7c299e1ab6",
+    "sha256": "c7c386815dca7daab0c43cd79c2d32f1869b24340c8b38499a5923db242b623c"
   },
   "aura": {
     "repository": "https://github.com/aurora-silicon/aura",
