@@ -1,5 +1,5 @@
 %global debug_package %{nil}
-%global commit 0efe389fa74b186b08eef23caf8cfc8dfe3e00c8
+%global commit a50b4a4c0409af57336935e3d7b46594c9d276a1
 # Label Stage 2 as the tagged release, so update-aura can order it above b21.2.
 %global release_tag v1.0.0b21.3
 # Isolate the Stage 1 build and its tools even when the release pins match.
@@ -35,7 +35,7 @@ Requires: aurora-ctxr-execmem
 Aurora bootloader for Apple Silicon. Built from the recorded Aurora source revision.
 
 %prep
-%autosetup -n aura-0efe389fa74b186b08eef23caf8cfc8dfe3e00c8
+%autosetup -n aura-a50b4a4c0409af57336935e3d7b46594c9d276a1
 mkdir -p ../stage1-src
 tar -xzf %{SOURCE1} --strip-components=1 -C ../stage1-src
 rm -rf ../stage1-release
@@ -107,7 +107,8 @@ install -Dm644 ../stage1-src/tools/recovery/enroll-stage1.sh %{buildroot}%{_data
 
 %changelog
 * Thu Dec 17 2026 Ryan Murray <ryan@aurorasilicon.org> - 1.0.0~b21-5
-- Build Stage 2 from v1.0.0b21.3 (0efe389fa74b): the 27.2 GPU handoff for
+- Build Stage 2 from the v1.0.0b21.3 tag (a50b4a4c0409, the aura#894 merge;
+  same tree as the tested 0efe389f): the 27.2 GPU handoff for
   M1/M2/M3 Pro, Max and Ultra (aura#808, #831, #832, #833, #834, #837, #844).
   Label it 1.0.0b21.3 (release_tag), so it orders above the b21.2 build
   (1.0.0b21-gf05476d7). Stage 1, its tools and the published Stage 1 binaries
