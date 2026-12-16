@@ -2,7 +2,7 @@
 Name: upower
 Epoch: 1
 Version: 1.91.5
-Release: 6%{?dist}.aurora
+Release: 7%{?dist}.aurora
 Summary: Power management service with Aurora macsmc battery estimates
 License: GPL-2.0-or-later
 URL: https://github.com/aurora-silicon/upower
@@ -59,7 +59,10 @@ meson test -C %{_vpath_builddir} --list > registered-tests.txt
 grep -q test_macsmc_kernel_time_at_zero_rate registered-tests.txt
 grep -q test_other_supply_ignores_kernel_time registered-tests.txt
 grep -q test_macsmc_kernel_time_charge_units registered-tests.txt
-%meson_test --print-errorlogs
+# One test at a time: upowerd under umockdev misses its 1 s history and
+# uevent deadlines when the 108 tests share a loaded builder (sendmsg EAGAIN
+# in test_wacom_dongle, timeout in test_battery_id_change).
+meson test -C %{_vpath_builddir} --num-processes 1 --print-errorlogs
 
 %install
 %meson_install
@@ -117,6 +120,11 @@ ln -s ../upower-charge-limit-migrate.service %{buildroot}%{_unitdir}/upower.serv
 %{_datadir}/dbus-1/interfaces/org.freedesktop.UPower*.xml
 
 %changelog
+* Thu Dec 17 2026 Ryan Murray <ryan@aurorasilicon.org> - 1:1.91.5-7.aurora
+- Run the test suite one test at a time: in parallel on a loaded builder the
+  umockdev tests miss their 1 s deadlines (test_wacom_dongle,
+  test_battery_id_change) and fail the build.
+
 * Tue Dec 15 2026 Ryan Murray <ryan@aurorasilicon.org> - 1:1.91.5-6.aurora
 - Refresh upower-aurora pin to aurora-silicon/upower eb458c8135 (DMI-less battery hwdb match and charge_full_nominal health capacity).
 
