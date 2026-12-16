@@ -104,6 +104,11 @@ install -Dm644 ../stage1-src/tools/recovery/enroll-stage1.sh %{buildroot}%{_data
 %{_datadir}/aura/
 
 %changelog
+* Wed Dec 16 2026 Aurora Silicon - 1.0.0~b21-4
+- Build Stage 2 from v1.0.0b21.2 (f05476d78a58): T8152 S2R secondary wake and
+  generic GPU handoff properties with ADT-derived T6050 spans; Stage 1, its tools
+  and the published Stage 1 binaries stay at v1.0.0b21.
+
 * Tue Dec 15 2026 Ryan Murray <ryan@aurorasilicon.org> - 1.0.0~b21-2
 - Vendor the canonical published v1.0.0b21 Stage 1 binaries (aura-1.0.0b21-stage1.zip)
   and verify their SHA-256 digests during packaging; keep building secure Stage 1,
