@@ -1989,7 +1989,8 @@ class Update:
         previous = target.read_bytes()
         backup, saved = self.backup_paths(target)
         if self.pin_target(target):
-            return self.publish_ctxr(self.trial_paths(), details, attempt, payload, previous)
+            self.publish_ctxr(self.trial_paths(), details, attempt, payload, previous)
+            return self.stage_newer_aura(target, payload)
         rotating = backup.is_file()
         published = False
         if rotating:
@@ -2044,6 +2045,36 @@ class Update:
                 sync_dir(attempt.parent)
         except OSError as error:
             print(f'aurora-stage2-commit: could not record the committed attempt: {error}')
+            return
+        self.stage_newer_aura(target, payload)
+
+    def stage_newer_aura(self, target, committed):
+        """A package update while a trial was armed could not replace it.
+
+        Only after a successful commit, try a strictly newer installed Aura.
+        Keep the committed image and its backup even if the next trial fails.
+        """
+        try:
+            old = aura_tag(committed)
+            if not old or self.allow_downgrade or not self.supports_trial():
+                return
+            installed = self.aura_path().read_bytes()
+            if not aura_is_older(old, aura_tag(installed), running_aura=True):
+                return
+            self.apply(followup=(target, committed, installed))
+        except (Refused, OSError, ValueError, subprocess.SubprocessError) as error:
+            print(f'aurora-stage2-commit: committed trial retained, '
+                  f'could not stage newer Aura: {error}', file=sys.stderr)
+
+    def check_followup(self, followup, target, previous, payload):
+        # A boot commit may only queue a trial, never replace the saved image.
+        expected, committed, installed = followup
+        if not payload.startswith(installed):
+            raise Refused('installed Aura changed during planning')
+        live, candidate, _, marker, _ = self.trial_paths()
+        if (live != target or target != expected or previous != committed
+                or marker.exists() or candidate.exists() or not self.supports_trial()):
+            raise Refused('Stage 2 state changed after commit')
 
     def sign(self, payload):
         """Hand the composed Stage 2 to aurora-secboot ("stage2 hook"), which signs it with the
@@ -2085,13 +2116,15 @@ class Update:
                 raise Refused('CTXR update needs a pin-capable trial loader')
         return previous
 
-    def apply(self):
+    def apply(self, *, followup=None):
         self.check_pin()
         selected, source, own, payload = self.plan()
         payload = self.sign(payload)
         target = self.target()
         previous = self.saved_stage2(target, payload)
         trial = previous is not None and self.supports_trial()
+        if followup is not None:
+            self.check_followup(followup, target, previous, payload)
         if trial and previous != payload:
             # Check before publishing DTBs, then recheck when arming the trial.
             self.check_trial_owner(self.trial_paths())
