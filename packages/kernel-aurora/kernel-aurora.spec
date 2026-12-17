@@ -1,4 +1,4 @@
-%global commit 732e8ff89a001b685aa819d734978520dbdb5a0e
+%global commit bcb9601b22841fc35d6672bb6642351d2605dbf4
 %global krel %{version}-%{release}.aarch64
 %global debug_package %{nil}
 # modules_install signs every module (CONFIG_MODULE_SIG_ALL) after
@@ -210,7 +210,7 @@ fi
 
 %changelog
 * Thu Dec 17 2026 Aurora Silicon <hey@djdev.me> - 7.3.0-69
-- rtb-1 732e8ff: J773g HDMI works again; dcpext0 drives the HDMI port only
+- rtb-1 bcb9601: J773g HDMI works again; dcpext0 drives the HDMI port only
   (aurora-silicon/linux#6670).
 
 * Wed Dec 16 2026 DjDeveloperr <hey@djdev.me> - 7.3.0-68
