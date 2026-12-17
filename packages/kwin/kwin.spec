@@ -1,9 +1,9 @@
 Name:    kwin
 Version: 6.8.2
 %if 0%{?fedora} >= 45
-Release: 4%{?dist}.aurora1
+Release: 4%{?dist}.aurora2
 %else
-Release: 3%{?dist}.aurora3
+Release: 3%{?dist}.aurora4
 %endif
 Summary: KDE Window manager
 
@@ -30,6 +30,8 @@ Patch0: 0001-nightlight-ambient-white-point.patch
 # Aurora: the Mission Control key (F3 on Apple keyboards, Qt::Key_LaunchA)
 # also toggles the overview, next to Meta+W
 Patch2: 0002-overview-mission-control-key.patch
+# Keep fractional-scale output sizes independent of the desktop origin
+Patch3: 0003-output-viewport.patch
 
 
 # Base
@@ -309,6 +311,9 @@ sed -i \
 
 
 %changelog
+* Thu Dec 17 2026 DjDeveloperr <hey@djdev.me> - 6.8.2-4.aurora2
+- Preserve the viewport size at fractional output scales (also 6.8.2-3.aurora4 on F44)
+
 * Sun Dec 13 2026 Ryan Murray <ryan@aurorasilicon.org> - 6.8.2-4.aurora1
 - Rebuild for the Qt 6.12 private ABI on Fedora 45 (#774)
 
