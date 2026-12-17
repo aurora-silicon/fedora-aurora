@@ -1,4 +1,4 @@
-%global commit e5ad5200035c3c17ee2f90e7a7be6af5b41b91c0
+%global commit a5ebaf907a1a3093dccf5054823c4ec87df717ec
 %global krel %{version}-%{release}.aarch64
 %global debug_package %{nil}
 # modules_install signs every module (CONFIG_MODULE_SIG_ALL) after
@@ -14,7 +14,7 @@
 %global ctxr_execmem 1
 Name: kernel-aurora
 Version: 7.3.0
-Release: 68%{?dist}.aurora
+Release: 69%{?dist}.aurora
 Summary: Aurora kernel for Apple Silicon Macs
 License: GPL-2.0-only
 URL: https://github.com/aurora-silicon/linux
@@ -209,6 +209,10 @@ fi
 %{_docdir}/aurora-userpages/
 
 %changelog
+* Thu Dec 17 2026 Aurora Silicon <hey@djdev.me> - 7.3.0-69
+- rtb-1 a5ebaf9: J773g HDMI take-back from Type-C and HDMI link retry
+  (aurora-silicon/linux#6664, backported to rtb-1 in #6666).
+
 * Wed Dec 16 2026 DjDeveloperr <hey@djdev.me> - 7.3.0-68
 - Pin Linux e5ad5200035c to restore boot on the M2 Mac mini (linux#6602).
 
