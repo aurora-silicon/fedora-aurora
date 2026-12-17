@@ -1,5 +1,5 @@
 %global debug_package %{nil}
-%global commit 1f43cd77e1c9faf46593b1d6f52da8aa9c9e901c
+%global commit 2b7cca5bb0c88cfc0a2c5a6da91d593c88521a82
 Name: uboot-aurora
 Version: 2026.07
 Release: 32%{?dist}
@@ -20,7 +20,7 @@ BuildRequires: gcc make bc bison flex dtc python3 python3-pyelftools swig openss
 Aurora U-Boot for Apple Silicon. Built from the recorded Aurora source revision.
 
 %prep
-%autosetup -n u-boot-1f43cd77e1c9faf46593b1d6f52da8aa9c9e901c
+%autosetup -n u-boot-2b7cca5bb0c88cfc0a2c5a6da91d593c88521a82
 
 %build
 # update-aura orders U-Boot images by source, never by build time: put the
@@ -55,7 +55,7 @@ ln -s ../aurora-boot/u-boot-nodtb.bin %{buildroot}/usr/lib/asahi-boot/u-boot-nod
 %changelog
 * Thu Dec 17 2026 Ryan Murray <ryan@aurorasilicon.org> - 2026.07-32
 - Retain ASC4 MTP keyboards through Linux handoff and keep USB preboot
-  when the internal keyboard is unavailable (U-Boot 1f43cd77e1c9).
+  when the internal keyboard is unavailable (U-Boot 2b7cca5bb0c8).
 
 * Wed Dec 16 2026 Ryan Murray <ryan@aurorasilicon.org> - 2026.07-31
 - Put the source key (commit time and commit) in U-Boot's version and build at
