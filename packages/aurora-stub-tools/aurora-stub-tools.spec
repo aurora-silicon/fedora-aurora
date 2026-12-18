@@ -1,5 +1,8 @@
 %global commit ceffd9e0f3ac4c07498fd773531749d392705839
 %global installer_commit ae7008f020712698a3a392d1b4dbc9d2b36aeecf
+# Only these helpers run in macOS Recovery, where /usr/bin/sh is absent.
+%global __brp_mangle_shebangs_exclude_from ^%{_prefix}/lib/aurora/aurora-(stage1-enrol|auth-pty)[.]sh$
+
 Name: aurora-stub-tools
 Version: 0.1.0
 Release: 1%{?dist}
@@ -34,6 +37,10 @@ cargo build --locked --release -p aurora-stub -p apfuse-cli
 %check
 cargo test --locked -p apfuse-cli
 make -C aurora-installer-%{installer_commit}/tools/upgrade check
+# Check after Fedora's buildroot processing, including brp-mangle-shebangs.
+for helper in aurora-stage1-enrol.sh aurora-auth-pty.sh; do
+    cmp "aurora-installer-%{installer_commit}/tools/upgrade/$helper" "%{buildroot}%{_prefix}/lib/aurora/$helper"
+done
 
 %install
 mkdir -p %{buildroot}
@@ -45,9 +52,6 @@ install -Dm0644 /dev/stdin %{buildroot}/usr/lib/systemd/system-preset/85-aurora-
 enable aurora-stub-finish.service
 EOF
 make -C aurora-installer-%{installer_commit}/tools/upgrade install DESTDIR=%{buildroot} PREFIX=/usr
-# Recovery helpers execute inside macOS 1TR: keep their upstream #!/bin/sh interpreters.
-cmp aurora-installer-%{installer_commit}/tools/upgrade/aurora-stage1-enrol.sh %{buildroot}%{_prefix}/lib/aurora/aurora-stage1-enrol.sh
-cmp aurora-installer-%{installer_commit}/tools/upgrade/aurora-auth-pty.sh %{buildroot}%{_prefix}/lib/aurora/aurora-auth-pty.sh
 install -Dm0644 \
   LICENSES/MIT.txt \
   LICENSES/GPL-2.0.txt \
