@@ -1,4 +1,4 @@
-%global commit 92a20075735ce4d74a54af2d5d3cdc54eb91d4ad
+%global commit ea155558d5975dd7f6cfa7b7c348a14c4d80b4ad
 %global shortcommit %{lua:print(string.sub(rpm.expand("%{commit}"), 1, 12))}
 %global snapdate 20261219
 %global selinuxtype targeted
@@ -8,7 +8,7 @@
 
 Name: speakerguardd-v2
 Version: 1.0.0~alpha.2
-Release: 0.85.%{snapdate}git%{shortcommit}%{?dist}
+Release: 0.86.%{snapdate}git%{shortcommit}%{?dist}
 Summary: In-graph speaker protection for Apple Silicon Macs (speakerguardd 1.0)
 # aurora-speaker-tuning is based on aurora-audio-dsp by saku, also MIT.
 License: MIT
@@ -256,6 +256,10 @@ fi
 %ghost %verify(not md5 size mode mtime) %{_sharedstatedir}/selinux/%{selinuxtype}/active/modules/200/%{modulename}
 
 %changelog
+* Sat Dec 19 2026 DjDeveloperr <43033058+DjDeveloperr@users.noreply.github.com> - 1.0.0~alpha.2-0.86.20261219gitea155558d597
+- Check real-time scheduling and catch new protection grants during live verification.
+- Isolate self-check tests from the build host sound card.
+
 * Sat Dec 19 2026 DjDeveloperr <43033058+DjDeveloperr@users.noreply.github.com> - 1.0.0~alpha.2-0.85.20261219git92a20075735c
 - Retry incomplete audio handovers, withhold grants on sink errors and require fresh xrun counters.
 
