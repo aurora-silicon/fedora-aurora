@@ -830,6 +830,7 @@ class Recipes(unittest.TestCase):
                 script.replace('/run/systemd/system', str(root / 'no-systemd'))
                 .replace('/etc/sysconfig/.update-m1n1.aurora-migrate', str(root / 'etc/sysconfig/.update-m1n1.aurora-migrate'))
                 .replace('/etc/sysconfig/update-m1n1', str(legacy))
+                .replace('/etc/sysconfig/update-aura.legacy', str(legacy.parent / 'update-aura.legacy'))
                 .replace('%{_libexecdir}', str(root / 'libexec'))
                 .replace('%{_sysconfdir}', str(root / 'etc'))
                 .replace('/var/lib/update-aura', str(root / 'state'))
@@ -886,10 +887,12 @@ class Recipes(unittest.TestCase):
                         legacy.unlink()
                 r = subprocess.run(['sh', '-c', render(posttrans, root, legacy)], env=env, capture_output=True, text=True)
                 self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertFalse(legacy.exists())
                 if expect_active is None:
-                    self.assertFalse(legacy.exists())
+                    self.assertFalse((legacy.parent / 'update-aura.legacy').exists())
                 else:
-                    self.assertEqual(legacy.read_text(), expect_active)
+                    self.assertEqual((legacy.parent / 'update-aura.legacy').read_text(), expect_active)
+                    self.assertEqual(Path(str(legacy) + '.aurora-backup').read_text(), expect_active)
                 if expect_rpmsave is None:
                     self.assertFalse(rpmsave.exists())
                 else:
