@@ -1,11 +1,11 @@
 # Aurora's Steam: the aurora-steam-native launcher for Valve's native ARM64
 # Linux client, plus `steam` so that `dnf install steam` installs it. Valve's
 # client is downloaded per user on the first start; nothing from Valve ships.
-%global commit b7ab8f1ec01c0bf49c6767271a25cce93014cefd
+%global commit 3c5f21ff0b86f2665826304b6bd939290e7acfac
 %global lib %{_libexecdir}/aurora-steam-native
 Name: aurora-steam-native
 Version: 0
-Release: 14.gitb7ab8f1%{?dist}
+Release: 15.git3c5f21f%{?dist}
 Summary: Valve's native ARM64 Steam client in a 4 KiB page process tree
 License: MIT
 URL: https://github.com/aurora-silicon/aurora-steam-native
@@ -82,12 +82,14 @@ sed 's|@PROTON@|%{_datadir}/aurora-proton/current|g' %{SOURCE7} > prepare-proton
 
 %build
 %make_build -C remote-play
+%make_build -C shader-cache
 
 %install
 # Keep the backend's system library path ahead of Steam's bundled FFmpeg.
 # Permit only the standard-directory warning from check-rpaths.
 export QA_RPATHS=0x0001
 make -C remote-play install DESTDIR=%{buildroot} libexecdir=%{lib}/libexec
+make -C shader-cache install DESTDIR=%{buildroot} libexecdir=%{lib}/libexec
 install -Dm755 install-steam-arm64.py %{buildroot}%{lib}/install-steam-arm64.py
 install -Dm755 bin/steam-native4k %{buildroot}%{lib}/bin/steam-native4k
 install -Dm755 bin/aurora-play %{buildroot}%{lib}/bin/aurora-play
@@ -112,7 +114,9 @@ install -Dm644 share/icons/hicolor/scalable/apps/org.aurorasilicon.Play.svg %{bu
 
 %check
 make -C remote-play check
+make -C shader-cache check
 test -x %{buildroot}%{lib}/libexec/remote-play.so
+test -x %{buildroot}%{lib}/libexec/steam-shader-cache.so
 readelf -d %{buildroot}%{lib}/libexec/remote-play-va.so | grep '(RPATH)' | grep -F '[%{_libdir}/ffmpeg:%{_libdir}]'
 desktop-file-validate %{buildroot}%{_datadir}/applications/steam.desktop
 desktop-file-validate %{buildroot}%{_datadir}/applications/org.aurorasilicon.Play.desktop
@@ -149,6 +153,9 @@ python3 %{SOURCE6} install-steam-arm64.py
 %{_datadir}/applications/steam.desktop
 
 %changelog
+* Sun Dec 20 2026 DjDeveloperr <hey@djdev.me> - 0-15.git3c5f21f
+- Enable Steam Vulkan shader pre-caching for Borealis and preserve runtime symlinks.
+
 * Sat Dec 19 2026 DjDeveloperr <hey@djdev.me> - 0-14.gitb7ab8f1
 - Ship the native Remote Play H.264 adapter for Apple AVD.
 
