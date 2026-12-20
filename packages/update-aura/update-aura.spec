@@ -256,6 +256,8 @@ AURORA_RPM_TRANSACTION_PID=$PPID %{_sbindir}/update-aura --transaction-begin || 
   that answers the enclave with another OS identity strands Touch ID.
 - Conflict with aurora-sep < 1-39, which has no aurora-sep-identity-mirror, so
   the update brings the newer aurora-sep in.
+- update-aura --retry rechecks the SEP identity mirror before it rearms a
+  spent trial: the mirror or the live pin may have changed since arming.
 
 * Mon Dec 21 2026 Ryan Murray <ryan@aurorasilicon.org> - 20261124-28
 - Check unmatched rescue kernels by DT ABI generation when the original
