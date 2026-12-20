@@ -1,4 +1,4 @@
-"""Verify kernel-aurora ccache, stable source dir, and parallelism wiring."""
+"""Verify compiler cache (kernel + Mesa) and nproc parallelism wiring."""
 import os
 from pathlib import Path
 import re
@@ -125,33 +125,30 @@ class KernelBuildCacheTests(unittest.TestCase):
         self.assertIn('--define "_smp_build_ncpus $jobs"', text)
         self.assertIn('--define "_smp_mflags -j$jobs"', text)
 
-    def test_rpms_workflow_wires_ccache_for_kernel_aurora_only(self):
+    def test_rpms_workflow_wires_ccache_for_kernel_and_mesa(self):
         text = WORKFLOW.read_text()
         self.assertIn(f'actions/cache/restore@{CACHE_SHA}', text)
         self.assertIn(f'actions/cache/save@{CACHE_SHA}', text)
-        key = "rpm-kernel-ccache-v1-f${{ matrix.release }}-${{ runner.arch }}-${{ hashFiles('packages/kernel-aurora/config', 'packages/kernel-aurora/fedora.config') }}-${{ github.run_id }}"
+        key = "rpm-ccache-v1-${{ matrix.package }}-f${{ matrix.release }}-${{ runner.arch }}-${{ hashFiles(format('packages/{0}/**', matrix.package)) }}"
         self.assertEqual(text.count(f'key: {key}'), 2)
-        self.assertIn(
-            "rpm-kernel-ccache-v1-f${{ matrix.release }}-${{ runner.arch }}-${{ hashFiles('packages/kernel-aurora/config', 'packages/kernel-aurora/fedora.config') }}-",
-            text,
-        )
-        self.assertIn('rpm-kernel-ccache-v1-f${{ matrix.release }}-${{ runner.arch }}-', text)
-        self.assertIn("if: matrix.package == 'kernel-aurora'", text)
-        self.assertIn(
-            "if: success() && matrix.package == 'kernel-aurora' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'",
-            text,
-        )
+        self.assertIn('rpm-ccache-v1-${{ matrix.package }}-f${{ matrix.release }}-${{ runner.arch }}-\n', text)
+        self.assertIn("if: matrix.package == 'kernel-aurora' || matrix.package == 'mesa-aurora'", text)
+        self.assertIn("steps.ccache.outputs.cache-hit != 'true'", text)
+        self.assertIn("github.ref == 'refs/heads/main' && github.event_name != 'pull_request'", text)
+        self.assertIn('kernel-aurora) ccache_size=4G ;;', text)
+        self.assertIn('mesa-aurora) ccache_size=2G ;;', text)
+        self.assertIn('if [[ -n ${CCACHE_DIR:-} ]]; then dnf install -y ccache; fi', text)
         self.assertIn('Runner parallelism: nproc=$(nproc) AURORA_BUILD_JOBS=$(nproc)', text)
         self.assertIn('Container parallelism: nproc=$(nproc) AURORA_BUILD_JOBS=$AURORA_BUILD_JOBS', text)
         for env_flag in (
             '-e CCACHE_DIR=/src/cache/ccache',
-            '-e CCACHE_MAXSIZE=4G',
+            '-e CCACHE_MAXSIZE="$ccache_size"',
             '-e CCACHE_COMPRESSION=true',
             '-e CCACHE_COMPRESSIONLEVEL=6',
             '-e CCACHE_COMPILERCHECK=content',
             '-e CCACHE_NOHASHDIR=true',
-            '-e CCACHE_BASEDIR=/src/out/build/kernel-aurora/BUILD',
-            '-e CCACHE_SLOPPINESS=time_macros,include_file_mtime,include_file_ctime,random_seed',
+            '-e CCACHE_BASEDIR=/src/out/build/${{ matrix.package }}/BUILD',
+            '-e "CCACHE_SLOPPINESS=time_macros,include_file_mtime,include_file_ctime,random_seed"',
         ):
             self.assertIn(env_flag, text)
 
@@ -162,8 +159,17 @@ class KernelBuildCacheTests(unittest.TestCase):
         data = yaml.safe_load(WORKFLOW.read_text())
         for job_name in ('rpm-kernel', 'f44-candidate'):
             step_names = [s.get('name') for s in data['jobs'][job_name]['steps']]
-            self.assertIn('Restore kernel ccache', step_names, job_name)
-            self.assertIn('Save kernel ccache', step_names, job_name)
+            self.assertIn('Restore compiler cache', step_names, job_name)
+            self.assertIn('Save compiler cache', step_names, job_name)
+
+
+    def test_mesa_specs_drop_lto_and_use_ccache_when_asked(self):
+        for spec in (ROOT / 'packages/mesa-aurora/mesa-aurora.spec',
+                     ROOT / 'packages/mesa-aurora/f45/mesa-aurora.spec'):
+            text = spec.read_text()
+            self.assertIn('%global _lto_cflags %{nil}', text, spec)
+            self.assertIn('export PATH="%{_libdir}/ccache:$PATH"', text, spec)
+            self.assertIn('ccache --show-stats', text, spec)
 
 
 if __name__ == '__main__':
