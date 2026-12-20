@@ -3,7 +3,7 @@
 
 Name: aurora-platform
 Version: 44
-Release: 84%{?dist}
+Release: 85%{?dist}
 Summary: Aurora Apple Silicon hardware stack
 License: MIT
 URL: https://github.com/aurora-silicon/fedora-aurora
@@ -484,6 +484,12 @@ fi
 %{_unitdir}/user@.service.d/60-aurora-gdm-monitors-sync.conf
 
 %changelog
+* Mon Dec 21 2026 Ryan Murray <ryan@aurorasilicon.org> - 44-85
+- aurora-wifi-regdom.service: LogLevelMax=notice and SyslogLevel=warning.
+  Its timer runs it every minute, and each run logged three info lines from
+  the service manager (about 4300 a day); the helper's diagnostics are now
+  logged as warnings and kept.
+
 * Sun Dec 20 2026 Ryan Murray <ryan@aurorasilicon.org> - 44-84
 - Keep the PCIe eGPU DRM drivers (amdgpu, radeon, nouveau) and their AMD and
   NVIDIA firmware out of the initramfs (90-aurora-egpu-initrd.conf). The
