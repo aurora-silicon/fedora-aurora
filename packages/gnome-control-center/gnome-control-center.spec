@@ -26,7 +26,7 @@ URL:            https://gitlab.gnome.org/GNOME/gnome-control-center/
 Source0:        https://download.gnome.org/sources/%{name}/50/%{name}-%{tarball_version}.tar.xz
 
 Source1:        cc-click-level.h
-%global trackpad_commit 4814bff71842679f32e72a0dbe576a9dc3a5e5aa
+%global trackpad_commit 247092514989d1ef0369686ed8ad9bc322a41759
 Source2:        aurora-platform-%{trackpad_commit}.tar.gz
 
 # Aurora: Night Light switch for the ambient white point
