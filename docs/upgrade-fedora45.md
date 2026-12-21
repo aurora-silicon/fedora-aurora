@@ -60,7 +60,7 @@ They move forward again with the next `dnf upgrade`.
 
 ```sh
 cat /etc/os-release              # VERSION_ID=45
-rpm -qa | grep '\.fc44'          # nothing Aurora is left on .fc44
+rpm -qa | grep '\.fc44'          # only the old kernel and a few Fedora libraries
 dnf repo info aurora             # baseurl .../45/testing/aarch64
 sudo dnf check
 systemctl --failed
