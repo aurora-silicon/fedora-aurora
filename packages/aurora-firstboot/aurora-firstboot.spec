@@ -2,11 +2,14 @@
 %global selinuxtype targeted
 Name: aurora-firstboot
 Version: 0.1.13
-Release: 22%{?dist}
+Release: 23%{?dist}
 Summary: Aurora per-install root encryption and Linux account setup
 License: MIT
 URL: https://github.com/aurora-silicon/aurora-platform
 Source0: aurora-firstboot-%{commit}.tar.gz
+# Backport aurora-platform#154 without changing the other platform subpackages.
+Patch0: 0001-initrd-root-before-dracut-initqueue.patch
+BuildRequires: python3
 BuildArch: noarch
 BuildRequires: make systemd-rpm-macros
 Requires: bash cryptsetup >= 2.8 btrfs-progs util-linux coreutils systemd python3 shadow-utils sudo kbd procps-ng
@@ -96,6 +99,10 @@ make install-secboot install-selinux-secboot DESTDIR=%{buildroot} PREFIX=%{_pref
 install -Dm644 /dev/stdin %{buildroot}/usr/lib/systemd/system-preset/90-aurora-secboot.preset <<'EOF'
 enable aurora-secboot-adopt.service
 EOF
+
+%check
+python3 -B -m unittest discover -s tests -p 'test_initrd_hooks.py'
+grep -Fx 'Before=dracut-initqueue.service' %{buildroot}%{_prefix}/lib/aurora/initrd/aurora-initrd-root.service
 
 %post -n aurora-power-budget
 %systemd_post aurora-power-budget.service aurora-power-modes.service
@@ -224,6 +231,9 @@ fi
 %{_datadir}/selinux/packages/%{selinuxtype}/aurora_secboot.pp
 
 %changelog
+* Mon Dec 21 2026 David Tal <95068538+tuxpepe1893@users.noreply.github.com> - 0.1.13-23
+- Let encrypted root unlock finish before dracut starts its device timeout.
+
 * Mon Dec 21 2026 Ryan Murray <ryan@aurorasilicon.org> - 0.1.13-22
 - Refresh aurora-firstboot to aurora-platform 3ef4cd0df170. Include mktemp and
   rmdir in the initrd, so a disk encryption interrupted by a power cut can
