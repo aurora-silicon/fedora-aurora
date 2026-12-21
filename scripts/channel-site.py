@@ -257,10 +257,16 @@ def assemble(args, *, auto_deploy_packages=None):
     kept = []
     if current[key] and current[key] != tag:
         earlier = work / 'previous'
-        fetch_snapshot(repository, current[key], args.channel, earlier / 'site', earlier, home, fingerprint,
-                       args.fedora_release)
         served_path = f'{args.fedora_release}/{args.channel}/aarch64'
-        kept = keep_previous_metadata(earlier / 'site' / served_path, site / served_path)
+        try:
+            fetch_snapshot(repository, current[key], args.channel, earlier / 'site', earlier, home, fingerprint,
+                           args.fedora_release)
+        except RuntimeError as error:
+            # Only a failed download raises this. A withdrawn snapshot must not
+            # block its replacement; a bad signature or checksum still does.
+            print(f'::warning::{current[key]} could not be downloaded, so its metadata files are not kept: {error}')
+        else:
+            kept = keep_previous_metadata(earlier / 'site' / served_path, site / served_path)
     if args.channel == 'edge':
         record = json.loads(Path(args.edge_train).read_text())
         named = ((record.get('distributions') or {}).get('fedora') or {}).get('snapshot')
