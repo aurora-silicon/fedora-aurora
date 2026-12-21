@@ -1,5 +1,10 @@
 # Upgrading from Fedora 44 to Fedora 45
 
+Aurora supports Fedora 45 only. Fedora 44 gets no more Aurora updates: its
+repository stays online as it is, so an installed system keeps working and can
+still upgrade, but new kernels, drivers and fixes are built for Fedora 45. The
+last Fedora 44 update shows each user a notice with the commands below, once.
+
 Aurora Fedora Remix 44 upgrades to 45 with Fedora's own `dnf system-upgrade`.
 No Aurora tool is needed: the Aurora repository follows the installed release,
 and every Aurora package has a Fedora 45 build in `45/testing/aarch64`.
@@ -23,7 +28,7 @@ and every Aurora package has a Fedora 45 build in `45/testing/aarch64`.
 
 ```sh
 sudo dnf system-upgrade download --releasever=45
-sudo dnf offline reboot
+sudo dnf system-upgrade reboot
 ```
 
 The Mac reboots, applies the upgrade from the boot splash and then reboots into
