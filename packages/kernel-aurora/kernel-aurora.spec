@@ -1,4 +1,4 @@
-%global commit cd1edf5a51547f79ead4f414787a96422439e01e
+%global commit 9a11280f695cde2d6983f5cec28c5d0b5bcfba08
 # APFS (aurora-silicon/apfs kmod/) is built with this kernel and installed
 # with its modules, so modules_install signs it with this build's key and
 # 'modprobe apfs' works on a stock install. Pinned in sources.json.
@@ -18,7 +18,7 @@
 %global ctxr_execmem 1
 Name: kernel-aurora
 Version: 7.3.0
-Release: 76%{?dist}.aurora
+Release: 82%{?dist}.aurora
 Summary: Aurora kernel for Apple Silicon Macs
 License: GPL-2.0-only
 URL: https://github.com/aurora-silicon/linux
@@ -29,7 +29,7 @@ Source5: validate-config.py
 Source6: dtb-abi
 Source7: apfs-%{apfs_commit}.tar.gz
 ExclusiveArch: aarch64
-BuildRequires: make gcc gcc-c++ clang llvm lld rust rust-src rustfmt cargo bindgen-cli
+BuildRequires: make gcc gcc-c++ clang llvm lld rust rust-src rustfmt cargo bindgen-cli ccache
 BuildRequires: bc bison flex dtc kmod openssl openssl-devel elfutils-libelf-devel dwarves cpio perl python3 patch
 Requires: kernel-aurora-core = %{version}-%{release}
 Requires: kernel-aurora-modules-extra = %{version}-%{release}
@@ -115,14 +115,37 @@ tar -xzf %{SOURCE7}
 cp %{SOURCE1} .config
 scripts/kconfig/merge_config.sh -m .config arch/arm64/configs/asahi.config %{SOURCE4}
 scripts/config --set-str LOCALVERSION '' --disable LOCALVERSION_AUTO --set-str SYSTEM_TRUSTED_KEYS '' --set-str SYSTEM_REVOCATION_KEYS ''
+# Keep the real source tree at commit-invariant linux-aurora so Kbuild's
+# realpath-based paths stay stable across kernel commit bumps for ccache,
+# while preserving the linux-%{commit} path for RPM section entrypoints and
+# track-sources.py's archive_root check.
+cd ..
+rm -rf linux-aurora
+mv "linux-%{commit}" linux-aurora
+ln -sfn linux-aurora "linux-%{commit}"
+cd linux-aurora
 
 %build
+cd "$(pwd -P)"
 export ARCH=arm64 RUSTC_BOOTSTRAP=1
 export RUST_LIB_SRC=/usr/lib/rustlib/src/rust/library
+echo "Kernel build parallelism: %{?_smp_mflags} (smp_build_ncpus=%{?_smp_build_ncpus}, nproc=$(nproc))"
 # Build the pinned, corrected generator. It independently compiles its fixtures.
 python3 tools/aurora-bindgen/build.py --output-dir "$PWD/private-bindgen"
 export BINDGEN="$PWD/private-bindgen/rust-bindgen-0.73.2/target/release/bindgen"
-make LLVM=1 LOCALVERSION=-%{release}.aarch64 BINDGEN="$BINDGEN" olddefconfig
+# When CCACHE_DIR is set, use single-word ccache symlinks so rust/Makefile's
+# -Clinker=$(HOSTCC) does not split a multi-word "ccache clang" command.
+set --
+if [ -n "${CCACHE_DIR:-}" ] && command -v ccache >/dev/null 2>&1; then
+  ccache_bin="$PWD/.ccache-bin"
+  ccache_exe="$(command -v ccache)"
+  mkdir -p "$ccache_bin"
+  ln -sfn "$ccache_exe" "$ccache_bin/clang"
+  ln -sfn "$ccache_exe" "$ccache_bin/clang++"
+  set -- "CC=$ccache_bin/clang" "HOSTCC=$ccache_bin/clang" "HOSTCXX=$ccache_bin/clang++"
+  ccache --zero-stats
+fi
+make LLVM=1 "$@" LOCALVERSION=-%{release}.aarch64 BINDGEN="$BINDGEN" olddefconfig
 python3 %{SOURCE5} arch/arm64/configs/asahi.config %{SOURCE4} .config
 ctxr=0
 if grep -qx 'CONFIG_ARM64_CTXR_EXECMEM=y' .config; then ctxr=1; fi
@@ -130,19 +153,23 @@ if [ "$ctxr" != %{ctxr_execmem} ]; then
   echo "kernel-aurora.spec: set ctxr_execmem to $ctxr, which this pin's configuration resolves to" >&2
   exit 1
 fi
-make LLVM=1 LOCALVERSION=-%{release}.aarch64 BINDGEN="$BINDGEN" rustavailable
-make LLVM=1 LOCALVERSION=-%{release}.aarch64 BINDGEN="$BINDGEN" %{?_smp_mflags} Image modules dtbs
-[ "$(make -s LLVM=1 LOCALVERSION=-%{release}.aarch64 BINDGEN="$BINDGEN" kernelrelease)" = "%{krel}" ]
+make LLVM=1 "$@" LOCALVERSION=-%{release}.aarch64 BINDGEN="$BINDGEN" rustavailable
+make LLVM=1 "$@" LOCALVERSION=-%{release}.aarch64 BINDGEN="$BINDGEN" %{?_smp_mflags} Image modules dtbs
+[ "$(make -s LLVM=1 "$@" LOCALVERSION=-%{release}.aarch64 BINDGEN="$BINDGEN" kernelrelease)" = "%{krel}" ]
 # kmod/Makefile builds the Rust engine with cargo (crates from its Cargo.lock,
 # core and alloc from rust-src), then links it with the C glue against this tree.
-make -C apfs-%{apfs_commit}/kmod LLVM=1 KDIR="$PWD" LOCALVERSION=-%{release}.aarch64 BINDGEN="$BINDGEN" modules
+make -C apfs-%{apfs_commit}/kmod LLVM=1 "$@" KDIR="$PWD" LOCALVERSION=-%{release}.aarch64 BINDGEN="$BINDGEN" %{?_smp_mflags} modules
 # The launcher includes this tree's prctl.h, so its numbers match the kernel.
 make -C tools/aurora-userpages
+if [ -n "${CCACHE_DIR:-}" ] && command -v ccache >/dev/null 2>&1; then
+  ccache --show-stats
+fi
 
 %install
+cd "$(pwd -P)"
 export ARCH=arm64 RUSTC_BOOTSTRAP=1
-make LLVM=1 LOCALVERSION=-%{release}.aarch64 INSTALL_MOD_PATH=%{buildroot}/usr INSTALL_MOD_STRIP=1 modules_install
-make LLVM=1 LOCALVERSION=-%{release}.aarch64 M="$PWD/apfs-%{apfs_commit}/kmod" INSTALL_MOD_PATH=%{buildroot}/usr INSTALL_MOD_DIR=extra INSTALL_MOD_STRIP=1 modules_install
+make LLVM=1 LOCALVERSION=-%{release}.aarch64 %{?_smp_mflags} INSTALL_MOD_PATH=%{buildroot}/usr INSTALL_MOD_STRIP=1 modules_install
+make LLVM=1 LOCALVERSION=-%{release}.aarch64 %{?_smp_mflags} M="$PWD/apfs-%{apfs_commit}/kmod" INSTALL_MOD_PATH=%{buildroot}/usr INSTALL_MOD_DIR=extra INSTALL_MOD_STRIP=1 modules_install
 depmod -ae -F System.map -b %{buildroot}/usr %{krel}
 install -Dm644 arch/arm64/boot/Image %{buildroot}/usr/lib/modules/%{krel}/vmlinuz
 install -m644 .config %{buildroot}/usr/lib/modules/%{krel}/config
@@ -163,7 +190,7 @@ install -Dm644 tools/aurora-userpages/README.rst %{buildroot}%{_docdir}/aurora-u
 test -f %{buildroot}/usr/lib/modules/%{krel}/extra/apfs.ko
 grep -qE '(^|/)extra/apfs\.ko:' %{buildroot}/usr/lib/modules/%{krel}/modules.dep
 # Every installed module must still carry its signature.
-unsigned=$(find %{buildroot}/usr/lib/modules/%{krel} -name '*.ko' -exec sh -c 'tail -c 28 "$1" | grep -q "~Module signature appended~" || echo "$1"' _ {} \; | head -5)
+unsigned=$(find %{buildroot}/usr/lib/modules/%{krel} -name '*.ko' -print0 | xargs -0 -r -n 32 -P "%{?_smp_build_ncpus}%{!?_smp_build_ncpus:1}" sh -c 'for f in "$@"; do tail -c 28 "$f" | grep -q "~Module signature appended~" || printf "%s\n" "$f"; done' _ | head -5)
 if [ -n "$unsigned" ]; then
   echo "kernel-aurora.spec: unsigned modules: $unsigned" >&2
   exit 1
@@ -222,6 +249,32 @@ fi
 %{_docdir}/aurora-userpages/
 
 %changelog
+* Tue Dec 22 2026 Aurora Silicon <hey@djdev.me> - 7.3.0-82.aurora
+- Pin linux at 9a11280f695c, the last tested 7.3 main (a8f87bd4b157)
+  with SME hidden by default again. Electron apps older than version 45
+  crash at start on M4 and newer Macs when SME is shown. External
+  monitors on the MacBook Neo work with the default graphics driver.
+
+* Mon Dec 21 2026 Aurora Silicon <hey@djdev.me> - 7.3.0-80.aurora
+- Pin linux at 14684aee7579. Drop linux#7095. It froze the screen under
+  Hyprland on M4 Macs, because every frame with the hardware cursor was
+  refused. Nothing else changes.
+
+* Mon Dec 21 2026 Aurora Silicon <hey@djdev.me> - 7.3.0-79.aurora
+- Pin linux main at 5d87fa79150a. Fix the M1/M2 GPU stall under sustained
+  compute (linux#7126), the brcmfmac flowring use-after-free (linux#7109),
+  stale GPU page lists after reclaim (linux#7105) and the queue slot race on
+  M1/M2 with drm_aurora (linux#7160). Also linux#7163 and linux#7164.
+
+* Sun Dec 20 2026 Aurora Silicon <hey@djdev.me> - 7.3.0-78.aurora
+- Pin linux main at 9e644d8c8d06: J700 external 4K60 DP PIODMA + legacy
+  DTB fallback (linux#7060), Classic agx_stats freq telemetry (linux#7064),
+  M4 Max render park (linux#6797), and ANS/dm-inlinecrypt fixes (#7066-#7069).
+
+* Sun Dec 20 2026 Aurora Silicon <hey@djdev.me> - 7.3.0-77.aurora
+- Pin linux main at c0afbd055f33 for the MacBook Neo display and backlight
+  fix. Accept low DCP firmware IOVAs in high DMA windows (linux#7053).
+
 * Sun Dec 20 2026 Aurora Silicon <hey@djdev.me> - 7.3.0-76.aurora
 - Pin linux main at cd1edf5a5154: linux#6910 (drm/aurora M3+ default +
   drm/asahi coexistence with CONFIG_DRM_AURORA=m and CONFIG_DRM_ASAHI=m),

@@ -17,9 +17,9 @@
 #
 # Source10 is mandatory. scripts/build-rpm builds it for both supported
 # runtimes (or consumes AURORA_FLATPAK_GL_REPO_TAR). Never publish settings alone.
-%{!?commit:%global commit 8cbfbe740bd51b0c701d642e65992db5ff98e9f0}
+%{!?commit:%global commit 6ef90e9804236a94800b40cb21bde70a5c65434f}
 %{!?host_version:%global host_version 27.0.0}
-%{!?host_release:%global host_release 10%{?dist}.aurora}
+%{!?host_release:%global host_release 13%{?dist}.aurora}
 %global shortcommit %{sub %{commit} 1 12}
 %global debug_package %{nil}
 %global __requires_exclude_from ^%{_datadir}/aurora-flatpak-gl/
@@ -102,6 +102,15 @@ fi
 %{_datadir}/aurora-flatpak-gl/
 
 %changelog
+* Mon Dec 21 2026 Aurora Silicon <hey@djdev.me> - 27.0.0-13
+- Follow host Mesa at 6ef90e980423.
+
+* Mon Dec 21 2026 Ryan Murray <ryan@aurorasilicon.org> - 27.0.0-12
+- Move in lockstep with mesa-aurora 27.0.0-12 (host build flags only).
+
+* Sun Dec 20 2026 Ryan Murray <ryan@aurorasilicon.org> - 27.0.0-11
+- Follow host Mesa at ff856dd1b10b.
+
 * Sun Dec 20 2026 Aurora Silicon <hey@djdev.me> - 27.0.0-10
 - Follow host Mesa at 8cbfbe740bd5.
 

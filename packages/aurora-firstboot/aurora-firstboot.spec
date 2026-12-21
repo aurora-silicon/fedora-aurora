@@ -1,8 +1,8 @@
-%global commit 5d899997d3526d0d99be4193f4b7453ae4c7657c
+%global commit 3ef4cd0df1703c17966f24f92a19431f85c492e9
 %global selinuxtype targeted
 Name: aurora-firstboot
 Version: 0.1.13
-Release: 19%{?dist}
+Release: 22%{?dist}
 Summary: Aurora per-install root encryption and Linux account setup
 License: MIT
 URL: https://github.com/aurora-silicon/aurora-platform
@@ -224,6 +224,20 @@ fi
 %{_datadir}/selinux/packages/%{selinuxtype}/aurora_secboot.pp
 
 %changelog
+* Mon Dec 21 2026 Ryan Murray <ryan@aurorasilicon.org> - 0.1.13-22
+- Refresh aurora-firstboot to aurora-platform 3ef4cd0df170. Include mktemp and
+  rmdir in the initrd, so a disk encryption interrupted by a power cut can
+  resume (#132). Warn when the console keyboard does not match a known variant,
+  such as Czech QWERTY (#126).
+
+* Sun Dec 20 2026 Ryan Murray <ryan@aurorasilicon.org> - 0.1.13-21
+- Refresh aurora-firstboot to aurora-platform 661f308941e2. Rebuild the initrd for the
+  install IDs after the greeter starts instead of before it (#129).
+
+* Sun Dec 20 2026 Dj <dj@aurorasilicon.org> - 0.1.13-20
+- Refresh aurora-firstboot to aurora-platform 8f0cabe3247b. Use btrfstune -M to set the Root UUID on first boot without rewriting every Btrfs tree block (#128).
+- Keep GRUB on the intended Boot partition during UUID changes (#123) and protect Stage 2 updates after enforcing enrolment (#124).
+
 * Sat Dec 19 2026 DjDeveloperr <hey@djdev.me> - 0.1.13-19
 - Refresh aurora-firstboot pin to aurora-platform 5d899997d352 (aurora-platform#121: prioritize Apple GPU probe and wait for render node before display manager via aurora-gpu-ready.service, plus per-install filesystem IDs #112 and power-modes EAS/battery-scoped balanced/opt-in secondary cluster offlining #111/#117).
 - Package aurora-gpu-ready.service, greetd.service.d/aurora-gpu-ready.conf, and plasmalogin.service.d/aurora-gpu-ready.conf (with directory ownership).

@@ -170,6 +170,27 @@ def fetch_snapshot(repository, tag, channel, site, work, home, fingerprint, fedo
     return provenance
 
 
+def keep_previous_metadata(previous, target):
+    """Add the metadata files that previous's repomd.xml lists to target; return the names added.
+
+    Public caches serve repomd.xml for up to ten minutes after a deployment.
+    Without these files a client that gets the old index finds nothing behind
+    it, and dnf fails. The names carry the checksum, so nothing is replaced.
+    """
+    kept = []
+    for data in ET.parse(previous / 'repodata/repomd.xml').getroot().findall(f'{REPOMD_NS}data'):
+        href = data.find(f'{REPOMD_NS}location').get('href')
+        checksum = data.find(f'{REPOMD_NS}checksum').text.strip()
+        if not re.fullmatch(rf'repodata/{re.escape(checksum)}-[A-Za-z0-9_.-]+', href):
+            raise ValueError(f'{href}: the previous metadata is not named by its checksum')
+        if hashlib.sha256((previous / href).read_bytes()).hexdigest() != checksum:
+            raise ValueError(f'{href} does not match the previous repomd.xml')
+        if not (target / href).exists():
+            shutil.copyfile(previous / href, target / href)
+            kept.append(href)
+    return kept
+
+
 def verified_edge_sources(work, fedora):
     path = work / f'{fedora}-edge-download/edge-sources.json'
     sources = json.loads(path.read_text())
@@ -198,7 +219,7 @@ def live_repository(site_url, channel, work, home, fedora=44):
     return target
 
 
-def assemble(args):
+def assemble(args, *, auto_deploy_packages=None):
     repository = args.repository
     key = channel_key(args.channel, args.fedora_release)
     state = lib.load_channels(ROOT, repository)
@@ -233,6 +254,19 @@ def assemble(args):
     for slot, (fedora, channel) in SLOTS.items():
         if target[slot]:
             provenance[slot] = fetch_snapshot(repository, target[slot], channel, site, work, home, fingerprint, fedora)
+    kept = []
+    if current[key] and current[key] != tag:
+        earlier = work / 'previous'
+        served_path = f'{args.fedora_release}/{args.channel}/aarch64'
+        try:
+            fetch_snapshot(repository, current[key], args.channel, earlier / 'site', earlier, home, fingerprint,
+                           args.fedora_release)
+        except RuntimeError as error:
+            # Only a failed download raises this. A withdrawn snapshot must not
+            # block its replacement; a bad signature or checksum still does.
+            print(f'::warning::{current[key]} could not be downloaded, so its metadata files are not kept: {error}')
+        else:
+            kept = keep_previous_metadata(earlier / 'site' / served_path, site / served_path)
     if args.channel == 'edge':
         record = json.loads(Path(args.edge_train).read_text())
         named = ((record.get('distributions') or {}).get('fedora') or {}).get('snapshot')
@@ -252,16 +286,20 @@ def assemble(args):
         print(f'Edge {kind}: {tag} (adopted train {record.get("release")}, snapshot {named})')
     report = ''
     live = live_repository(args.site_url, args.channel, work, home, args.fedora_release)
+    if auto_deploy_packages is not None and (args.channel != 'testing' or live is None):
+        raise SystemExit('Automatic package selection requires a live Testing repository.')
     if live is not None:
         command = [sys.executable, str(ROOT / 'scripts/check-feed-versions.py'), '--old', str(live),
                    '--new', str(site / str(args.fedora_release) / args.channel / 'aarch64')]
+        if auto_deploy_packages is not None:
+            command.append('--auto-deploy-packages=' + auto_deploy_packages)
         if args.allow_downgrade:
             command.append('--allow-downgrade')
         checked = subprocess.run(command, capture_output=True, text=True)
         report = checked.stdout + checked.stderr
         if checked.returncode:
             print(report, file=sys.stderr)
-            raise SystemExit('The new snapshot would downgrade packages on this channel.')
+            raise SystemExit('The new snapshot failed channel checks. See the comparison above.')
     shutil.copyfile(ROOT / 'keys/RPM-GPG-KEY-aurora', site / 'RPM-GPG-KEY-aurora')
     shutil.copyfile(ROOT / 'keys/fingerprint.txt', site / 'fingerprint.txt')
     total = sum(path.stat().st_size for path in site.rglob('*') if path.is_file())
@@ -282,6 +320,8 @@ def assemble(args):
     Path(args.state_out).write_text(json.dumps(new_state, indent=2) + '\n')
     lines = [f'## {key}: {current[key] or "(none)"} -> {tag}', '']
     lines += [f'- {c}: `{target[c]}` (attestation: {provenance[c]})' for c in SLOTS if target[c]]
+    if kept:
+        lines += [f'- {len(kept)} metadata files of {current[key]} stay available for caches']
     lines += ['', '```', report.strip() or 'no live repository to compare', '```']
     print('\n'.join(lines))
 
@@ -383,6 +423,7 @@ def main():
     build.add_argument('--fedora-release', type=int, choices=fedoralib.RELEASES, default=44)
     build.add_argument('--channel', choices=CHANNELS, required=True)
     build.add_argument('--tag', default='')
+    build.add_argument('--auto-deploy-packages', help='only deploy changes to these Testing RPM names')
     build.add_argument('--allow-downgrade', action='store_true')
     build.add_argument('--min-soak-hours', type=float, default=0.0)
     build.add_argument('--site', required=True)
@@ -404,7 +445,7 @@ def main():
     if args.command == 'served':
         print(json.dumps(served(args.site, args.site_url, args.wait)))
     elif args.command == 'assemble':
-        assemble(args)
+        assemble(args, auto_deploy_packages=args.auto_deploy_packages)
     else:
         record(args)
 

@@ -60,7 +60,7 @@ class ResolveTests(unittest.TestCase):
         self.assertEqual(module.eligible_packages(self.root, self.run_record(1, before), REPOSITORY),
                          {'aura', 'kernel-aurora'})
 
-    def test_newest_build_per_package_and_publish_only_unpublished_runs(self):
+    def test_only_changed_inputs_select_builds_from_a_full_run(self):
         self.git('tag', 'testing-1', self.first)
         (self.root / 'packages/aura/aura.spec').write_text('Release: 2\n')
         second = self.commit()
@@ -70,13 +70,56 @@ class ResolveTests(unittest.TestCase):
         plan = module.resolve(self.root, REPOSITORY, runs, artifacts, {1}, 'testing-1')
         self.assertEqual(plan['action'], 'publish')
         self.assertEqual(plan['packages']['aura']['run'], 2)
-        self.assertEqual(plan['packages']['kernel-aurora']['run'], 1)
-        self.assertEqual(plan['runs'], [{'run': 1, 'packages': ['kernel-aurora', 'mesa-aurora']},
-                                        {'run': 2, 'packages': ['aura']}])
+        self.assertEqual(plan['carried'], ['kernel-aurora', 'mesa-aurora'])
+        self.assertEqual(plan['runs'], [{'run': 2, 'packages': ['aura']}])
         older_base = module.resolve(self.root, REPOSITORY, runs, artifacts, {1, 2}, 'testing-1')
         self.assertEqual(older_base['action'], 'publish')
         published = module.resolve(self.root, REPOSITORY, runs, artifacts, {1, 2}, 'testing-2')
         self.assertEqual(published['action'], 'up-to-date')
+
+    def test_same_inputs_skip_unpublished_rebuilds_even_without_base_srpms(self):
+        self.git('tag', 'testing-f45-1', self.first)
+        runs = [self.run_record(3, self.first)]
+        plan = module.resolve(self.root, REPOSITORY, runs, lambda _: self.fail('queried artifacts'),
+                              base_release='testing-f45-1', fedora=45)
+        self.assertEqual(plan['action'], 'up-to-date')
+        self.assertEqual(plan['carried'], ['aura', 'kernel-aurora', 'mesa-aurora'])
+
+    def test_f45_full_build_selects_changed_overlay_and_pin_only(self):
+        self.git('tag', 'testing-f45-1', self.first)
+        overlay = self.root / 'packages/kernel-aurora/f45'
+        overlay.mkdir()
+        (overlay / 'fix.patch').write_text('changed input at the same release')
+        (self.root / 'sources.json').write_text(json.dumps({'aura': {'commit': '2'}}))
+        runs = [self.run_record(4, self.commit())]
+        artifacts = self.artifacts({4: ['f45-aura', 'f45-mesa-aurora', 'f45-kernel-aurora']})
+        plan = module.resolve(self.root, REPOSITORY, runs, artifacts,
+                              base_release='testing-f45-1', fedora=45)
+        self.assertEqual(plan['action'], 'publish')
+        self.assertEqual(plan['runs'], [{'run': 4, 'packages': ['aura', 'kernel-aurora']}])
+        self.assertEqual(plan['carried'], ['mesa-aurora'])
+
+    def test_shared_build_change_still_checks_rebuilt_payloads(self):
+        self.git('tag', 'testing-1', self.first)
+        (self.root / module.importer.SHARED[0]).write_text('changed builder')
+        runs = [self.run_record(5, self.commit())]
+        names = ['aura', 'kernel-aurora', 'mesa-aurora']
+        plan = module.resolve(self.root, REPOSITORY, runs, self.artifacts({5: names}),
+                              base_release='testing-1')
+        self.assertEqual(plan['runs'], [{'run': 5, 'packages': names}])
+        self.assertEqual(plan['carried'], [])
+
+    def test_mesa_pin_change_also_requires_flatpak_gl(self):
+        recipe = self.root / 'packages/aurora-flatpak-gl'
+        recipe.mkdir()
+        (recipe / 'aurora-flatpak-gl.spec').write_text('Release: 1')
+        previous = self.commit()
+        self.git('tag', 'testing-1', previous)
+        (self.root / 'sources.json').write_text(json.dumps({'aura': {'commit': '1'}, 'mesa-aurora': {'commit': '2'}}))
+        self.commit()
+        plan = module.resolve(self.root, REPOSITORY, [self.run_record(1, previous)],
+                              self.artifacts({1: ['aurora-flatpak-gl']}), base_release='testing-1')
+        self.assertEqual(plan['rebuild'], ['aurora-flatpak-gl', 'mesa-aurora'])
 
     def test_stale_base_requests_only_changed_recipes_without_eligible_builds(self):
         self.git('tag', 'testing-1', self.first)
@@ -87,6 +130,52 @@ class ResolveTests(unittest.TestCase):
         self.assertEqual(plan['action'], 'missing')
         self.assertEqual(plan['rebuild'], ['aura', 'mesa-aurora'])
         self.assertEqual(plan['carried'], ['kernel-aurora'])
+
+    def test_partial_publication_retries_pending_recipe_after_tag_advances(self):
+        from unittest.mock import patch
+        self.git('tag', 'testing-1', self.first)
+        for name in ('aura', 'mesa-aurora'):
+            (self.root / 'packages' / name / f'{name}.spec').write_text('Release: 2\n')
+        head = self.commit()
+        first = module.resolve(self.root, REPOSITORY, [self.run_record(1, head)],
+                               self.artifacts({1: ['aura']}), base_release='testing-1')
+        self.assertEqual(first['action'], 'publish')
+        self.assertEqual(first['rebuild'], ['mesa-aurora'])
+        self.assertEqual(first['carried'], ['kernel-aurora', 'mesa-aurora'])
+
+        self.git('tag', 'testing-2', head)
+        release = {'tag_name': 'testing-2', 'created_at': '2026-12-20', 'draft': False,
+                   'assets': [{'name': 'builds.json', 'id': 10}]}
+        record = {'builds': [{'id': 1}], 'deferred': first['rebuild']}
+        with patch.object(module.lib, 'releases', return_value=[release]), patch.object(module.lib, 'gh') as gh:
+            gh.return_value.stdout = json.dumps(record)
+            published, base, pending = module.published_runs(REPOSITORY)
+        retry = module.resolve(self.root, REPOSITORY, [], self.artifacts({}), published, base, deferred=pending)
+        self.assertEqual(retry['action'], 'missing')
+        self.assertEqual(retry['rebuild'], ['mesa-aurora'])
+        ready = module.resolve(self.root, REPOSITORY, [self.run_record(2, head)],
+                               self.artifacts({2: ['mesa-aurora']}), published, base, deferred=pending)
+        self.assertEqual(ready['action'], 'publish')
+        self.assertEqual(list(ready['packages']), ['mesa-aurora'])
+        self.assertEqual(ready['rebuild'], [])
+
+    def test_new_recipe_without_a_predecessor_keeps_the_recovery_only_plan(self):
+        self.git('tag', 'testing-1', self.first)
+        (self.root / 'packages/aura/aura.spec').write_text('Release: 2\n')
+        new = self.root / 'packages/new/new.spec'
+        new.parent.mkdir()
+        new.write_text('Release: 1\n')
+        plan = module.resolve(self.root, REPOSITORY, [self.run_record(1, self.commit())],
+                              self.artifacts({1: ['aura']}), base_release='testing-1')
+        self.assertEqual(plan['action'], 'missing')
+        self.assertEqual(plan['rebuild'], ['new'])
+        self.assertNotIn('new', plan['carried'])
+
+    def test_partial_first_build_never_publishes_without_a_signed_base(self):
+        plan = module.resolve(self.root, REPOSITORY, [self.run_record(1, self.first)],
+                              self.artifacts({1: ['aura']}))
+        self.assertEqual(plan['action'], 'missing')
+        self.assertEqual(plan['carried'], [])
 
     def test_unchanged_base_remains_current_without_eligible_builds(self):
         self.git('tag', 'testing-1', self.first)
@@ -127,8 +216,8 @@ class ResolveTests(unittest.TestCase):
                     for tag, stamp in [('testing-20261102.2', '2026-11-02T01:00:00Z'),
                                        ('testing-f45-20261102.9', '2026-11-02T02:00:00Z')]]
         with patch.object(module.lib, 'gh_api', return_value=releases):
-            self.assertEqual(module.published_runs(REPOSITORY), (set(), 'testing-20261102.2'))
-            self.assertEqual(module.published_runs(REPOSITORY, fedora=45), (set(), 'testing-f45-20261102.9'))
+            self.assertEqual(module.published_runs(REPOSITORY), (set(), 'testing-20261102.2', set()))
+            self.assertEqual(module.published_runs(REPOSITORY, fedora=45), (set(), 'testing-f45-20261102.9', set()))
         with self.assertRaisesRegex(ValueError, 'Fedora 45 snapshot'):
             module.resolve(self.root, REPOSITORY, [], self.artifacts({}), set(), 'testing-f45-20261102.9')
         with self.assertRaisesRegex(ValueError, 'this Fedora release'):
@@ -143,7 +232,7 @@ class ResolveTests(unittest.TestCase):
         def api(endpoint):
             return new if endpoint.endswith('&page=1') else [old]
         with patch.object(module.lib, 'gh_api', side_effect=api) as read:
-            self.assertEqual(module.published_runs(REPOSITORY), (set(), old['tag_name']))
+            self.assertEqual(module.published_runs(REPOSITORY), (set(), old['tag_name'], set()))
             self.assertEqual(read.call_count, 2)
 
     def test_no_snapshot_and_no_builds_means_every_package_needs_a_build(self):
