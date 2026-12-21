@@ -11,15 +11,25 @@
     },
     "testing": {
       "actor": "RyanTheTide",
-      "commit": "1edb464eed570a2a5bdb0698e32f2a0f07e1e057",
-      "deployed_at": "2026-12-21T05:14:20Z",
+      "commit": "5ef19612d812a699d85c4b5c2e9e3c863c74759a",
+      "deployed_at": "2026-12-21T06:13:30Z",
       "provenance": "verified",
-      "released_at": "2026-12-21T04:10:22Z",
-      "run_id": "50726178340",
-      "tag": "testing-20261221.5"
+      "released_at": "2026-12-21T04:57:27Z",
+      "run_id": "50737348503",
+      "tag": "testing-20261221.6"
     }
   },
   "history": [
+    {
+      "actor": "RyanTheTide",
+      "channel": "testing",
+      "commit": "5ef19612d812a699d85c4b5c2e9e3c863c74759a",
+      "deployed_at": "2026-12-21T06:13:30Z",
+      "provenance": "verified",
+      "released_at": "2026-12-21T04:57:27Z",
+      "run_id": "50737348503",
+      "tag": "testing-20261221.6"
+    },
     {
       "actor": "github-actions[bot]",
       "channel": "45/testing",
