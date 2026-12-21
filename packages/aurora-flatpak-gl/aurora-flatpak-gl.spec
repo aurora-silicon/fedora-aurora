@@ -71,6 +71,8 @@ for s in $stamps; do
     [ "$(cat $s)" = %{commit} ] || { echo "$s is $(cat $s), not %{commit}" >&2; exit 1; }
 done
 python3 %{SOURCE3} "$repo" %{commit} 25.08 26.08
+# The check runs "ostree checkout", which leaves a 315 MB uncompressed cache.
+rm -rf "$repo/uncompressed-objects-cache"
 
 %posttrans
 # Report a failed setup with the retry command, but don't fail the transaction:
