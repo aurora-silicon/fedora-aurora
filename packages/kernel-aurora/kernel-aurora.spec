@@ -59,6 +59,10 @@ Conflicts: aurora-fido < 0.2.0-2
 # The self-check of speakerguardd-v2 before 0.69 (without speakerguardd#269)
 # writes it that way and fails, and the speakers stay at the kernel's floor.
 Conflicts: speakerguardd-v2 < 1.0.0~alpha.2-0.69
+# drm/aurora drives M3 and newer GPUs by default. Older Mesa does not support
+# it, so updating only the kernel would leave the desktop without the GPU.
+Conflicts: mesa-aurora-dri-drivers < 27.0.0-10
+Conflicts: mesa-aurora-vulkan-drivers < 27.0.0-10
 # SN012776 amp settings come from the DT that aura 1.0.0b5 fills in
 # (https://github.com/aurora-silicon/linux/pull/981,
 # https://github.com/aurora-silicon/aura/pull/75); under an older Stage 2
