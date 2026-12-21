@@ -1,6 +1,6 @@
 Name: update-aura
 Version: 20261124
-Release: 31%{?dist}.aurora
+Release: 32%{?dist}.aurora
 Summary: Transactional Aurora Stage 2 updates with retained-kernel DTB checks
 License: MIT
 URL: https://github.com/aurora-silicon/fedora-aurora
@@ -249,10 +249,15 @@ AURORA_RPM_TRANSACTION_PID=$PPID %{_sbindir}/update-aura --transaction-begin || 
 %config(noreplace) %{_sysconfdir}/profile.d/aurora-upgrade-offer.sh
 
 %changelog
-* Mon Dec 21 2026 tuxpepe1893 <95068538+tuxpepe1893@users.noreply.github.com> - 20261124-31
+* Mon Dec 21 2026 tuxpepe1893 <95068538+tuxpepe1893@users.noreply.github.com> - 20261124-32
 - Accept exactly the owner's UEFI seed in the composed U-Boot and verify
   signed Stage 2 candidates before publishing them. Require a signer when
   Stage 1 enforces signatures.
+
+* Mon Dec 21 2026 Ryan Murray <ryan@aurorasilicon.org> - 20261124-31
+- kernel-install-repair: take a kernel's name from its vmlinuz path instead of
+  the package version, so it also finds the kernel that is built once for
+  every distribution (uname -r 7.4.0-aurora1).
 
 * Mon Dec 21 2026 Ryan Murray <ryan@aurorasilicon.org> - 20261124-30
 - Keep the live Stage 2 when the installed U-Boot is older than the installed
