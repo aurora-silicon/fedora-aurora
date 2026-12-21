@@ -1,4 +1,4 @@
-%global commit 76bb599da98d90dbf0dffa29ffe9c37410dbac64
+%global commit 8fda6b077471fb1fe02e2220e36f876709d23da2
 %global shortcommit %{lua:print(string.sub(rpm.expand("%{commit}"), 1, 12))}
 %global snapdate 20261221
 
@@ -69,7 +69,7 @@ systemctl --no-reload --preset-mode=enable-only preset aurora-speaker-upgrade.se
 %{_presetdir}/50-aurora-speaker-upgrade.preset
 
 %changelog
-* Mon Dec 21 2026 Ryan Murray <ryan@aurorasilicon.org> - 0.1-0.56.20261221git76bb599da98d
+* Mon Dec 21 2026 Ryan Murray <ryan@aurorasilicon.org> - 0.1-0.56.20261221git8fda6b077471
 - Let the switch to v2 pass on Macs without a sense node and on a second try,
   and report success only once v2 has the speakers (speakerguardd#463).
 - Stop speakerguardd-k114.service before the switch (speakerguardd#461).

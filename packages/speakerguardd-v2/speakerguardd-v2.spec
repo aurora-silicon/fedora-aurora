@@ -1,4 +1,4 @@
-%global commit 76bb599da98d90dbf0dffa29ffe9c37410dbac64
+%global commit 8fda6b077471fb1fe02e2220e36f876709d23da2
 %global shortcommit %{lua:print(string.sub(rpm.expand("%{commit}"), 1, 12))}
 %global snapdate 20261221
 %global selinuxtype targeted
@@ -256,9 +256,11 @@ fi
 %ghost %verify(not md5 size mode mtime) %{_sharedstatedir}/selinux/%{selinuxtype}/active/modules/200/%{modulename}
 
 %changelog
-* Mon Dec 21 2026 Ryan Murray <ryan@aurorasilicon.org> - 1.0.0~alpha.2-0.90.20261221git76bb599da98d
+* Mon Dec 21 2026 Ryan Murray <ryan@aurorasilicon.org> - 1.0.0~alpha.2-0.90.20261221git8fda6b077471
 - Self-check: accept Macs whose speaker graph has no sense node, and add
   verify --before-start for the upgrade helper (speakerguardd#463).
+- Do not hold the login screen for 35 s when a sound card is missing
+  (speakerguardd#462).
 
 * Mon Dec 21 2026 Ryan Murray <ryan@aurorasilicon.org> - 1.0.0~alpha.2-0.89.20261221gitbc6e92f3bdb4
 - Make the speakers the default sink when no usable sink is chosen
