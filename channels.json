@@ -12,14 +12,24 @@
     "testing": {
       "actor": "RyanTheTide",
       "commit": "9adfe218f134f248ef235559696de8dff6e58c66",
-      "deployed_at": "2026-12-21T11:14:53Z",
+      "deployed_at": "2026-12-21T11:41:36Z",
       "provenance": "verified",
       "released_at": "2026-12-21T10:33:15Z",
-      "run_id": "50782690639",
-      "tag": "testing-20261221.8"
+      "run_id": "50783022663",
+      "tag": "testing-20261221.9"
     }
   },
   "history": [
+    {
+      "actor": "RyanTheTide",
+      "channel": "testing",
+      "commit": "9adfe218f134f248ef235559696de8dff6e58c66",
+      "deployed_at": "2026-12-21T11:41:36Z",
+      "provenance": "verified",
+      "released_at": "2026-12-21T10:33:15Z",
+      "run_id": "50783022663",
+      "tag": "testing-20261221.9"
+    },
     {
       "actor": "RyanTheTide",
       "channel": "testing",
