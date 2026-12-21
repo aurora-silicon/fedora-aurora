@@ -2,7 +2,7 @@ Name:		fprintd
 Version:	1.94.5
 # Keep the Aurora driver/account gate ahead of stock Fedora updates.
 Epoch:          1
-Release:	99%{?dist}.aurora5
+Release:	99%{?dist}.aurora6
 Summary:	D-Bus service for Fingerprint reader access
 
 # man page is GFDL-1.1-or-later
@@ -13,8 +13,16 @@ Patch1:	0002-report-lockout-and-fall-back-to-the-password.patch
 Patch2:	0003-say-why-the-reader-needs-the-password.patch
 Patch3:	0004-dont-ask-for-a-finger-the-reader-will-not-take.patch
 Patch4:	0005-aurora-report-data-full-without-garbage-collection.patch
+Patch5:	0005-bind-touch-id-prints-to-the-account-they-were-enrolled-for.patch
+Patch6:	0006-let-an-account-enrol-one-touch-id-finger-without-an-administrator.patch
 Source1:	test_account_gate.py
 Source2:	test_enroll_capacity.py
+Source3:	aurora-touchid-accounts
+Source4:	aurora-touchid-accounts.service
+Source5:	aurora-touchid-accounts.path
+Source6:	90-aurora-touchid-accounts.preset
+Source7:	test_account_binding.py
+Source8:	test_touchid_accounts.sh
 Url:		http://www.freedesktop.org/wiki/Software/fprint/fprintd
 
 BuildRequires:	meson
@@ -32,6 +40,9 @@ BuildRequires:	pkgconfig(systemd)
 BuildRequires:	python3
 BuildRequires:	python3-dbusmock
 BuildRequires:	python3-libpamtest
+BuildRequires:	systemd-rpm-macros
+# test_account_binding.py compiles account_binding.c against GLib
+BuildRequires:	pkgconfig(glib-2.0)
 Provides:	fprintd(aurora-sep) = 1
 # Required by libfprint before its Aurora driver reports DATA_FULL.
 Provides:	fprintd(aurora-no-enroll-gc) = 1
@@ -101,12 +112,36 @@ fi
 %install
 %meson_install
 mkdir -p $RPM_BUILD_ROOT/%{_localstatedir}/lib/fprint
+install -Dm755 %{SOURCE3} $RPM_BUILD_ROOT%{_libexecdir}/aurora-touchid-accounts
+install -Dm644 %{SOURCE4} $RPM_BUILD_ROOT%{_unitdir}/aurora-touchid-accounts.service
+install -Dm644 %{SOURCE5} $RPM_BUILD_ROOT%{_unitdir}/aurora-touchid-accounts.path
+install -Dm644 %{SOURCE6} $RPM_BUILD_ROOT%{_presetdir}/90-aurora-touchid-accounts.preset
 
 %find_lang %{name}
 
 %check
 python3 %{SOURCE1} src/device.c
 python3 %{SOURCE2} src/device.c --enroll-utils utils/enroll.c
+python3 %{SOURCE7} src/account_binding.c
+sh %{SOURCE8} %{SOURCE3}
+
+%post
+%systemd_post aurora-touchid-accounts.path aurora-touchid-accounts.service
+# Not opt in: removing an account must remove its fingerprints. So an upgrade
+# from a release without the units enables them as well, and the watch starts
+# at once rather than at the next boot.
+if [ -d /run/systemd/system ]; then
+  if [ $1 -gt 1 ]; then
+    systemctl --no-reload preset aurora-touchid-accounts.path aurora-touchid-accounts.service >/dev/null 2>&1 || :
+  fi
+  systemctl start aurora-touchid-accounts.path >/dev/null 2>&1 || :
+fi
+
+%preun
+%systemd_preun aurora-touchid-accounts.path aurora-touchid-accounts.service
+
+%postun
+%systemd_postun aurora-touchid-accounts.path aurora-touchid-accounts.service
 
 %postun pam
 if [ $1 -eq 0 ]; then
@@ -122,6 +157,10 @@ fi
 %{_datadir}/dbus-1/system.d/net.reactivated.Fprint.conf
 %{_datadir}/dbus-1/system-services/net.reactivated.Fprint.service
 %{_unitdir}/fprintd.service
+%{_libexecdir}/aurora-touchid-accounts
+%{_unitdir}/aurora-touchid-accounts.service
+%{_unitdir}/aurora-touchid-accounts.path
+%{_presetdir}/90-aurora-touchid-accounts.preset
 %{_datadir}/polkit-1/actions/net.reactivated.fprint.device.policy
 %attr(0700, -, -) %{_localstatedir}/lib/fprint
 %{_mandir}/man1/fprintd.1.gz
@@ -137,6 +176,12 @@ fi
 %{_datadir}/dbus-1/interfaces/net.reactivated.Fprint.Manager.xml
 
 %changelog
+* Mon Dec 21 2026 Ryan Murray <ryan@aurorasilicon.org> - 1:1.94.5-99.aurora6
+- Bind Touch ID prints to the account they were enrolled for, and delete the
+  prints of removed accounts whenever /etc/passwd changes and at boot (0005)
+- Let an account enrol one Touch ID finger itself; another needs an
+  administrator (0006)
+
 * Wed Nov 11 2026 Ryan Murray <ryan@aurorasilicon.org> - 1:1.94.5-99.aurora5
 - Report enroll-data-full for Aurora without automatically deleting prints
   (0005); fprintd-enroll explains the removal step, and %check compiles the
