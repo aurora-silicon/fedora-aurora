@@ -17,7 +17,7 @@
 #
 # Source10 is mandatory. scripts/build-rpm builds it for both supported
 # runtimes (or consumes AURORA_FLATPAK_GL_REPO_TAR). Never publish settings alone.
-%{!?commit:%global commit 7b84a7084dbf3bacb0ac1aed1eede5d3cd7a92fa}
+%{!?commit:%global commit 5670561c7f709cf58e34a267923aead85db3c018}
 %{!?host_version:%global host_version 27.0.0}
 %{!?host_release:%global host_release 14%{?dist}.aurora}
 %global shortcommit %{sub %{commit} 1 12}
@@ -105,7 +105,7 @@ fi
 
 %changelog
 * Mon Dec 21 2026 Aurora Silicon <hey@djdev.me> - 27.0.0-14
-- Follow host Mesa at 7b84a7084dbf (includes mesa#3276 Apple vendor ID 0x106b replacing 0x10005).
+- Follow host Mesa at 5670561c7f70 (includes mesa#3276 Apple vendor ID 0x106b replacing 0x10005 and mesa#3396 32-bit allocation size_t fix).
 
 * Mon Dec 21 2026 Aurora Silicon <hey@djdev.me> - 27.0.0-13
 - Follow host Mesa at 6ef90e980423.
