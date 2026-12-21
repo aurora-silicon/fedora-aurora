@@ -19,7 +19,7 @@
 # runtimes (or consumes AURORA_FLATPAK_GL_REPO_TAR). Never publish settings alone.
 %{!?commit:%global commit 5670561c7f709cf58e34a267923aead85db3c018}
 %{!?host_version:%global host_version 27.0.0}
-%{!?host_release:%global host_release 14%{?dist}.aurora}
+%{!?host_release:%global host_release 15%{?dist}.aurora}
 %global shortcommit %{sub %{commit} 1 12}
 %global debug_package %{nil}
 %global __requires_exclude_from ^%{_datadir}/aurora-flatpak-gl/
@@ -104,8 +104,11 @@ fi
 %{_datadir}/aurora-flatpak-gl/
 
 %changelog
-* Mon Dec 21 2026 Aurora Silicon <hey@djdev.me> - 27.0.0-14
+* Mon Dec 21 2026 Aurora Silicon <hey@djdev.me> - 27.0.0-15
 - Follow host Mesa at 5670561c7f70 (includes mesa#3276 Apple vendor ID 0x106b replacing 0x10005 and mesa#3396 32-bit allocation size_t fix).
+
+* Mon Dec 21 2026 Ryan Murray <81541646+RyanTheTide@users.noreply.github.com> - 27.0.0-14
+- Package the shared Mesa build when it is available; same Mesa source.
 
 * Mon Dec 21 2026 Aurora Silicon <hey@djdev.me> - 27.0.0-13
 - Follow host Mesa at 6ef90e980423.

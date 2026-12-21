@@ -13,7 +13,7 @@
 # version-release, which is what this package requires.
 %{!?commit:%global commit 5670561c7f709cf58e34a267923aead85db3c018}
 %{!?host_version:%global host_version 27.0.0}
-%{!?host_release:%global host_release 14%{?dist}.aurora}
+%{!?host_release:%global host_release 15%{?dist}.aurora}
 %{!?host_epoch:%global host_epoch 1}
 %global debug_package %{nil}
 # Fedora's x86_64 build flags carry -m64 and would turn the i686 build into a
@@ -223,8 +223,11 @@ fi
 %{_presetdir}/80-aurora-fex-mesa.preset
 
 %changelog
-* Mon Dec 21 2026 Aurora Silicon <hey@djdev.me> - 1:27.0.0-14
+* Mon Dec 21 2026 Aurora Silicon <hey@djdev.me> - 1:27.0.0-15
 - Follow host Mesa at 5670561c7f70 (includes mesa#3276 Apple vendor ID 0x106b replacing 0x10005 and mesa#3396 32-bit allocation size_t fix).
+
+* Mon Dec 21 2026 Ryan Murray <81541646+RyanTheTide@users.noreply.github.com> - 1:27.0.0-14
+- Move in lockstep with aurora-flatpak-gl; same Mesa source.
 
 * Mon Dec 21 2026 Aurora Silicon <hey@djdev.me> - 1:27.0.0-13
 - Follow host Mesa at 6ef90e980423.

@@ -9,7 +9,7 @@
 Name: mesa-aurora
 Epoch: 1
 Version: 27.0.0
-Release: 14%{?dist}.aurora
+Release: 15%{?dist}.aurora
 Summary: Aurora OpenGL, Vulkan and VA-API drivers for Apple Silicon and PCIe eGPUs
 License: MIT
 URL: https://github.com/aurora-silicon/mesa
@@ -274,8 +274,11 @@ strings "$vulkan_driver" | grep -F "Mesa " | grep -F "(git-$(echo %{commit} | cu
 %{_libdir}/libRusticlOpenCL.so
 
 %changelog
-* Mon Dec 21 2026 Aurora Silicon <hey@djdev.me> - 1:27.0.0-14
+* Mon Dec 21 2026 Aurora Silicon <hey@djdev.me> - 1:27.0.0-15
 - Track aurora-wip at 5670561c7f70: Borealis now reports Apple vendor ID 0x106b instead of 0x10005 (mesa#3276; triggers one-time Vulkan pipeline cache rebuild; MESA_VK_DEVICE_SELECT=10005: stops matching); includes mesa#3396 (32-bit VkDeviceMemory size_t truncation fix), mesa#3378/#3385 (Gen1 RT ray flags & compact SCS), mesa#3358/#3377/#3379/#3383/#3384/#3386-#3392, plus mesa#3240, mesa#3287, mesa#3330, mesa#3339, mesa#3343, mesa#3348, mesa#3356, mesa#3361, mesa#3363, mesa#3368-#3371, mesa#3373-#3375, mesa#3380.
+
+* Mon Dec 21 2026 Ryan Murray <81541646+RyanTheTide@users.noreply.github.com> - 1:27.0.0-14
+- Move in lockstep with aurora-flatpak-gl; same Mesa source.
 
 * Mon Dec 21 2026 Aurora Silicon <hey@djdev.me> - 1:27.0.0-13
 - Track aurora-wip at 6ef90e980423 for FS2CS scratch spills, direct
@@ -583,13 +586,13 @@ strings "$vulkan_driver" | grep -F "Mesa " | grep -F "(git-$(echo %{commit} | cu
   requires, so mesa-aurora-filesystem can replace Fedora's package in the
   KDE and GNOME images.
 
-* Sun Nov 01 2026 Aurora Silicon <hey@djdev.me> - 26.3.0-15
-- Own the Mesa driver filesystem and replace Fedora's stock mesa-filesystem.
-
 * Sat Oct 31 2026 Ryan Murray <ryan@aurorasilicon.org> - 26.3.0-14
 - Track aurora-silicon/mesa aurora-wip at c208afc.
 - Upstream head: Merge pull request #126 from aurora-silicon/aurora/kernel-identity
 - Accept the "aurora" kernel DRM name next to "asahi" and ship aurora_dri.so.
+
+* Sun Nov 01 2026 Aurora Silicon <hey@djdev.me> - 26.3.0-15
+- Own the Mesa driver filesystem and replace Fedora's stock mesa-filesystem.
 
 * Sat Oct 31 2026 Ryan Murray <ryan@aurorasilicon.org> - 26.3.0-13
 - Rebuild in lockstep with the mesa-aurora-fex-guest upgrade fix.
