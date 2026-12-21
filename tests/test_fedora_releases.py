@@ -121,6 +121,8 @@ def pages_fixture(site):
             target = destination / f'{release}/{channel}/aarch64'
             target.mkdir(parents=True)
             (target / 'repomd.fixture').write_text(tag)
+            (target / 'repodata').mkdir()
+            (target / 'repodata/repomd.xml').write_text('<repomd/>')
             return 'verified'
 
         output = io.StringIO()
@@ -308,6 +310,8 @@ class ReleaseTests(unittest.TestCase):
                     target = destination / f'{release}/{channel}/aarch64'
                     target.mkdir(parents=True)
                     (target / 'repomd.fixture').write_text(tag)
+                    (target / 'repodata').mkdir()
+                    (target / 'repodata/repomd.xml').write_text('<repomd/>')
                     return 'verified'
 
                 with patch.object(site.lib, 'load_channels', return_value=state), \
