@@ -1,4 +1,4 @@
-%global commit c05d7b655ab978441c78b62b62ae88b7628a8a1d
+%global commit 9a11280f695cde2d6983f5cec28c5d0b5bcfba08
 # APFS (aurora-silicon/apfs kmod/) is built with this kernel and installed
 # with its modules, so modules_install signs it with this build's key and
 # 'modprobe apfs' works on a stock install. Pinned in sources.json.
@@ -18,7 +18,7 @@
 %global ctxr_execmem 1
 Name: kernel-aurora
 Version: 7.3.0
-Release: 81%{?dist}.aurora
+Release: 82%{?dist}.aurora
 Summary: Aurora kernel for Apple Silicon Macs
 License: GPL-2.0-only
 URL: https://github.com/aurora-silicon/linux
@@ -249,10 +249,11 @@ fi
 %{_docdir}/aurora-userpages/
 
 %changelog
-* Tue Dec 22 2026 Aurora Silicon <hey@djdev.me> - 7.3.0-81.aurora
-- Pin linux at c05d7b655ab9, the last tested 7.3 main (a8f87bd4b157)
+* Tue Dec 22 2026 Aurora Silicon <hey@djdev.me> - 7.3.0-82.aurora
+- Pin linux at 9a11280f695c, the last tested 7.3 main (a8f87bd4b157)
   with SME hidden by default again. Electron apps older than version 45
-  crash at start on M4 and newer Macs when SME is shown.
+  crash at start on M4 and newer Macs when SME is shown. External
+  monitors on the MacBook Neo work with the default graphics driver.
 
 * Mon Dec 21 2026 Aurora Silicon <hey@djdev.me> - 7.3.0-80.aurora
 - Pin linux at 14684aee7579. Drop linux#7095. It froze the screen under
