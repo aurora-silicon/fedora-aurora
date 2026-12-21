@@ -1459,7 +1459,7 @@ class TrialTests(unittest.TestCase):
 
     def assert_ctxr_unchanged(self, operation):
         def snapshot():
-            return {p: p.read_bytes() for directory in ('esp', 'var/lib/aurora-stage2')
+            return {p: p.read_bytes() for directory in ('esp', 'var/lib/aurora-stage2/attempts')
                     for p in (self.root / directory).rglob('*') if p.is_file()}
 
         before = snapshot()
@@ -1500,6 +1500,154 @@ class TrialTests(unittest.TestCase):
         self.assert_ctxr_unchanged(bootchain.Update(self.root, self.env).retry_trial)
         self.ctxr_trial_boot()
         self.assert_ctxr_unchanged(self.commit)
+
+    def test_spent_trial_refusal_reports_wrong_kernel_once_and_clears_on_retry(self):
+        self.ctxr_setup()
+        self.apply()
+        self.ctxr_trial_boot()
+        self.put('/proc/sys/kernel/osrelease', b'7.2\n')
+        with self.assertRaisesRegex(bootchain.Refused, 'did not boot the selected kernel'):
+            self.commit()
+
+        # First ordinary boot back on previous Stage 2 reports the actual kernel mismatch once.
+        self.ordinary_boot()
+        self.measure_ctxr(self.ctxr)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.commit()
+        text = out.getvalue()
+        self.assertIn('trial booted kernel 7.2, not selected kernel 7.3', text)
+        self.assertIn('once kernel 7.3 is the one booting', text)
+        self.assertNotIn('stopped before unlocking the disk', text)
+
+        # Subsequent ordinary boots still verify fallback integrity without repeating the hint.
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.commit()
+        self.assertEqual(out.getvalue(), '')
+
+        # Re-running apply() with the same candidate also avoids the LUKS hint.
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.apply()
+        self.assertIn('trial booted kernel 7.2, not selected kernel 7.3', out.getvalue())
+        self.assertNotIn('stopped before unlocking the disk', out.getvalue())
+
+        # Integrity checks still fire on subsequent silent boots if fallback is tampered.
+        saved = self.ctxr.read_bytes()
+        self.ctxr.write_bytes(b'TAMPERED')
+        with self.assertRaises(bootchain.Refused):
+            self.commit()
+        self.ctxr.write_bytes(saved)
+
+        # Explicit --retry clears the refusal note; if the retried trial falls back before
+        # reaching aurora-stage2-commit, the ordinary early-stop hint returns.
+        bootchain.Update(self.root, self.env).retry_trial()
+        self.marker.write_bytes(b'spent\nm1n1/boot-ctxr.bin.next\n')
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.commit()
+        self.assertIn('stopped before unlocking the disk', out.getvalue())
+
+    def test_spent_trial_refusal_reports_selection_changed_without_retry_hint(self):
+        self.ctxr_setup()
+        self.apply()
+        self.ctxr_trial_boot()
+        self.kernel('7.4', board='j700')
+        self.put('/boot/grub2/grubenv', b'saved_entry=abc-7.4\n')
+        with self.assertRaisesRegex(bootchain.Refused, 'no longer matches the selected kernel'):
+            self.commit()
+
+        self.ordinary_boot()
+        self.measure_ctxr(self.ctxr)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.commit()
+        text = out.getvalue()
+        self.assertIn('trial was armed for kernel 7.3, but selected kernel is now 7.4', text)
+        self.assertNotIn('--retry', text)
+        self.assertNotIn('stopped before unlocking the disk', text)
+
+        # Second ordinary boot stays silent.
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.commit()
+        self.assertEqual(out.getvalue(), '')
+
+    def test_apply_retires_spent_trial_when_live_stage2_matches_but_keeps_attempt(self):
+        self.ctxr_setup()
+        # First make the live CTXR image match the baseline 7.3 tree.
+        baseline_plan = bootchain.Update(self.root, self.env).plan()[3]
+        self.ctxr.write_bytes(baseline_plan)
+        self.measure_ctxr(self.ctxr)
+        self.apply()
+        self.assertFalse(self.marker.exists())
+
+        # Modify DTB in both modules and /boot/dtb-7.3 so update-aura arms a new trial candidate.
+        self.kernel('7.3', 2, board='j700')
+        shutil.rmtree(self.root / 'boot/dtb-7.3')
+        self.apply()
+        self.assertTrue(self.marker.exists())
+        candidate_bytes = self.candidate.read_bytes()
+        attempt_path = self.attempt(candidate_bytes)
+        self.assertTrue(attempt_path.is_file())
+        self.ctxr_trial_boot()
+        self.put('/proc/sys/kernel/osrelease', b'7.2\n')
+        with self.assertRaises(bootchain.Refused):
+            self.commit()
+
+        # Restore original DTB so live CTXR matches the selected kernel again.
+        self.kernel('7.3', 1, board='j700')
+        shutil.rmtree(self.root / 'boot/dtb-7.3')
+        # While still inside the trial boot, apply() must NOT retire the spent marker.
+        self.apply()
+        self.assertTrue(self.marker.exists())
+
+        # Back on an ordinary boot, apply() verifies live Stage 2 and retires the spent candidate.
+        self.ordinary_boot()
+        self.measure_ctxr(self.ctxr)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.apply()
+        self.assertIn('spent trial for kernel 7.3 retired', out.getvalue())
+        self.assertFalse(self.marker.exists())
+        self.assertFalse(self.candidate.exists())
+        self.assertFalse(self.candidate.with_name(self.candidate.name + '.json').exists())
+        # Attempt record stays so the spent candidate is never automatically rearmed.
+        self.assertTrue(attempt_path.is_file())
+
+        # Subsequent boot commit() sees no marker and produces no output.
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.commit()
+        self.assertEqual(out.getvalue(), '')
+
+        # Re-introducing the same modified DTB still refuses to rearm automatically.
+        self.kernel('7.3', 2, board='j700')
+        shutil.rmtree(self.root / 'boot/dtb-7.3')
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.apply()
+        self.assertIn('already attempted', out.getvalue())
+        self.assertFalse(self.marker.exists())
+
+    def test_apply_leaves_foreign_and_unowned_spent_trials_alone(self):
+        self.ctxr_setup()
+        baseline_plan = bootchain.Update(self.root, self.env).plan()[3]
+        self.ctxr.write_bytes(baseline_plan)
+        self.measure_ctxr(self.ctxr)
+
+        # Foreign spent marker is never touched.
+        self.marker.write_bytes(b'spent\nm1n1/other.bin\n')
+        self.apply()
+        self.assertEqual(self.marker.read_bytes(), b'spent\nm1n1/other.bin\n')
+
+        # Spent marker naming our .next without a matching updater receipt/attempt is left alone.
+        self.marker.write_bytes(b'spent\nm1n1/boot-ctxr.bin.next\n')
+        self.candidate.write_bytes(b'HAND-MADE')
+        self.apply()
+        self.assertEqual(self.marker.read_bytes(), b'spent\nm1n1/boot-ctxr.bin.next\n')
+        self.assertEqual(self.candidate.read_bytes(), b'HAND-MADE')
 
     def test_ctxr_recheck_tree_before_arming(self):
         self.ctxr_setup()

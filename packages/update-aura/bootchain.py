@@ -1519,10 +1519,19 @@ class Update:
         trees = self.board_dtbs(planned, board)
         if (selected != details['kernel'] or self.selected_generation != details['generation']
                 or not trees or self.board_dtbs(payload[details['dtb_offset']:], board) != trees):
+            if trial_boot:
+                detail = (f'trial was armed for kernel {details["kernel"]}, but selected kernel is now {selected}'
+                          if selected != details['kernel']
+                          else 'trial no longer matches the selected kernel and device trees')
+                self.record_trial_refusal(details['sha256'], reason='selection-changed', detail=detail)
             raise Refused('CTXR trial no longer matches the selected kernel and device trees')
         if trial_boot:
             release = self.path('/proc/sys/kernel/osrelease')
-            if not release.is_file() or release.read_text().strip() != selected:
+            booted = release.read_text().strip() if release.is_file() else ''
+            if not booted or booted != selected:
+                detail = (f'trial booted kernel {booted}, not selected kernel {selected}'
+                          if booted else f'trial did not boot selected kernel {selected}')
+                self.record_trial_refusal(details['sha256'], reason='wrong-kernel', detail=detail)
                 raise Refused('CTXR trial did not boot the selected kernel')
             # Stage 2 chooses one of the board's firmware profiles.
             measured = list(self.boot_measurements(b'stage2', b'dtb'))
@@ -1590,6 +1599,7 @@ class Update:
         completed = dict(details, result='committed')
         replace_file(attempt, (json.dumps(completed, sort_keys=True) + '\n').encode())
         self.finish_ctxr(paths, details)
+        self.clear_trial_refusal(details['sha256'])
         print(f'committed {relative}, sha256 {details["sha256"]}')
 
     def finish_ctxr(self, paths, details):
@@ -1717,6 +1727,47 @@ class Update:
     def attempts(self):
         return self.path('/var/lib/aurora-stage2/attempts')
 
+    def refusals(self):
+        return self.path('/var/lib/aurora-stage2/refusals')
+
+    def trial_refusal_path(self, digest):
+        if not re.fullmatch(r'[0-9a-f]{64}', digest):
+            raise Refused('invalid Stage 2 candidate sha256')
+        return self.refusals() / digest
+
+    def trial_refusal(self, digest):
+        try:
+            path = self.trial_refusal_path(digest)
+            if not path.is_file():
+                return None
+            record = json.loads(path.read_text())
+        except (OSError, ValueError, Refused):
+            return None
+        if (not isinstance(record, dict)
+                or record.get('reason') not in ('wrong-kernel', 'selection-changed')
+                or not isinstance(record.get('detail'), str)
+                or not isinstance(record.get('reported'), bool)):
+            return None
+        return record
+
+    def record_trial_refusal(self, digest, *, reason, detail, reported=False):
+        try:
+            path = self.trial_refusal_path(digest)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            data = json.dumps({'reason': reason, 'detail': detail, 'reported': bool(reported)}, sort_keys=True) + '\n'
+            replace_file(path, data.encode())
+        except (OSError, Refused):
+            pass
+
+    def clear_trial_refusal(self, digest):
+        try:
+            path = self.trial_refusal_path(digest)
+            if path.exists():
+                path.unlink()
+                sync_dir(path.parent)
+        except (OSError, Refused):
+            pass
+
     def attempt(self, digest):
         """Return the path and record of this candidate's automatic attempt.
 
@@ -1826,26 +1877,57 @@ class Update:
         print(f'Stage 2 trial for kernel {details.get("kernel")} withdrawn before it was booted: '
               f'{reason}; live image kept')
 
-    def withdraw_stale_trial(self, selected, reason=None):
-        """Disarm an armed trial when `target` already holds `payload`."""
+    def retire_spent_trial(self, paths, details, selected):
+        """Clean up a spent trial candidate and marker while preserving its attempt record."""
+        _, candidate, receipt, marker, _ = paths
+        marker.unlink()
+        sync_dir(marker.parent)
+        self.flush_esp()
+        receipt.unlink(missing_ok=True)
+        candidate.unlink(missing_ok=True)
+        sync_dir(candidate.parent)
+        self.flush_esp()
+        self.clear_trial_refusal(details['sha256'])
+        print(f'Stage 2 spent trial for kernel {details.get("kernel")} retired: '
+              f'the Stage 2 for kernel {selected} is already live')
+
+    def withdraw_stale_trial(self, selected, reason=None, payload=None):
+        """Disarm an armed trial or retire a spent trial when `target` already holds `payload`."""
         esp = self.env.get('ESP_ROOT')
         if not esp or not (self.path(esp) / 'aura-try').exists():
             return
         try:
             paths = self.trial_paths()
-            _, candidate, receipt, marker, relative = paths
+            target, candidate, receipt, marker, relative = paths
             current = self.marker(marker)
         except Refused as error:
             print(f'update-aura: not checking the armed trial: {error}', file=sys.stderr)
             return
-        if current != ('armed', relative):
+        if current == ('armed', relative):
+            armed = self.armed_trial(candidate, receipt, relative)
+            if armed is None:
+                print(f'update-aura: leaving the armed trial at {relative}: this updater did not arm it',
+                      file=sys.stderr)
+                return
+            self.withdraw_trial(paths, armed, reason or f'the Stage 2 for kernel {selected} is already live')
             return
-        armed = self.armed_trial(candidate, receipt, relative)
-        if armed is None:
-            print(f'update-aura: leaving the armed trial at {relative}: this updater did not arm it',
+        if (current != ('spent', relative) or reason is not None or payload is None
+                or self.trial_running(current) or self.chosen('aurora,trial')):
+            return
+        try:
+            self.backup_paths(target)
+        except Refused as error:
+            print(f'update-aura: leaving the spent trial at {relative}: {error}', file=sys.stderr)
+            return
+        spent = self.armed_trial(candidate, receipt, relative)
+        if spent is None or spent.get('result') is not None:
+            print(f'update-aura: leaving the spent trial at {relative}: this updater did not arm it',
                   file=sys.stderr)
             return
-        self.withdraw_trial(paths, armed, reason or f'the Stage 2 for kernel {selected} is already live')
+        current_hash = hashlib.sha256(payload).hexdigest()
+        if current_hash == spent['sha256'] or current_hash != spent.get('previous_sha256'):
+            return
+        self.retire_spent_trial(paths, spent, selected)
 
     @staticmethod
     def backup_paths(target):
@@ -1900,14 +1982,21 @@ class Update:
         # Only a committed candidate may be tried again, e.g. after a package
         # revert. One that fell back or was interrupted is never rearmed.
         if recorded is not None and recorded.get('result') != 'committed':
+            refusal = self.trial_refusal(digest)
             retryable = (current == ('spent', relative)
                          and recorded.get('sha256') == digest
                          and recorded.get('kernel') == selected
                          and recorded.get('result') is None
+                         and (refusal is None or refusal.get('reason') != 'selection-changed')
                          and self.armed_trial(candidate, receipt, relative) == recorded)
-            note = (f'; if that trial stopped before unlocking the disk, run '
-                    f'{self.retry_command!r} to try it once more'
-                    if retryable else '')
+            if retryable and refusal and refusal.get('reason') == 'wrong-kernel':
+                note = (f'; {refusal["detail"]}; run {self.retry_command!r} '
+                        f'once kernel {selected} is the one booting')
+            elif retryable:
+                note = (f'; if that trial stopped before unlocking the disk, run '
+                        f'{self.retry_command!r} to try it once more')
+            else:
+                note = ''
             print(f'Stage 2 trial already attempted for candidate {digest} '
                   f'(kernel {recorded.get("kernel")}); not rearming{note}')
             self.keep(selected, target, 'the selected Stage 2 was already attempted')
@@ -2022,6 +2111,7 @@ class Update:
         os.replace(temporary, marker)
         sync_dir(marker.parent)
         self.flush_esp()
+        self.clear_trial_refusal(digest)
         print(f'Stage 2 trial rearmed for kernel {details["kernel"]} at {relative}, sha256 {digest}; '
               f'live image kept; the next boot tries it once (unlock the disk in that boot '
               f'so it can commit)')
@@ -2432,6 +2522,21 @@ class Update:
             if (current_hash == details['sha256'] or current_hash != details.get('previous_sha256')
                     or self.stage1_hold(target)):
                 raise Refused(f'cannot verify the previous Stage 2 for {relative}')
+            refusal = self.trial_refusal(details['sha256'])
+            if refusal is not None:
+                if not refusal['reported']:
+                    if refusal['reason'] == 'wrong-kernel':
+                        hint = (f'{refusal["detail"]}; run {self.retry_command!r} once kernel '
+                                f'{details["kernel"]} is the one booting, or run '
+                                f'\'sudo update-aura\' if the configured Stage 2 is already current')
+                    else:
+                        hint = (f'{refusal["detail"]}; run \'sudo update-aura\' to compose '
+                                f'a new Stage 2 or retire the spent candidate')
+                    print(f'aurora-stage2-commit: trial {relative} spent; previous Stage 2 verified on disk, '
+                          f'candidate left for inspection ({hint})')
+                    self.record_trial_refusal(details['sha256'], reason=refusal['reason'],
+                                              detail=refusal['detail'], reported=True)
+                return
             print(f'aurora-stage2-commit: trial {relative} spent; previous Stage 2 verified on disk, '
                   f'candidate left for inspection (if the trial stopped before unlocking '
                   f'the disk, run {self.retry_command!r} to try it once more)')
@@ -2557,6 +2662,7 @@ class Update:
             if attempt != committed:
                 attempt.unlink()
                 sync_dir(attempt.parent)
+            self.clear_trial_refusal(details['sha256'])
         except OSError as error:
             print(f'aurora-stage2-commit: could not record the committed attempt: {error}')
 
@@ -2642,7 +2748,7 @@ class Update:
                 status = 'trial pending'
             else:
                 unloaded = self.stage1_hold(target)
-                self.withdraw_stale_trial(selected, reason=unloaded)
+                self.withdraw_stale_trial(selected, reason=unloaded, payload=payload)
                 if unloaded:
                     self.keep(selected, target, unloaded)
         elif previous != payload and (hold := self.stage2_hold(target, payload)):
