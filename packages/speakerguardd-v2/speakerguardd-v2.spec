@@ -1,4 +1,4 @@
-%global commit bc6e92f3bdb4859f52f04aeca7896142649c7764
+%global commit 76bb599da98d90dbf0dffa29ffe9c37410dbac64
 %global shortcommit %{lua:print(string.sub(rpm.expand("%{commit}"), 1, 12))}
 %global snapdate 20261221
 %global selinuxtype targeted
@@ -8,7 +8,7 @@
 
 Name: speakerguardd-v2
 Version: 1.0.0~alpha.2
-Release: 0.89.%{snapdate}git%{shortcommit}%{?dist}
+Release: 0.90.%{snapdate}git%{shortcommit}%{?dist}
 Summary: In-graph speaker protection for Apple Silicon Macs (speakerguardd 1.0)
 # aurora-speaker-tuning is based on aurora-audio-dsp by saku, also MIT.
 License: MIT
@@ -256,6 +256,10 @@ fi
 %ghost %verify(not md5 size mode mtime) %{_sharedstatedir}/selinux/%{selinuxtype}/active/modules/200/%{modulename}
 
 %changelog
+* Mon Dec 21 2026 Ryan Murray <ryan@aurorasilicon.org> - 1.0.0~alpha.2-0.90.20261221git76bb599da98d
+- Self-check: accept Macs whose speaker graph has no sense node, and add
+  verify --before-start for the upgrade helper (speakerguardd#463).
+
 * Mon Dec 21 2026 Ryan Murray <ryan@aurorasilicon.org> - 1.0.0~alpha.2-0.89.20261221gitbc6e92f3bdb4
 - Make the speakers the default sink when no usable sink is chosen
   (speakerguardd#455; also #447, #448, #449, #450, #456, #457).
