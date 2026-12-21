@@ -234,14 +234,17 @@ fi
 %{_docdir}/aurora-userpages/
 
 %changelog
-* Mon Dec 21 2026 Aurora Silicon <hey@djdev.me> - 7.4.0-aurora1.1
-- Track aurora-silicon/linux main at adf311a.
-- Upstream head: Merge pull request #7259 from aurora-silicon/feat/kernel-dist-build-20261221
-
-* Mon Dec 21 2026 Ryan Murray <ryan@aurorasilicon.org> - 7.4.0-aurora0.1
+* Tue Dec 22 2026 Aurora Silicon <hey@djdev.me> - 7.4.0-aurora1.1
 - Package the kernel that aurora-silicon/linux builds once for every
   distribution, instead of compiling it here. uname -r is now
   <version>-aurora<build>, the same on each of them.
+- Linux 7.4, from aurora-silicon/linux main at adf311a.
+
+* Tue Dec 22 2026 Aurora Silicon <hey@djdev.me> - 7.3.0-82.aurora
+- Pin linux at 9a11280f695c, the last tested 7.3 main (a8f87bd4b157)
+  with SME hidden by default again. Electron apps older than version 45
+  crash at start on M4 and newer Macs when SME is shown. External
+  monitors on the MacBook Neo work with the default graphics driver.
 
 * Mon Dec 21 2026 Aurora Silicon <hey@djdev.me> - 7.3.0-80.aurora
 - Pin linux at 14684aee7579. Drop linux#7095. It froze the screen under
