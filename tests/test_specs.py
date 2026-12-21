@@ -443,7 +443,7 @@ class SpecTests(unittest.TestCase):
         self.assertIn('/lib/dracut/modules.d/91aurora-usb4/module-setup.sh', text)
         core_files = text.split('%files core', 1)[1].split('%changelog', 1)[0]
         self.assertIn('%{_prefix}/lib/dracut/modules.d/91aurora-usb4/', core_files)
-        config = (ROOT / 'packages' / 'kernel-aurora' / 'config').read_text()
+        config = (ROOT / 'packages' / 'kernel-aurora' / 'required-config').read_text()
         self.assertIn('CONFIG_USB4_APPLE_SOC=m', config.splitlines())
     def test_initramfs_coldplugs_the_display_first(self):
         # F45's initramfs pivots before udev reaches the display; a pre-trigger
@@ -1563,8 +1563,8 @@ class SpecTests(unittest.TestCase):
         self.assertRegex(main, r'(?m)^Requires: aurora-userpages$')
         package = spec.split('%package -n aurora-userpages', 1)[1].split('%description -n aurora-userpages', 1)[0]
         self.assertNotIn('installonlypkg', package)
-        self.assertIn('\nmake -C tools/aurora-userpages\n', spec.split('%build', 1)[1].split('%install', 1)[0])
-        self.assertIn('install -Dm755 tools/aurora-userpages/userpages %{buildroot}%{_bindir}/userpages', spec)
+        self.assertIn('\nmake -C aurora-userpages/tools/aurora-userpages\n', spec.split('%build', 1)[1].split('%install', 1)[0])
+        self.assertIn('install -Dm755 aurora-userpages/tools/aurora-userpages/userpages %{buildroot}%{_bindir}/userpages', spec)
         files = spec.split('%files -n aurora-userpages', 1)[1].split('%changelog', 1)[0]
         self.assertIn('%{_bindir}/userpages\n', files)
         self.assertIn('%{_docdir}/aurora-userpages/\n', files)

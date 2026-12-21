@@ -1,36 +1,37 @@
+# aurora-silicon/linux compiles the kernel once for every distribution
+# (.github/workflows/kernel-dist.yml there). This recipe packages that build:
+# uname -r, the modules and their signatures are the same on each of them.
+# The published build of this commit on linux main, dist-<krel>:
 %global commit 14684aee7579824f311c42ad54018e6d62ac089a
-# APFS (aurora-silicon/apfs kmod/) is built with this kernel and installed
-# with its modules, so modules_install signs it with this build's key and
-# 'modprobe apfs' works on a stock install. Pinned in sources.json.
-%global apfs_commit ceffd9e0f3ac4c07498fd773531749d392705839
-%global krel %{version}-%{release}.aarch64
+%global krel 7.4.0-aurora0
 %global debug_package %{nil}
-# modules_install signs every module (CONFIG_MODULE_SIG_ALL) after
-# INSTALL_MOD_STRIP has stripped it. rpm's strip passes would rewrite each .ko
-# and drop the appended signature, so they are off; %%check verifies them.
+# rpm's strip passes would rewrite each .ko and drop its signature, so they are
+# off; %%check verifies the signatures.
 %global __brp_strip %{nil}
 %global __brp_strip_comment_note %{nil}
 %global __brp_strip_lto %{nil}
 # 1 with a kernel pin whose configuration resolves CONFIG_ARM64_CTXR_EXECMEM=y
 # (aurora-silicon/linux#985), which keeps every kernel code page inside the CTXR
 # window an aura without the monitor moves the kernel into. kernel-aurora-core
-# then provides aurora-ctxr-execmem, which that aura requires. %%build checks it.
+# then provides aurora-ctxr-execmem, which that aura requires. %%prep checks it.
 %global ctxr_execmem 1
+# An RPM version holds one hyphen, so the name of a release candidate
+# (7.5.0-rc1-aurora1) cannot be a Provides.
+%global one_hyphen %{lua: print(select(2, rpm.expand("%{krel}"):gsub("%-", "")) == 1 and 1 or 0)}
 Name: kernel-aurora
-Version: 7.3.0
-Release: 80%{?dist}.aurora
+Version: 7.4.0
+# aurora<build>.<packaging>: the second number is this recipe's own.
+Release: aurora0.1%{?dist}
 Summary: Aurora kernel for Apple Silicon Macs
 License: GPL-2.0-only
 URL: https://github.com/aurora-silicon/linux
-Source0: kernel-aurora-%{commit}.tar.gz
-Source1: config
-Source4: fedora.config
-Source5: validate-config.py
+Source0: kernel-dist-%{krel}.tar.xz
+# The source the kernel was built from, for the source RPM and its licence.
+Source1: kernel-aurora-%{commit}.tar.gz
+Source2: required-config
 Source6: dtb-abi
-Source7: apfs-%{apfs_commit}.tar.gz
 ExclusiveArch: aarch64
-BuildRequires: make gcc gcc-c++ clang llvm lld rust rust-src rustfmt cargo bindgen-cli ccache
-BuildRequires: bc bison flex dtc kmod openssl openssl-devel elfutils-libelf-devel dwarves cpio perl python3 patch
+BuildRequires: make gcc tar xz
 Requires: kernel-aurora-core = %{version}-%{release}
 Requires: kernel-aurora-modules-extra = %{version}-%{release}
 # Not versioned: older installed kernels must not hold back its updates.
@@ -40,7 +41,8 @@ Provides: installonlypkg(kernel)
 
 %description
 The Aurora kernel source and shared configuration for supported Apple Silicon
-Macs, including MacBook Neo. Matching DTBs and modules are built together.
+Macs, including MacBook Neo. Matching DTBs and modules are built together, once
+for every distribution.
 
 %package core
 Summary: Aurora kernel image and device trees
@@ -78,7 +80,9 @@ Requires: avd-fw >= 0.1-5
 %else
 Requires: avd-fw >= 0.1-4
 %endif
+%if %{one_hyphen}
 Provides: kernel-uname-r = %{krel}
+%endif
 %if %{ctxr_execmem}
 Provides: aurora-ctxr-execmem
 %endif
@@ -91,7 +95,9 @@ Aurora kernel image and device trees for Fedora's kernel-install boot pipeline.
 %package modules-extra
 Summary: Matching Aurora kernel modules
 Requires: kernel-aurora-core = %{version}-%{release}
+%if %{one_hyphen}
 Provides: kernel-modules-uname-r = %{krel}
+%endif
 Provides: installonlypkg(kernel)
 Provides: kernel-16k-modules-extra = %{version}-%{release}
 
@@ -110,81 +116,50 @@ prctl interface it uses. The kernel offers 4K userspace pages by default;
 user4k=off on the kernel command line turns them off.
 
 %prep
-%autosetup -p1 -n linux-%{commit}
-tar -xzf %{SOURCE7}
-cp %{SOURCE1} .config
-scripts/kconfig/merge_config.sh -m .config arch/arm64/configs/asahi.config %{SOURCE4}
-scripts/config --set-str LOCALVERSION '' --disable LOCALVERSION_AUTO --set-str SYSTEM_TRUSTED_KEYS '' --set-str SYSTEM_REVOCATION_KEYS ''
-# Keep the real source tree at commit-invariant linux-aurora so Kbuild's
-# realpath-based paths stay stable across kernel commit bumps for ccache,
-# while preserving the linux-%{commit} path for RPM section entrypoints and
-# track-sources.py's archive_root check.
-cd ..
-rm -rf linux-aurora
-mv "linux-%{commit}" linux-aurora
-ln -sfn linux-aurora "linux-%{commit}"
-cd linux-aurora
-
-%build
-cd "$(pwd -P)"
-export ARCH=arm64 RUSTC_BOOTSTRAP=1
-export RUST_LIB_SRC=/usr/lib/rustlib/src/rust/library
-echo "Kernel build parallelism: %{?_smp_mflags} (smp_build_ncpus=%{?_smp_build_ncpus}, nproc=$(nproc))"
-# Build the pinned, corrected generator. It independently compiles its fixtures.
-python3 tools/aurora-bindgen/build.py --output-dir "$PWD/private-bindgen"
-export BINDGEN="$PWD/private-bindgen/rust-bindgen-0.73.2/target/release/bindgen"
-# When CCACHE_DIR is set, use single-word ccache symlinks so rust/Makefile's
-# -Clinker=$(HOSTCC) does not split a multi-word "ccache clang" command.
-set --
-if [ -n "${CCACHE_DIR:-}" ] && command -v ccache >/dev/null 2>&1; then
-  ccache_bin="$PWD/.ccache-bin"
-  ccache_exe="$(command -v ccache)"
-  mkdir -p "$ccache_bin"
-  ln -sfn "$ccache_exe" "$ccache_bin/clang"
-  ln -sfn "$ccache_exe" "$ccache_bin/clang++"
-  set -- "CC=$ccache_bin/clang" "HOSTCC=$ccache_bin/clang" "HOSTCXX=$ccache_bin/clang++"
-  ccache --zero-stats
-fi
-make LLVM=1 "$@" LOCALVERSION=-%{release}.aarch64 BINDGEN="$BINDGEN" olddefconfig
-python3 %{SOURCE5} arch/arm64/configs/asahi.config %{SOURCE4} .config
-ctxr=0
-if grep -qx 'CONFIG_ARM64_CTXR_EXECMEM=y' .config; then ctxr=1; fi
-if [ "$ctxr" != %{ctxr_execmem} ]; then
-  echo "kernel-aurora.spec: set ctxr_execmem to $ctxr, which this pin's configuration resolves to" >&2
+%setup -q -n kernel-dist-%{krel}
+tar -xzf %{SOURCE1} --strip-components=1 linux-%{commit}/COPYING
+# The archive is the build of the pinned commit, under the name packaged here.
+if [ "$(cat source.commit) $(cat kernel.release)" != "%{commit} %{krel}" ]; then
+  echo "kernel-aurora.spec: the archive holds $(cat kernel.release) from $(cat source.commit)" >&2
   exit 1
 fi
-make LLVM=1 "$@" LOCALVERSION=-%{release}.aarch64 BINDGEN="$BINDGEN" rustavailable
-make LLVM=1 "$@" LOCALVERSION=-%{release}.aarch64 BINDGEN="$BINDGEN" %{?_smp_mflags} Image modules dtbs
-[ "$(make -s LLVM=1 "$@" LOCALVERSION=-%{release}.aarch64 BINDGEN="$BINDGEN" kernelrelease)" = "%{krel}" ]
-# kmod/Makefile builds the Rust engine with cargo (crates from its Cargo.lock,
-# core and alloc from rust-src), then links it with the C glue against this tree.
-make -C apfs-%{apfs_commit}/kmod LLVM=1 "$@" KDIR="$PWD" LOCALVERSION=-%{release}.aarch64 BINDGEN="$BINDGEN" %{?_smp_mflags} modules
-# The launcher includes this tree's prctl.h, so its numbers match the kernel.
-make -C tools/aurora-userpages
-if [ -n "${CCACHE_DIR:-}" ] && command -v ccache >/dev/null 2>&1; then
-  ccache --show-stats
+# Options that Fedora's policy, initramfs and boot measurements rely on.
+missing=$(grep -vE '^(#|$)' %{SOURCE2} | grep -vxF -f config) || :
+if [ -n "$missing" ]; then
+  echo "kernel-aurora.spec: Fedora requires: $missing" >&2
+  exit 1
+fi
+ctxr=0
+if grep -qx 'CONFIG_ARM64_CTXR_EXECMEM=y' config; then ctxr=1; fi
+if [ "$ctxr" != %{ctxr_execmem} ]; then
+  echo "kernel-aurora.spec: set ctxr_execmem to $ctxr, which this build's configuration has" >&2
+  exit 1
 fi
 
+%build
+# The launcher includes the kernel's own prctl.h, so its numbers match.
+make -C aurora-userpages/tools/aurora-userpages
+
 %install
-cd "$(pwd -P)"
-export ARCH=arm64 RUSTC_BOOTSTRAP=1
-make LLVM=1 LOCALVERSION=-%{release}.aarch64 %{?_smp_mflags} INSTALL_MOD_PATH=%{buildroot}/usr INSTALL_MOD_STRIP=1 modules_install
-make LLVM=1 LOCALVERSION=-%{release}.aarch64 %{?_smp_mflags} M="$PWD/apfs-%{apfs_commit}/kmod" INSTALL_MOD_PATH=%{buildroot}/usr INSTALL_MOD_DIR=extra INSTALL_MOD_STRIP=1 modules_install
-depmod -ae -F System.map -b %{buildroot}/usr %{krel}
-install -Dm644 arch/arm64/boot/Image %{buildroot}/usr/lib/modules/%{krel}/vmlinuz
-install -m644 .config %{buildroot}/usr/lib/modules/%{krel}/config
-install -m644 System.map %{buildroot}/usr/lib/modules/%{krel}/System.map
-install -m644 %{SOURCE6} %{buildroot}/usr/lib/modules/%{krel}/dtb-abi
-mkdir -p %{buildroot}/usr/lib/modules/%{krel}/dtb/apple
-cp arch/arm64/boot/dts/apple/*.dtb %{buildroot}/usr/lib/modules/%{krel}/dtb/apple/
-rm -f %{buildroot}/usr/lib/modules/%{krel}/build %{buildroot}/usr/lib/modules/%{krel}/source
-find %{buildroot}/usr/lib/modules/%{krel} -type f -name '*.ko' > modules.files
-sed -i 's@%{buildroot}@@' modules.files
-find %{buildroot}/usr/lib/modules/%{krel} -maxdepth 1 -type f ! -name vmlinuz ! -name config ! -name System.map ! -name dtb-abi >> metadata.files
-sed -i 's@%{buildroot}@@' metadata.files
-install -Dm755 tools/aurora-userpages/userpages %{buildroot}%{_bindir}/userpages
+modules=%{buildroot}/usr/lib/modules/%{krel}
+mkdir -p %{buildroot}/usr/lib/modules
+# The archive's modules.dep covers extra/apfs.ko. Running depmod here could
+# make it differ between two packages of one kernel, which then conflict.
+cp -a --no-preserve=ownership lib/modules/%{krel} "$modules"
+install -m644 Image "$modules/vmlinuz"
+install -m644 config System.map "$modules/"
+install -m644 %{SOURCE6} "$modules/dtb-abi"
+mkdir -p "$modules/dtb/apple" "$modules/packages"
+install -m644 dtb/apple/*.dtb "$modules/dtb/apple/"
+install -Dm644 COPYING %{buildroot}%{_defaultlicensedir}/kernel-aurora-%{krel}/COPYING
+# Two packages of one kernel share its files and boot entry; see %%preun.
+touch "$modules/packages/%{release}"
+rm -f "$modules/build" "$modules/source"
+find "$modules" -type f -name '*.ko' | sed 's@^%{buildroot}@@' > modules.files
+find "$modules" -maxdepth 1 -type f ! -name vmlinuz ! -name config ! -name System.map ! -name dtb-abi | sed 's@^%{buildroot}@@' > metadata.files
+install -Dm755 aurora-userpages/tools/aurora-userpages/userpages %{buildroot}%{_bindir}/userpages
 %{__strip} %{buildroot}%{_bindir}/userpages
-install -Dm644 tools/aurora-userpages/README.rst %{buildroot}%{_docdir}/aurora-userpages/README.rst
+install -Dm644 aurora-userpages/tools/aurora-userpages/README.rst %{buildroot}%{_docdir}/aurora-userpages/README.rst
 
 %check
 test -f %{buildroot}/usr/lib/modules/%{krel}/extra/apfs.ko
@@ -202,6 +177,12 @@ if [ -x /usr/bin/kernel-install ]; then
 fi
 
 %preun core
+# The name of a kernel does not tell Fedora releases or packaging revisions
+# apart, so a system upgrade can leave two packages of the same kernel. The
+# boot entry goes with the last of them.
+for package in /usr/lib/modules/%{krel}/packages/*; do
+  if [ -e "$package" ] && [ "${package##*/}" != "%{release}" ]; then exit 0; fi
+done
 if [ -x /usr/bin/kernel-install ]; then
   /usr/bin/kernel-install remove %{krel} || :
 fi
@@ -230,7 +211,9 @@ if [ ! -e $removed ] && entries=$(grubby --info=ALL 2>/dev/null); then
 fi
 
 %files
-%license COPYING
+# Kernels are installed side by side. A path without the release would make the
+# next kernel conflict with this one as soon as the file or its mode changes.
+%license %{_defaultlicensedir}/kernel-aurora-%{krel}
 
 %files core -f metadata.files
 %dir /usr/lib/modules/%{krel}
@@ -239,6 +222,8 @@ fi
 /usr/lib/modules/%{krel}/System.map
 /usr/lib/modules/%{krel}/dtb-abi
 /usr/lib/modules/%{krel}/dtb/
+%dir /usr/lib/modules/%{krel}/packages
+/usr/lib/modules/%{krel}/packages/%{release}
 
 %files modules-extra -f modules.files
 %dir /usr/lib/modules/%{krel}/kernel
@@ -249,6 +234,11 @@ fi
 %{_docdir}/aurora-userpages/
 
 %changelog
+* Mon Dec 21 2026 Ryan Murray <ryan@aurorasilicon.org> - 7.4.0-aurora0.1
+- Package the kernel that aurora-silicon/linux builds once for every
+  distribution, instead of compiling it here. uname -r is now
+  <version>-aurora<build>, the same on each of them.
+
 * Mon Dec 21 2026 Aurora Silicon <hey@djdev.me> - 7.3.0-80.aurora
 - Pin linux at 14684aee7579. Drop linux#7095. It froze the screen under
   Hyprland on M4 Macs, because every frame with the hardware cursor was
