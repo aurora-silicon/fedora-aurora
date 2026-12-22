@@ -141,6 +141,18 @@ esac
         self.kernel('7.3.0-28.fc45.aurora.aarch64', tid=OWN_TID)
         self.assertEqual(self.run_repair(), [])
 
+    def test_after_the_transaction_its_own_unfinished_kernel_is_finished(self):
+        # 7.3 to 7.4 brings the kernel and this package together. If the
+        # kernel's %posttrans failed or never ran, nothing else adds it.
+        self.kernel('7.3.0-86.fc45.aurora.aarch64', entry=True)
+        self.kernel('7.4.0-aurora3', tid=OWN_TID)
+        self.assertEqual(self.run_repair(args=['--after-transaction']), [
+            f'add 7.4.0-aurora3 {self.modules}/7.4.0-aurora3/vmlinuz'])
+
+    def test_after_the_transaction_a_kernel_with_an_entry_is_not_added_again(self):
+        self.kernel('7.4.0-aurora3', tid=OWN_TID, entry=True)
+        self.assertEqual(self.run_repair(args=['--after-transaction']), [])
+
     def test_a_kernel_without_its_image_is_skipped(self):
         self.kernel('7.3.0-20.fc45.aurora.aarch64', entry=True)
         self.kernel('7.3.0-27.fc45.aurora.aarch64', image=False)
