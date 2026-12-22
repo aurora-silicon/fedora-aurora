@@ -74,7 +74,7 @@ Version:        %{majorversion}.%{minorversion}.%{microversion}
 # Fedora's release plus a suffix, so this sorts above the Fedora 1.6.12 build
 # it replaces (1.fc44 < 1.fc44.aurora1). Hold it with a versionlock: a newer
 # Fedora PipeWire would replace it and drop these patches.
-Release:        %{baserelease}%{?snapdate:.%{snapdate}git%{shortcommit}}%{?dist}.aurora4
+Release:        %{baserelease}%{?snapdate:.%{snapdate}git%{shortcommit}}%{?dist}.aurora5
 Vendor:         Aurora Silicon
 # PipeWire is generally MIT but includes plugins using libraries under other licenses.
 # See the module specific License for details.
@@ -173,6 +173,9 @@ Patch1023:      1023-module-raop-discover-look-a-receiver-up-again-when-it.patch
 # raop-sink: a missed TEARDOWN answer, a receiver that hangs up, a wrong
 # password (completes Patch1021 and 1022). To be sent upstream.
 Patch1024:      1024-module-raop-sink-end-sessions-the-receiver-does-not-e.patch
+# raop: find a receiver again after a refused connection or a missing route
+# (completes Patch1023). To be sent upstream.
+Patch1025:      1025-module-raop-find-a-receiver-again-when-it-can-not-be.patch
 
 ## upstream patches
 
@@ -1031,6 +1034,10 @@ systemctl --no-reload preset --global pipewire.socket >/dev/null 2>&1 || :
 %{_datadir}/pipewire/pipewire.conf.d/50-raop.conf
 
 %changelog
+* Tue Dec 22 2026 Ryan Murray <ryan@aurorasilicon.org> - 1.6.12-1.aurora5
+- Find an AirPlay speaker again when it refuses the connection, moves to another
+  address while it plays, or can only be reached another way (Patch1025)
+
 * Tue Dec 22 2026 Ryan Murray <ryan@aurorasilicon.org> - 1.6.12-1.aurora4
 - Start every AirPlay session: a receiver that answered early, or a quick
   restart, left the speaker silent until the sink was suspended (Patch1022)

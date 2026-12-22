@@ -1,0 +1,177 @@
+From 1d010983254e9fcc471d65b6990213fe165f8fb2 Mon Sep 17 00:00:00 2001
+From: Ryan Murray <ryan@aurorasilicon.org>
+Date: Tue, 22 Dec 2026 21:52:59 +1100
+Subject: [PATCH] module-raop: find a receiver again when it can not be reached
+
+A sink kept an address that was gone in some cases that the lookup did not
+cover:
+
+- A refused connection or a missing route canceled the setup timeout, or
+  never got there, so the sink was not loaded again. Unload it then, when
+  raop-discover can load it again. A sink from the configuration stays and
+  tries the next time.
+- Every new try started the setup timeout over. Tries less than 10 s apart
+  put it off for good.
+- An IPv4 address was asked for over any IP protocol. A receiver does not
+  have to answer that over IPv6, avahi does not by default. Ask over the
+  same protocol first.
+- An address of the same kind can be announced and out of reach, for
+  example IPv6 on a link where this host has only IPv4. Take turns with a
+  lookup for any address.
+
+Reported-by: kaczordodgers
+Signed-off-by: Ryan Murray <ryan@aurorasilicon.org>
+---
+ src/modules/module-raop-discover.c | 27 +++++++++++++++++++--------
+ src/modules/module-raop-sink.c     | 26 ++++++++++++++++++++++----
+ 2 files changed, 41 insertions(+), 12 deletions(-)
+
+diff --git a/src/modules/module-raop-discover.c b/src/modules/module-raop-discover.c
+index cca3b25..091de67 100644
+--- a/src/modules/module-raop-discover.c
++++ b/src/modules/module-raop-discover.c
+@@ -158,7 +158,10 @@ struct tunnel_info {
+ /* resolving the name of a known receiver again */
+ enum lookup {
+ 	LOOKUP_NONE,
+-	LOOKUP_FAMILY,		/* for an address like the one in use */
++	/* for an address like the one in use, over the same IP protocol, then
++	 * over any */
++	LOOKUP_SAME,
++	LOOKUP_FAMILY,
+ 	LOOKUP_ANY,
+ };
+ 
+@@ -182,6 +185,7 @@ struct tunnel {
+ 	AvahiProtocol family;		/* IPv4 or IPv6 */
+ 	char *domain;
+ 	enum lookup lookup;
++	bool try_any;			/* the next retry takes any address */
+ };
+ 
+ static int start_client(struct impl *impl);
+@@ -411,9 +415,10 @@ static void lookup_tunnel(struct tunnel *t, enum lookup lookup)
+ 	if (t->lookup != LOOKUP_NONE)
+ 		return;
+ 	if (avahi_service_resolver_new(impl->client,
+-				AVAHI_IF_UNSPEC, AVAHI_PROTO_UNSPEC,
++				AVAHI_IF_UNSPEC,
++				lookup == LOOKUP_SAME ? t->family : AVAHI_PROTO_UNSPEC,
+ 				t->info.name, SERVICE_TYPE_SINK, t->domain,
+-				lookup == LOOKUP_FAMILY ? t->family : AVAHI_PROTO_UNSPEC, 0,
++				lookup == LOOKUP_ANY ? AVAHI_PROTO_UNSPEC : t->family, 0,
+ 				resolver_cb, impl) == NULL) {
+ 		pw_log_warn("can't look up '%s' again: %s", t->info.name,
+ 				avahi_strerror(avahi_client_errno(impl->client)));
+@@ -431,7 +436,10 @@ static void on_retry(void *data, uint64_t expirations)
+ 	if (t->module != NULL || t->args == NULL)
+ 		return;
+ 	pw_log_info("looking up '%s' to reload its sink", t->info.name);
+-	lookup_tunnel(t, LOOKUP_FAMILY);
++	/* An address of the same kind can be announced and still be out of reach,
++	 * so take turns. */
++	lookup_tunnel(t, t->try_any ? LOOKUP_ANY : LOOKUP_SAME);
++	t->try_any = !t->try_any;
+ }
+ 
+ static void schedule_retry(struct tunnel *t, bool refused)
+@@ -491,6 +499,7 @@ static int create_stream(struct impl *impl, struct pw_properties *props,
+ 	/* a fresh announcement or address: start the reload back-off over */
+ 	if (!spa_streq(t->address, address)) {
+ 		t->retries = 0;
++		t->try_any = false;
+ 		free(t->address);
+ 		t->address = strdup(address);
+ 	}
+@@ -542,8 +551,8 @@ static void resolver_cb(AvahiServiceResolver *r, AvahiIfIndex interface, AvahiPr
+ 		if (t != NULL && t->lookup != LOOKUP_NONE) {
+ 			lookup = t->lookup;
+ 			t->lookup = LOOKUP_NONE;
+-			if (lookup == LOOKUP_FAMILY) {
+-				lookup_tunnel(t, LOOKUP_ANY);
++			if (lookup != LOOKUP_ANY) {
++				lookup_tunnel(t, lookup + 1);
+ 			} else {
+ 				drop_module(t);
+ 				schedule_retry(t, false);
+@@ -600,6 +609,8 @@ static void resolver_cb(AvahiServiceResolver *r, AvahiIfIndex interface, AvahiPr
+ 	pw_properties_setf(props, "raop.name", "%s", name);
+ 	pw_properties_setf(props, "raop.hostname", "%s", host_name);
+ 	pw_properties_setf(props, "raop.domain", "%s", domain);
++	/* we load it again when it unloads itself */
++	pw_properties_set(props, "raop.discovered", "true");
+ 
+ 	for (l = txt; l; l = l->next) {
+ 		char *key, *value;
+@@ -633,7 +644,7 @@ static void resolver_cb(AvahiServiceResolver *r, AvahiIfIndex interface, AvahiPr
+ 			t->interface = interface;
+ 			t->protocol = protocol;
+ 			t->family = a->proto;
+-		} else if (lookup == LOOKUP_FAMILY) {
++		} else if (lookup == LOOKUP_SAME || lookup == LOOKUP_FAMILY) {
+ 			lookup_tunnel(t, LOOKUP_ANY);
+ 		} else if (lookup == LOOKUP_ANY && t->module == NULL) {
+ 			/* No rule wants the addresses it has now. Go on with
+@@ -701,7 +712,7 @@ static void browser_cb(AvahiServiceBrowser *b, AvahiIfIndex interface, AvahiProt
+ 			/* its address can have gone with this entry */
+ 			if (t->module != NULL && interface == t->interface &&
+ 			    protocol == t->protocol)
+-				lookup_tunnel(t, LOOKUP_FAMILY);
++				lookup_tunnel(t, LOOKUP_SAME);
+ 			return;
+ 		}
+ 		free_tunnel(t);
+diff --git a/src/modules/module-raop-sink.c b/src/modules/module-raop-sink.c
+index 9a487e0..4ae58ea 100644
+--- a/src/modules/module-raop-sink.c
++++ b/src/modules/module-raop-sink.c
+@@ -1594,9 +1594,25 @@ static void rtsp_disconnected(void *data)
+ 				on_teardown_timer, impl);
+ }
+ 
++/* Refused, or no route: the receiver can have another address by now. Let
++ * raop-discover look it up. A sink from the configuration has nothing that
++ * loads it again, it stays and tries the next time. */
++static void connect_failed(struct impl *impl)
++{
++	if (pw_properties_get_bool(impl->props, "raop.discovered", false))
++		pw_impl_module_schedule_destroy(impl->module);
++}
++
+ static void rtsp_error(void *data, int res)
+ {
++	struct impl *impl = data;
++
+ 	pw_log_error("error %d", res);
++
++	/* The disconnect that follows cancels setup_timer, which does this for a
++	 * receiver that never answers. */
++	if (!impl->ready && impl->setup_timer.queue != NULL)
++		connect_failed(impl);
+ }
+ 
+ static void rtsp_message(void *data, int status,
+@@ -1668,9 +1684,9 @@ static int rtsp_do_connect(struct impl *impl)
+ 	}
+ 	impl->reconnect = false;
+ 
+-	/* the session has to reach RECORD within SETUP_TIMEOUT_SEC */
+-	if (!impl->ready) {
+-		pw_timer_queue_cancel(&impl->setup_timer);
++	/* the session has to reach RECORD within SETUP_TIMEOUT_SEC, new tries do
++	 * not put that off */
++	if (!impl->ready && impl->setup_timer.queue == NULL) {
+ 		pw_timer_queue_add(impl->timer_queue, &impl->setup_timer,
+ 				NULL, SETUP_TIMEOUT_SEC * SPA_NSEC_PER_SEC,
+ 				on_setup_timeout, impl);
+@@ -1692,7 +1708,9 @@ static int rtsp_do_connect(struct impl *impl)
+ 
+ 	spa_scnprintf(impl->session_id, sizeof(impl->session_id), "%u", session_id);
+ 
+-	return pw_rtsp_client_connect(impl->rtsp, hostname, atoi(port), impl->session_id);
++	if ((res = pw_rtsp_client_connect(impl->rtsp, hostname, atoi(port), impl->session_id)) < 0)
++		connect_failed(impl);
++	return res;
+ }
+ 
+ static int rtsp_teardown_reply(void *data, int status, const struct spa_dict *headers, const struct pw_array *content)
