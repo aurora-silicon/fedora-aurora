@@ -1,4 +1,4 @@
-%global commit 287804b7286cdbb4fb03effe0b08f6432b742fe5
+%global commit 94f58732cb79117754645fb77f3030b9629fbf6b
 # APFS (aurora-silicon/apfs kmod/) is built with this kernel and installed
 # with its modules, so modules_install signs it with this build's key and
 # 'modprobe apfs' works on a stock install. Pinned in sources.json.
@@ -18,7 +18,7 @@
 %global ctxr_execmem 1
 Name: kernel-aurora
 Version: 7.3.0
-Release: 83%{?dist}.aurora
+Release: 84%{?dist}.aurora
 Summary: Aurora kernel for Apple Silicon Macs
 License: GPL-2.0-only
 URL: https://github.com/aurora-silicon/linux
@@ -249,6 +249,17 @@ fi
 %{_docdir}/aurora-userpages/
 
 %changelog
+* Tue Dec 22 2026 Aurora Silicon <hey@djdev.me> - 7.3.0-84.aurora
+- Pin linux at 94f58732cb79. MacBook Pro, Mac mini, Mac Studio and Mac
+  Pro with M2 Pro, M2 Max or M2 Ultra: Aurora starts again after an
+  install or update. MacBook Neo: the pointer shows on an external
+  monitor. MacBook Neo: the "Adjust for TV" setting no longer freezes an
+  external monitor. MacBook Pro with M4 Pro or M5 Pro: several quick
+  restarts no longer lead to Apple's "reinstall macOS" screen. MacBook
+  Pro with M5 Pro: the Mac can go back to sleep after Wi-Fi or Bluetooth
+  wakes it, instead of staying on with black screens. MacBook Neo: open
+  Wi-Fi networks without a password work.
+
 * Tue Dec 22 2026 Aurora Silicon <hey@djdev.me> - 7.3.0-83.aurora
 - Pin linux at 287804b7286c. MacBook Pro with M4 Pro or M5 Pro: several
   quick restarts no longer lead to Apple's "reinstall macOS" screen.
