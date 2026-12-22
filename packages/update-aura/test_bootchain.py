@@ -1802,6 +1802,35 @@ class TrialTests(unittest.TestCase):
         self.assertEqual(self.marker.read_bytes(), b'spent\nm1n1/boot.bin.next\n')
         self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
 
+    def test_attempt_record_that_is_not_an_object_keeps_its_candidate_unarmed(self):
+        for record in (b'[]', b'null', b'"committed"', b'1'):
+            with self.subTest(record=record):
+                self.setUp()
+                self.trial_setup()
+                payload = bootchain.Update(self.root, self.env).plan()[3]
+                attempt = self.attempt(payload)
+                attempt.parent.mkdir(parents=True)
+                attempt.write_bytes(record)
+                with contextlib.redirect_stdout(io.StringIO()) as out:
+                    self.assertEqual(bootchain.main([], self.root, self.env), 0)
+                self.assertIn('already attempted', out.getvalue())
+                self.assertFalse(self.marker.exists())
+                self.assertFalse(self.candidate.exists())
+                self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
+                self.assertEqual(attempt.read_bytes(), record)
+
+    def test_held_update_reads_a_live_record_that_is_not_an_object(self):
+        self.trial_setup()
+        self.apply()
+        self.marker.write_bytes(b'spent\nm1n1/boot.bin.next\n')
+        live = self.attempt(b'GOOD-STAGE2')
+        live.write_bytes(b'[]')
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(bootchain.main([], self.root, self.env), 0)
+        self.assertIn('the live Stage 2 is kept', err.getvalue())
+        self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
+        self.assertEqual(live.read_bytes(), b'[]')
+
     def test_committed_trial_boot_accepts_package_updates(self):
         self.trial_setup()
         self.sane()

@@ -1729,7 +1729,9 @@ class Update:
             raise Refused('invalid Stage 2 candidate sha256')
         path = self.attempts() / digest
         if path.exists():
-            return path, json.loads(path.read_text())
+            details = json.loads(path.read_text())
+            # Whatever it holds, the file says that this candidate was attempted.
+            return path, details if isinstance(details, dict) else {}
         if self.attempts().is_dir():
             for legacy in sorted(self.attempts().iterdir()):
                 if legacy.name.startswith('.') or re.fullmatch(r'[0-9a-f]{64}', legacy.name):
