@@ -147,11 +147,13 @@ def write_xml(tree, path):
 
 # KIWI writes its own dnf5 configuration and ignores the host's, so a mirror
 # that sends 1 kB/s would keep the build waiting. KIWI runs this script on the
-# file it writes for each Fedora repository; dnf5 then changes to another mirror.
+# file it writes for each Fedora repository; dnf5 then changes to another mirror. Ten
+# downloads at once make up for a mirror that is only slow. Don't raise minrate for
+# that: dnf5 fails when no mirror is fast enough.
 REPOSITORY_SPEED = "repository-speed.sh"
 REPOSITORY_SPEED_SCRIPT = """#!/bin/bash
 set -euo pipefail
-printf 'minrate=200k\\ntimeout=15\\n' >> "$1"
+printf 'minrate=200k\\ntimeout=15\\nmax_parallel_downloads=10\\n' >> "$1"
 """
 EDGE_REPOSITORY_URL = "https://aurorasilicon.org/fedora-aurora/$releasever/edge/aarch64"
 
