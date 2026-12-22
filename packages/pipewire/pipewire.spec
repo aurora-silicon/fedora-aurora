@@ -74,7 +74,7 @@ Version:        %{majorversion}.%{minorversion}.%{microversion}
 # Fedora's release plus a suffix, so this sorts above the Fedora 1.6.12 build
 # it replaces (1.fc44 < 1.fc44.aurora1). Hold it with a versionlock: a newer
 # Fedora PipeWire would replace it and drop these patches.
-Release:        %{baserelease}%{?snapdate:.%{snapdate}git%{shortcommit}}%{?dist}.aurora3
+Release:        %{baserelease}%{?snapdate:.%{snapdate}git%{shortcommit}}%{?dist}.aurora4
 Vendor:         Aurora Silicon
 # PipeWire is generally MIT but includes plugins using libraries under other licenses.
 # See the module specific License for details.
@@ -164,6 +164,9 @@ Patch1020:      1020-module-raop-discover-keep-a-sink-while-any-mDNS-entr.patch
 # raop: retry a receiver that refuses this sender every 10 minutes, not every
 # minute (refines Patch1001, 1003 and 1004).
 Patch1021:      1021-module-raop-back-off-from-a-receiver-that-refuses-th.patch
+# raop-sink: start the session also when the receiver answers before the stream
+# runs, or the stream restarts before TEARDOWN is answered. To be sent upstream.
+Patch1022:      1022-module-raop-sink-always-start-the-session-of-a-running-s.patch
 
 ## upstream patches
 
@@ -1022,6 +1025,10 @@ systemctl --no-reload preset --global pipewire.socket >/dev/null 2>&1 || :
 %{_datadir}/pipewire/pipewire.conf.d/50-raop.conf
 
 %changelog
+* Tue Dec 22 2026 Ryan Murray <ryan@aurorasilicon.org> - 1.6.12-1.aurora4
+- Start every AirPlay session: a receiver that answered early, or a quick
+  restart, left the speaker silent until the sink was suspended (Patch1022)
+
 * Mon Dec 21 2026 Ryan Murray <ryan@aurorasilicon.org> - 1.6.12-1.aurora3
 - Stamp AirPlay packets with the start time the session announced, not minutes
   after it (Patch1019, upstream backport)
