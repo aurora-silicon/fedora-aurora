@@ -1,4 +1,4 @@
-%global commit 5a2cb0fc71df36e9093a7b76b16a5dfece7f2685
+%global commit 476fea54b0df91693f218bfceb12876cdfc8365f
 %global shortcommit %{lua:print(string.sub(rpm.expand("%{commit}"), 1, 12))}
 %global snapdate 20261223
 %global selinuxtype targeted
@@ -256,7 +256,7 @@ fi
 %ghost %verify(not md5 size mode mtime) %{_sharedstatedir}/selinux/%{selinuxtype}/active/modules/200/%{modulename}
 
 %changelog
-* Wed Dec 23 2026 Ryan Murray <ryan@aurorasilicon.org> - 1.0.0~alpha.2-0.91.20261223git5a2cb0fc71df
+* Wed Dec 23 2026 Ryan Murray <ryan@aurorasilicon.org> - 1.0.0~alpha.2-0.91.20261223git476fea54b0df
 - The volume controls behind the speaker protection stay at 100 %, and the
   speakers are released only while they do (speakerguardd#479).
 

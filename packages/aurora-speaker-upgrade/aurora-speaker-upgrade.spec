@@ -1,4 +1,4 @@
-%global commit 5a2cb0fc71df36e9093a7b76b16a5dfece7f2685
+%global commit 476fea54b0df91693f218bfceb12876cdfc8365f
 %global shortcommit %{lua:print(string.sub(rpm.expand("%{commit}"), 1, 12))}
 %global snapdate 20261223
 
@@ -69,7 +69,7 @@ systemctl --no-reload --preset-mode=enable-only preset aurora-speaker-upgrade.se
 %{_presetdir}/50-aurora-speaker-upgrade.preset
 
 %changelog
-* Wed Dec 23 2026 Ryan Murray <ryan@aurorasilicon.org> - 0.1-0.57.20261223git5a2cb0fc71df
+* Wed Dec 23 2026 Ryan Murray <ryan@aurorasilicon.org> - 0.1-0.57.20261223git476fea54b0df
 - Keep the upgrade helper on the same source as speakerguardd-v2; the
   helper itself is unchanged.
 
