@@ -1,10 +1,9 @@
 import os
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import unittest
-
-import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / 'scripts/pull-fedora-image'
@@ -42,13 +41,15 @@ class PullFedoraImage(unittest.TestCase):
         self.assertEqual(self.pull('registry.fedoraproject.org/fedora:45', '1'), (2, '', []))
 
     def test_every_publishing_job_fetches_before_use(self):
-        jobs = yaml.safe_load((ROOT / '.github/workflows/publish.yml').read_text())['jobs']
-        for name, job in jobs.items():
-            runs = [step.get('run', '') for step in job.get('steps', [])]
-            uses = [i for i, run in enumerate(runs) if '$FEDORA_IMAGE' in run and 'pull-fedora-image' not in run]
-            if uses:
-                fetch = [i for i, run in enumerate(runs) if 'scripts/pull-fedora-image' in run]
-                self.assertTrue(fetch and fetch[0] < uses[0], name)
+        workflow = (ROOT / '.github/workflows/publish.yml').read_text()
+        jobs = re.split(r'^  (?=[a-z-]+:$)', workflow.split('\njobs:\n')[1], flags=re.M)
+        users = 0
+        for job in jobs:
+            fetch, use = job.find('scripts/pull-fedora-image'), re.search(r'^(?!.*pull-fedora-image).*\$FEDORA_IMAGE', job, re.M)
+            if use:
+                users += 1
+                self.assertTrue(0 <= fetch < use.start(), job.split(':')[0])
+        self.assertEqual(users, 4)
 
 
 if __name__ == '__main__':
