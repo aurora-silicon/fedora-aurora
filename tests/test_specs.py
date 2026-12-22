@@ -548,6 +548,12 @@ class SpecTests(unittest.TestCase):
         for drv in ('aurora', 'appledrm', 'thunderbolt', 'apple[-_]pmp', 'aop', 'i2c[-_]pasemi.*', 'xhci.*'):
             self.assertIn(drv, omit.group(1).split())
         self.assertNotIn('nvme', omit.group(1))
+        # dracut turns - into _ and matches each entry against the whole module
+        # name, so 'aurora' does not cover drm_aurora, the M3 and newer GPU driver.
+        entries = [re.compile('^' + entry.replace('-', '_') + '$') for entry in omit.group(1).split()]
+        for module in ('aurora', 'drm_aurora', 'appledrm', 'xhci_pci'):
+            self.assertTrue(any(entry.search(module) for entry in entries), module)
+        self.assertFalse(any(entry.search('nvme_apple') for entry in entries))
         # No squashfs image behind a busybox /init in the crash kernel.
         squash = re.search(r'(?m)^omit_dracutmodules\+="([^"]*)"$', conf)
         self.assertIsNotNone(squash)
