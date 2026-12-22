@@ -1,4 +1,4 @@
-%global commit 94f58732cb79117754645fb77f3030b9629fbf6b
+%global commit 817ce7e2e5729c1671699dab3d160d9fb7b5f6cb
 # APFS (aurora-silicon/apfs kmod/) is built with this kernel and installed
 # with its modules, so modules_install signs it with this build's key and
 # 'modprobe apfs' works on a stock install. Pinned in sources.json.
@@ -18,7 +18,7 @@
 %global ctxr_execmem 1
 Name: kernel-aurora
 Version: 7.3.0
-Release: 84%{?dist}.aurora
+Release: 85%{?dist}.aurora
 Summary: Aurora kernel for Apple Silicon Macs
 License: GPL-2.0-only
 URL: https://github.com/aurora-silicon/linux
@@ -249,6 +249,9 @@ fi
 %{_docdir}/aurora-userpages/
 
 %changelog
+* Tue Dec 22 2026 Ryan Murray <ryan@aurorasilicon.org> - 7.3.0-85.aurora
+- Test build of linux 817ce7e2e572 for the sleep fixes. Not for release.
+
 * Tue Dec 22 2026 Aurora Silicon <hey@djdev.me> - 7.3.0-84.aurora
 - Pin linux at 94f58732cb79. MacBook Pro, Mac mini, Mac Studio and Mac
   Pro with M2 Pro, M2 Max or M2 Ultra: Aurora starts again after an
