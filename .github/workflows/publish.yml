@@ -192,6 +192,13 @@ jobs:
           chmod 755 "$RUNNER_TEMP/gh-retry-bin/gh"
           echo "GH_RETRY_GH=$real" >> "$GITHUB_ENV"
           echo "$RUNNER_TEMP/gh-retry-bin" >> "$GITHUB_PATH"
+      - name: Fetch the Fedora image, with more tries when its server does not answer
+        run: |
+          for try in 1 2 3 4 5 6; do
+            timeout 180 docker pull --quiet "$FEDORA_IMAGE" && exit 0
+            sleep $((try * 10))
+          done
+          exit 1
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: build-plan
@@ -382,6 +389,13 @@ jobs:
           chmod 755 "$RUNNER_TEMP/gh-retry-bin/gh"
           echo "GH_RETRY_GH=$real" >> "$GITHUB_ENV"
           echo "$RUNNER_TEMP/gh-retry-bin" >> "$GITHUB_PATH"
+      - name: Fetch the Fedora image, with more tries when its server does not answer
+        run: |
+          for try in 1 2 3 4 5 6; do
+            timeout 180 docker pull --quiet "$FEDORA_IMAGE" && exit 0
+            sleep $((try * 10))
+          done
+          exit 1
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: unsigned-candidate
@@ -436,6 +450,13 @@ jobs:
           chmod 755 "$RUNNER_TEMP/gh-retry-bin/gh"
           echo "GH_RETRY_GH=$real" >> "$GITHUB_ENV"
           echo "$RUNNER_TEMP/gh-retry-bin" >> "$GITHUB_PATH"
+      - name: Fetch the Fedora image, with more tries when its server does not answer
+        run: |
+          for try in 1 2 3 4 5 6; do
+            timeout 180 docker pull --quiet "$FEDORA_IMAGE" && exit 0
+            sleep $((try * 10))
+          done
+          exit 1
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: unsigned-candidate
@@ -498,6 +519,13 @@ jobs:
           chmod 755 "$RUNNER_TEMP/gh-retry-bin/gh"
           echo "GH_RETRY_GH=$real" >> "$GITHUB_ENV"
           echo "$RUNNER_TEMP/gh-retry-bin" >> "$GITHUB_PATH"
+      - name: Fetch the Fedora image, with more tries when its server does not answer
+        run: |
+          for try in 1 2 3 4 5 6; do
+            timeout 180 docker pull --quiet "$FEDORA_IMAGE" && exit 0
+            sleep $((try * 10))
+          done
+          exit 1
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: signed-snapshot
