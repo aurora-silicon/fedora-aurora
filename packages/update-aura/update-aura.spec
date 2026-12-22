@@ -1,6 +1,6 @@
 Name: update-aura
 Version: 20261124
-Release: 33%{?dist}.aurora
+Release: 34%{?dist}.aurora
 Summary: Transactional Aurora Stage 2 updates with retained-kernel DTB checks
 License: MIT
 URL: https://github.com/aurora-silicon/fedora-aurora
@@ -252,6 +252,10 @@ AURORA_RPM_TRANSACTION_PID=$PPID %{_sbindir}/update-aura --transaction-begin || 
 %config(noreplace) %{_sysconfdir}/profile.d/aurora-upgrade-offer.sh
 
 %changelog
+* Wed Dec 23 2026 Ryan Murray <81541646+RyanTheTide@users.noreply.github.com> - 20261124-34
+- 15-update-aura.install: on systems that came from Fedora Asahi Remix, let new
+  Aurora kernels become the GRUB default (DEFAULTKERNEL was kernel-16k-core)
+
 * Tue Dec 22 2026 BL3IP <230514768+BL3IP@users.noreply.github.com> - 20261124-33
 - kernel-install-repair: give the image kernel's boot entry this Mac's machine
   ID on first boot and on existing installs, so GRUB lists kernels newest
