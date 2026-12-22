@@ -256,6 +256,10 @@ AURORA_RPM_TRANSACTION_PID=$PPID %{_sbindir}/update-aura --transaction-begin || 
 - aurora-stage2-commit.service: keep its EFI partition mount private, so another
   program cannot unmount it while a Stage 2 trial is being committed.
 
+* Tue Dec 22 2026 Ryan Murray <81541646+RyanTheTide@users.noreply.github.com> - 20261124-34
+- Sync the new boot.bin before its directory, so a power cut right after a Stage 2
+  update leaves the old image or the new one.
+
 * Tue Dec 22 2026 BL3IP <230514768+BL3IP@users.noreply.github.com> - 20261124-33
 - kernel-install-repair: give the image kernel's boot entry this Mac's machine
   ID on first boot and on existing installs, so GRUB lists kernels newest
