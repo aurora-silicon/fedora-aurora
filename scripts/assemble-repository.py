@@ -277,7 +277,8 @@ def carry_forward_sources(base, base_items, fresh, conflicts, candidate_srpms):
     return carried
 
 
-def assemble(base, candidates, output, expected, candidate_srpms=None, srpms_output=None):
+def assemble(base, candidates, output, expected, candidate_srpms=None, srpms_output=None,
+             deferred_sources=()):
     fresh = {}
     for path in sorted(candidates.glob('*.rpm')):
         if path.name.endswith(('.src.rpm', '.nosrc.rpm')):
@@ -300,13 +301,29 @@ def assemble(base, candidates, output, expected, candidate_srpms=None, srpms_out
         if (name, arch) in base_items:
             raise ValueError(f'Duplicate base package: {name}.{arch}')
         base_items[name, arch] = (path, source)
-        # A base snapshot can outlive a recipe that was intentionally removed
-        # from the distribution.  Do not carry that retired source forward;
-        # the current recipe set is the repository contract.
-        if source not in expected:
-            continue
-        if source.rsplit('-', 2)[0] not in rebuilt:
-            selected[name, arch] = (path, source)
+
+    # Only a planned, unbuilt recipe may use a different source version.
+    # Read that version from verified binary headers, never from a filename.
+    expected = set(expected)
+    deferred = set()
+    for current in deferred_sources:
+        name = current.rsplit('-', 2)[0]
+        previous = {source for _, source in base_items.values() if source.rsplit('-', 2)[0] == name}
+        if not previous:
+            raise IncompleteSnapshot({current}, set())
+        if len(previous) != 1 or name in rebuilt:
+            raise ValueError(f'Ambiguous deferred source: {name}')
+        expected.remove(current)
+        expected.update(previous)
+        deferred.update(previous)
+
+    for key, entry in base_items.items():
+        _, source = entry
+        # Retired recipes stay retired. Never replace part of a deferred set.
+        if source in deferred and key in fresh:
+            raise ValueError(f'Candidate overlaps deferred source: {source}')
+        if source in expected and source.rsplit('-', 2)[0] not in rebuilt:
+            selected[key] = entry
     conflicts = []
     chosen_fresh = {}
     for key, (fresh_path, fresh_source) in sorted(fresh.items()):
@@ -352,10 +369,27 @@ def assemble(base, candidates, output, expected, candidate_srpms=None, srpms_out
     return sorted(path.name for path, _ in selected.values())
 
 
+def frozen_sources(base, candidates, current):
+    """The source set of a frozen release: the base snapshot plus one ordered build of current recipes."""
+    def sources(directory):
+        return {metadata(path)[2] for path in directory.glob('*.rpm')
+                if not path.name.endswith(('.src.rpm', '.nosrc.rpm'))}
+
+    built = sources(candidates)
+    if not built or not built <= set(current):
+        raise ValueError(f'Not a build of current recipes: {sorted(built - set(current))}')
+    names = {source.rsplit('-', 2)[0] for source in built}
+    return built | {source for source in sources(base) if source.rsplit('-', 2)[0] not in names}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--fedora-release', type=int, choices=fedoralib.RELEASES, default=44)
     parser.add_argument('--base', type=Path)
+    parser.add_argument('--defer', action='append', default=[], metavar='RECIPE',
+                        help='keep the verified base outputs for this pending recipe')
+    parser.add_argument('--keep-base', action='store_true',
+                        help='frozen release: keep every base package that the candidates do not rebuild')
     parser.add_argument('--candidates', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--srpms-output', type=Path,
@@ -369,9 +403,17 @@ def main():
             parser.error("Base snapshot belongs to another Fedora release")
         verify_base(args.base, ROOT / 'keys/RPM-GPG-KEY-aurora', (ROOT / 'keys/fingerprint.txt').read_text().strip())
     expected_by_source = expected_source_recipes(args.fedora_release)
+    deferred = {source for source, recipe in expected_by_source.items() if recipe in args.defer}
+    if args.defer and (not args.base or len(deferred) != len(set(args.defer))):
+        parser.error('Deferred recipes require a matching spec and a signed base')
+    expected = set(expected_by_source)
+    if args.keep_base:
+        if not args.base or args.defer:
+            parser.error('--keep-base requires a signed base and no deferred recipes')
+        expected = frozen_sources(args.base, args.candidates, expected)
     try:
-        names = assemble(args.base, args.candidates, args.output, set(expected_by_source),
-                         srpms_output=args.srpms_output)
+        names = assemble(args.base, args.candidates, args.output, expected,
+                         srpms_output=args.srpms_output, deferred_sources=deferred)
     except IncompleteSnapshot as error:
         if args.missing_output:
             missing_recipes = sorted({

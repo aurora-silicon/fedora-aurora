@@ -16,8 +16,10 @@ policies in `/usr/share/dnf5/vendors.d/aurora*.conf`. `aurora-release` and `auro
 it, so a Fedora Asahi Remix system that takes Aurora's platform packages gets the repository and the
 policies together. An image built for another channel keeps its own baseurl in the config file.
 
-The feed publishes signed Testing and Edge repositories for Fedora 44 and 45. The Fedora 45 endpoints are
-`https://aurorasilicon.org/fedora-aurora/45/testing/aarch64` and `https://aurorasilicon.org/fedora-aurora/45/edge/aarch64`; Stable remains Fedora 44 only.
+The feed is built to publish signed Testing and Edge repositories for Fedora 44 and 45, and Stable for
+Fedora 45. Today only Testing is served: `https://aurorasilicon.org/fedora-aurora/44/testing/aarch64` and
+`https://aurorasilicon.org/fedora-aurora/45/testing/aarch64`. The Edge endpoints (`…/44/edge/aarch64`, `…/45/edge/aarch64`)
+appear once the first Edge train is adopted.
 dnf resolves `$releasever` for the release it is installing, so
 `dnf system-upgrade download --releasever=45` selects that endpoint on the Testing channel.
 This feed's availability does not by itself qualify an installed-system release upgrade.
@@ -40,6 +42,20 @@ first Aurora install does not ask either, and the image build checks every Auror
 (`package_gpgcheck` in the KIWI repository). The build checks Fedora's packages the same way, against
 the KIWI description's Fedora key (`distribution-gpg-keys`, the same key as `fedora-gpg-keys`), and
 `configure.py` refuses an upstream repository that has no key.
+
+The aurora repository has `priority=1`, so dnf keeps Aurora's forks even when Fedora's `updates` carries a
+newer build of the same package. Not every libdnf5 user applies the priority: GNOME Software lists upgrades
+through dnf5daemon (`Rpm.list` with `scope=upgrades`, the same query as `dnf repoquery --upgrades`) without
+it, offered Fedora's builds over the forks and then applied nothing on Restart & Update (#994). `aurora-repos`
+therefore also ships `/usr/share/dnf5/repos.override.d/60-aurora-forks.repo`, which adds the forks' package
+names to `excludepkgs` of the `fedora` and `updates*` repositories (appended to any excludes set locally).
+dnf, dnf5daemon, PackageKit and offline updates then see only Aurora's build. The list holds the names
+Aurora ships for every release that Fedora also ships; `scripts/check-fork-excludes names <rpms or repo>`
+prints them for one release and `scripts/check-fork-excludes write` regenerates the file. The publish
+workflows run `check-fork-excludes check`, which refuses a set that lacks a listed package (Fedora's
+build is hidden, so it would have none) and warns about forks the list does not cover yet. A change that
+drops a fork removes its names from the list in the same PR. To take Fedora's build anyway:
+`dnf --setopt=disable_excludes='fedora,updates*' ...`.
 
 Fedora Asahi Remix sets `allow_vendor_change=False`. Images built before `aurora-release` 44-7 have no
 policies, so their first `dnf upgrade` brings the policies (`aurora-release` and `aurora-repos` carry no
@@ -197,6 +213,12 @@ next boot uses the configured Stage 2.
 inspect the retained candidate and receipt before making any manual recovery change. A new package
 transaction does not remove a fallback kernel or reset a recorded trial attempt.
 
+Each aura release has a minimum U-Boot source (`UBOOT_MINIMUMS` in `bootchain.py`); the aura
+package guards the same pairing with a versioned `uboot-aurora` dependency. Aura 1.0.0b23 needs `e03891d1`: with a U-Boot from before the MTP live handoff,
+the J516s has no built-in keyboard or trackpad. If a partial upgrade left an older U-Boot installed,
+the updater keeps the live Stage 2, arms no trial and names both sources; upgrade the whole system.
+`sudo update-aura --allow-downgrade` overrides this once.
+
 ## Speaker protection on existing installs
 
 An ordinary `dnf upgrade` delivers amp nodes through the kernel's DTBs. The
@@ -335,12 +357,12 @@ checked.
 
 | Workflow | Trigger | Does |
 |---|---|---|
-| `track-sources.yml` | every 30 min (`TRACK_SOURCES`), manual | Moves `aura`, `kernel-aurora`, `mesa-aurora` to their branch tips in one PR (spec `%global commit`, `Version`, `Release`, `%changelog`), dispatches `rpms.yml` and `checks.yml`, merges when green (`AUTO_MERGE_SOURCES`), mirrors archives to `source-cache` |
+| `track-sources.yml` | every 30 min (`TRACK_SOURCES`), manual | Moves `aura`, `kernel-aurora`, `mesa-aurora` to their branch tips in one PR (spec `%global commit`, `Version`, `Release`, `%changelog`), dispatches `rpms.yml` and `checks.yml`, merges when green (`AUTO_MERGE_SOURCES`), mirrors archives to `source-cache`. A source with a `manual_update_reason` in `tracking.json` is only reported: `aura` has one while its recipe carries a patch |
 | `rpms.yml` | push, PR, manual | Native RPM builds; attests every RPM |
 | `publish.yml` | after a main build and every 6 h (`AUTO_PUBLISH_TESTING`), manual | Newest qualifying build per package, merged with the newest snapshot, version-checked, signed in `testing-signing`, released with an attestation. **It no longer deploys by itself**: it deploys only with `AUTO_DEPLOY_TESTING` or `deploy=yes` |
-| `deploy-snapshot.yml` | manual or called | Serves a snapshot's signed metadata on `testing` or `stable` (Fedora 45: Testing only; channels are rebuilt into one Pages site), verifies signatures, attestation and the live repository's versions, records `channels.json` |
-| `promote.yml` | manual | `stable` gets what `testing` serves, after a `stable-promotion` reviewer approves |
-| `images.yml` | manual or after a testing deploy (`AUTO_IMAGES`) | Builds an image; `channel` sets its repository URL |
+| `deploy-snapshot.yml` | manual or called | Serves a snapshot's signed metadata on `testing` or `stable` (Fedora 45 by default; channels are rebuilt into one Pages site), verifies signatures, attestation and the live repository's versions, records `channels.json` |
+| `promote.yml` | manual | Fedora 45 `stable` gets what its `testing` serves, after a `stable-promotion` reviewer approves |
+| `images.yml` | manual or after a testing deploy (`AUTO_IMAGES`) | Builds a Fedora 45 image; `channel` sets its repository URL |
 | `publish-payload.yml` | manual | Signed installer payload release from a successful image run; catalog adoption stays manual |
 
 ## Common tasks
@@ -348,21 +370,15 @@ checked.
 ```sh
 gh workflow run publish.yml -R aurora-silicon/fedora-aurora --ref main -f dry-run=true
 gh workflow run publish.yml -R aurora-silicon/fedora-aurora --ref main -f deploy=yes
-gh workflow run deploy-snapshot.yml -R aurora-silicon/fedora-aurora --ref main -f channel=testing -f release-tag=testing-YYYYMMDD.N
+gh workflow run deploy-snapshot.yml -R aurora-silicon/fedora-aurora --ref main -f channel=testing -f release-tag=testing-f45-YYYYMMDD.N
 gh workflow run promote.yml -R aurora-silicon/fedora-aurora --ref main
 ```
 
 `publish.yml -f build-run='<ids>' -f base-release=<tag> -f release-tag=<tag>` still works, and now needs
 `-f deploy=yes` to go live as it used to.
 
-For Fedora 45 Testing, select the release explicitly (both workflows default to Fedora 44):
-
-```sh
-gh workflow run publish.yml -R aurora-silicon/fedora-aurora --ref main -f fedora-release=45 -f deploy=yes
-gh workflow run deploy-snapshot.yml -R aurora-silicon/fedora-aurora --ref main -f fedora-release=45 -f channel=testing -f release-tag=testing-f45-YYYYMMDD.N
-```
-
-The second command deploys an existing signed snapshot instead of publishing a new one.
+These default to Fedora 45. `deploy-snapshot.yml` deploys an existing signed snapshot instead of publishing a
+new one. To serve an existing Fedora 44 snapshot again, add `-f fedora-release=44`.
 
 ### Aurora GCP RPM producers
 
@@ -403,13 +419,13 @@ Carried packages still require an eligible producer under the shared-tooling che
 
 ## Edge
 
-Edge is offered to the Macs whose chip family the adopted Edge train's rows qualify, one named machine per family; every other Mac stays on Nightly. The [Edge train document](https://github.com/aurora-silicon/aurora-distributions/blob/main/docs/edge-train.md) lists the families and machines. Its feeds are `https://aurorasilicon.org/fedora-aurora/44/edge/aarch64` (Fedora 44) and `https://aurorasilicon.org/fedora-aurora/45/edge/aarch64` (Fedora 45), and each moves only with the adopted aurora-distributions Edge train.
+Edge is offered to the Macs whose chip family the adopted Edge train's rows qualify, one named machine per family; every other Mac installs from Beta or Nightly. The [Edge train document](https://github.com/aurora-silicon/aurora-distributions/blob/main/docs/edge-train.md) lists the families and machines. Its feeds are `https://aurorasilicon.org/fedora-aurora/44/edge/aarch64` (Fedora 44) and `https://aurorasilicon.org/fedora-aurora/45/edge/aarch64` (Fedora 45), and each moves only with the adopted aurora-distributions Edge train.
 
 | Step | How |
 |---|---|
 | Edge snapshot (signed Testing base, F44/F45) | `publish-edge.yml -f fedora-release=44 -f linux-publication=<RUN_ID/ATTEMPT> -f base-release=testing-YYYYMMDD.N` (or `-f fedora-release=45 -f base-release=testing-f45-YYYYMMDD.N`, leaving `signing-run` empty): authenticates the Testing snapshot and its native build provenance (`scripts/verify-edge-base.py`), verifies the exact published Linux Edge attempt and Mesa `aurora-wip` ancestry, checks package closure (`scripts/check-repository-closure`), signs repository metadata in `testing-signing`, and publishes `edge-YYYYMMDD.N` (or `edge-f45-YYYYMMDD.N`) with `edge-sources.json` |
 | Edge snapshot (legacy F44 overlay) | `publish-edge.yml -f fedora-release=44 -f signing-run=<signer run> -f linux-publication=<RUN_ID/ATTEMPT> -f base-release=testing-YYYYMMDD.N` (add `-f mesa-signing-run=<edge-f44-sign-mesa-replacement.yml run>` when Mesa was re-signed separately): for a new overlay attempt, `-f linux-publication` is mandatory; omit `linux-publication` only when refreshing the Testing userspace of an already-adopted schema-v1 Fedora 44 overlay (bound to the adopted train's `signing_run`, pair, and signed kernel/Mesa manifest digests) |
-| Images | `images.yml -f fedora-release=44 -f channel=edge -f edge-snapshot=edge-YYYYMMDD.N -f profile=…` (pass `-f fedora-release=44` explicitly because `images.yml` defaults to `45`; use `-f fedora-release=45 -f edge-snapshot=edge-f45-YYYYMMDD.N` for Fedora 45): KIWI installs from the snapshot's signed metadata (packages are its release assets); the installed `aurora.repo` follows the Edge feed; `edge-image-proof.json` (schema 2) is attested and shipped |
+| Images | `images.yml -f channel=edge -f edge-snapshot=edge-f45-YYYYMMDD.N -f profile=…` (Fedora 45 only): KIWI installs from the snapshot's signed metadata (packages are its release assets); the installed `aurora.repo` follows the Edge feed; `edge-image-proof.json` (schema 2) is attested and shipped |
 | Payloads | `publish-edge-payload.yml` per profile, after the train record is on aurora-distributions main |
 | Feed | `deploy-snapshot.yml -f fedora-release=44 -f channel=edge -f release-tag=edge-…` (or `-f fedora-release=45 -f release-tag=edge-f45-…`): serves only the snapshot the adopted train names, or a Fedora 44 refresh carrying the very same signed kernel and Mesa RPM digests (`channel-site.py edge_gate`) |
 

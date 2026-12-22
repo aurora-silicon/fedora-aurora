@@ -16,9 +16,9 @@ on:
         description: Signed Edge snapshot of the selected Fedora release
         default: ''
       fedora-release:
-        description: Fedora release of the image (45 supports testing and Edge)
+        description: Fedora release of the image. Fedora 44 is frozen and gets no new images
         type: choice
-        options: ['45', '44']
+        options: ['45']
         default: '45'
 permissions:
   contents: read
@@ -27,7 +27,13 @@ defaults:
     shell: bash
 jobs:
   image:
-    runs-on: ubuntu-24.04-arm
+    # AURORA_UBICLOUD_IMAGES=on: build on Ubicloud (main, not Edge: the Edge payload pin predates
+    # aurora-distributions#125, which
+    # accepts the attestation only from this run's own Ubicloud image job.
+    runs-on: >-
+      ${{ vars.AURORA_UBICLOUD_IMAGES == 'on' && github.repository == 'aurora-silicon/fedora-aurora' &&
+          github.ref == 'refs/heads/main' && inputs.channel != 'edge' &&
+          'ubicloud-standard-16-arm' || 'ubuntu-24.04-arm' }}
     timeout-minutes: 180
     permissions:
       contents: read
@@ -111,8 +117,7 @@ jobs:
           FEDORA_RELEASE: ${{ inputs.fedora-release || '45' }}
         run: |
           set -euo pipefail
-          [[ $FEDORA_RELEASE == 44 || $FEDORA_RELEASE == 45 ]]
-          [[ $FEDORA_RELEASE == 44 || $CHANNEL != stable ]] || { echo 'Fedora 45 stable images are unavailable' >&2; exit 1; }
+          [[ $FEDORA_RELEASE == 45 ]] || { echo 'Images are built for Fedora 45 only' >&2; exit 1; }
           [[ $CHANNEL != edge || -n ${AURORA_EDGE_SNAPSHOT:-} ]] || { echo 'An Edge image needs its Edge snapshot' >&2; exit 1; }
           docker run --rm --privileged -v /dev:/dev -v /run/udev:/run/udev:ro -v "$PWD:/src" -w /src \
             -e AURORA_EDGE_SNAPSHOT -e AURORA_EDGE_REPOSITORY -e AURORA_EDGE_SOURCES \
@@ -133,9 +138,8 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
-          # Fedora 44 and 45 candidates share the name the payload workflow
-          # takes; a candidate still reaches a catalog only through a
-          # deliberate publish-payload.yml run.
+          # The payload workflow takes a candidate by this name, which doesn't
+          # say the Fedora release: only Fedora 45 may be built here.
           name: ${{ inputs.profile }}-candidate
           compression-level: 0
           path: |

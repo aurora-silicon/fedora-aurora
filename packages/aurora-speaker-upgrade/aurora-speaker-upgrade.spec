@@ -1,10 +1,10 @@
-%global commit 6fd616d16ca2fcf7158f622b0f06fd45bcc95bb6
+%global commit 8fda6b077471fb1fe02e2220e36f876709d23da2
 %global shortcommit %{lua:print(string.sub(rpm.expand("%{commit}"), 1, 12))}
-%global snapdate 20261220
+%global snapdate 20261221
 
 Name: aurora-speaker-upgrade
 Version: 0.1
-Release: 0.54.%{snapdate}git%{shortcommit}%{?dist}
+Release: 0.56.%{snapdate}git%{shortcommit}%{?dist}
 Summary: Move the speakers to speakerguardd v2 with this Mac's own tuning
 # The vendored installer collector (asahi_firmware) and the AEA range port
 # (from macos-firmware-extract) are MIT as well.
@@ -16,7 +16,7 @@ BuildArch: noarch
 BuildRequires: make systemd-rpm-macros python3 python3-cryptography lzfse-libs
 Requires: python3 python3-cryptography lzfse-libs util-linux alsa-utils systemd
 # The switch needs speakerguardd v2, the only speaker stack.
-Requires: speakerguardd-v2
+Requires: speakerguardd-v2 >= 1.0.0~alpha.2-0.90
 %{?systemd_requires}
 
 %description
@@ -69,6 +69,17 @@ systemctl --no-reload --preset-mode=enable-only preset aurora-speaker-upgrade.se
 %{_presetdir}/50-aurora-speaker-upgrade.preset
 
 %changelog
+* Mon Dec 21 2026 Ryan Murray <ryan@aurorasilicon.org> - 0.1-0.56.20261221git8fda6b077471
+- Let the switch to v2 pass on Macs without a sense node and on a second try,
+  and report success only once v2 has the speakers (speakerguardd#463).
+- Stop speakerguardd-k114.service before the switch (speakerguardd#461).
+- Require the speakerguardd-v2 that has verify --before-start.
+
+* Mon Dec 21 2026 Ryan Murray <ryan@aurorasilicon.org> - 0.1-0.55.20261221gitbc6e92f3bdb4
+- Match the v2 daemon snapshot. Restore the previous tuning when publishing a
+  new one fails, and report retryable download failures from --check
+  (speakerguardd#447, #449, #456).
+
 * Sun Dec 20 2026 Ryan Murray <ryan@aurorasilicon.org> - 0.1-0.54.20261220git6fd616d16ca2
 - Match the v2 daemon snapshot (no seat user at first boot is deferred, not failed).
 

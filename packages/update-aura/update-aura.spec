@@ -1,6 +1,6 @@
 Name: update-aura
 Version: 20261124
-Release: 27%{?dist}.aurora
+Release: 31%{?dist}.aurora
 Summary: Transactional Aurora Stage 2 updates with retained-kernel DTB checks
 License: MIT
 URL: https://github.com/aurora-silicon/fedora-aurora
@@ -30,6 +30,9 @@ BuildRequires: python3 dtc coreutils systemd-rpm-macros
 Requires: bash coreutils dtc gzip python3 util-linux
 Requires: aura uboot-aurora grubby
 Requires: aurora-stub-tools >= 0.1.0
+# The Stage 2 SEP guard needs aurora-sep-identity-mirror (aurora-sep 1-39):
+# older aurora-sep leaves an explicit-identity install unable to arm Stage 2.
+Conflicts: aurora-sep < 1-39
 Requires(pre): rpm
 
 %description
@@ -246,6 +249,29 @@ AURORA_RPM_TRANSACTION_PID=$PPID %{_sbindir}/update-aura --transaction-begin || 
 %config(noreplace) %{_sysconfdir}/profile.d/aurora-upgrade-offer.sh
 
 %changelog
+* Mon Dec 21 2026 Ryan Murray <ryan@aurorasilicon.org> - 20261124-31
+- kernel-install-repair: take a kernel's name from its vmlinuz path instead of
+  the package version, so it also finds the kernel that is built once for
+  every distribution (uname -r 7.4.0-aurora1).
+
+* Mon Dec 21 2026 Ryan Murray <ryan@aurorasilicon.org> - 20261124-30
+- Keep the live Stage 2 when the installed U-Boot is older than the installed
+  aura needs (aura 1.0.0b23: e03891d1), and say which package to upgrade.
+
+* Mon Dec 21 2026 Ryan Murray <ryan@aurorasilicon.org> - 20261124-29
+- Refuse to arm or write a Stage 2 when the running kernel command line pins
+  apple_sep.os_uuid_hi/lo but no SEP diag/os_identity exists (older kernel or
+  SEP driver not loaded): the identity mirror cannot be verified and a Stage 2
+  that answers the enclave with another OS identity strands Touch ID.
+- Conflict with aurora-sep < 1-39, which has no aurora-sep-identity-mirror, so
+  the update brings the newer aurora-sep in.
+- update-aura --retry rechecks the SEP identity mirror before it rearms a
+  spent trial: the mirror or the live pin may have changed since arming.
+
+* Mon Dec 21 2026 Ryan Murray <ryan@aurorasilicon.org> - 20261124-28
+- Check unmatched rescue kernels by DT ABI generation when the original
+  kernel has been removed. Keep rejecting incompatible generations.
+
 * Fri Dec 18 2026 Ryan Murray <ryan@aurorasilicon.org> - 20261124-27
 - Guard Stage 2 arming and direct updates against a missing, stale, or
   saved-only SEP OS identity mirror on the Stage 1 ESP, verifying by read-back

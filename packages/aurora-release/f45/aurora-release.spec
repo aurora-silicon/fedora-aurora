@@ -1,6 +1,6 @@
 Name: aurora-release
 Version: 45
-Release: 9%{?dist}
+Release: 11%{?dist}
 Summary: Aurora Fedora Remix release identity
 License: MIT
 URL: https://github.com/aurora-silicon/fedora-aurora
@@ -17,6 +17,10 @@ Provides: fedora-release-identity-kde = 45
 Provides: fedora-release-workstation = 45
 Provides: fedora-release-kde = 45
 Conflicts: fedora-release-common fedora-release-identity-basic fedora-release-identity-workstation fedora-release-identity-kde
+# Fedora Asahi Remix's identity packages provide fedora-asahi-remix-release-identity
+# and own /usr/lib/os-release; without this the swap from Fedora Asahi Remix
+# fails in rpm with a file conflict instead of replacing them.
+Conflicts: fedora-asahi-remix-release-identity
 Requires: fedora-repos(45) fedora-gpg-keys
 # The Aurora repository, its key and the dnf vendor policies.
 Requires: aurora-repos
@@ -33,6 +37,7 @@ Source108: 80-aurora-image.preset
 Source109: drkonqi-ordering.conf
 Source110: nm-dispatcher-persist.conf
 Source111: plasma-setup-xdg-autostart.conf
+Source114: firewalld-desktop-defaults
 
 %description
 Aurora Fedora Remix release identity.
@@ -78,6 +83,14 @@ for unit in drkonqi-coredump-cleanup.timer drkonqi-sentry-postman.path; do
 done
 install -Dm644 %{SOURCE110} %{buildroot}%{_unitdir}/NetworkManager-dispatcher.service.d/50-aurora-persist.conf
 install -Dm644 %{SOURCE111} %{buildroot}%{_tmpfilesdir}/plasma-setup-xdg-autostart.conf
+install -Dm755 %{SOURCE114} %{buildroot}%{_libexecdir}/aurora-release/firewalld-desktop-defaults
+
+# Fedora's firewalld picks the desktop configuration (FedoraWorkstation zone,
+# desktop polkit policy) from VARIANT_ID, which Aurora's identity does not
+# match; make the same choice for graphical systems. Runs on every update so
+# installed systems get it too; a local firewalld.conf is left alone.
+%posttrans
+%{_libexecdir}/aurora-release/firewalld-desktop-defaults || :
 
 
 %files
@@ -92,6 +105,8 @@ install -Dm644 %{SOURCE111} %{buildroot}%{_tmpfilesdir}/plasma-setup-xdg-autosta
 /etc/redhat-release
 /etc/system-release
 /etc/system-release-cpe
+%dir %{_libexecdir}/aurora-release
+%{_libexecdir}/aurora-release/firewalld-desktop-defaults
 
 %files -n aurora-system-fixes
 %dir %{_unitdir}/malcontent-*.service.d
@@ -103,6 +118,18 @@ install -Dm644 %{SOURCE111} %{buildroot}%{_tmpfilesdir}/plasma-setup-xdg-autosta
 %{_tmpfilesdir}/plasma-setup-xdg-autostart.conf
 
 %changelog
+* Mon Dec 21 2026 Ryan Murray <ryan@aurorasilicon.org> - 45-11
+- Give graphical systems Fedora's desktop firewalld defaults (FedoraWorkstation
+  zone, desktop polkit policy). firewalld chose them from VARIANT_ID, which is
+  aurora here, so Aurora desktops got the public zone and AirPlay speakers
+  could not reach the sender's timing port and never played. A local
+  firewalld.conf is kept; minimal systems keep the standard configuration.
+
+* Mon Dec 21 2026 Ryan Murray <ryan@aurorasilicon.org> - 45-10
+- Conflict with Fedora Asahi Remix's release identity packages, which own
+  /usr/lib/os-release; upgrading Fedora Asahi Remix to Aurora failed in rpm
+  with a file conflict on it.
+
 * Wed Nov 11 2026 Ryan Murray <ryan@aurorasilicon.org> - 45-9
 - Carry the Fedora 44 fixes from 44-9 and 44-10, which Fedora 45 still
   needs (same Plasma 6.8.2, plasma-setup 6.8.2, and NetworkManager 1.58

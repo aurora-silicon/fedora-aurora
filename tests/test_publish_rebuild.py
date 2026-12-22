@@ -1,4 +1,4 @@
-"""Exercise Testing recovery and the Fedora 45 follower without dispatching builds."""
+"""Exercise Testing recovery without dispatching builds."""
 import json
 import os
 import subprocess
@@ -11,7 +11,6 @@ ROOT = Path(__file__).resolve().parents[1]
 RPMS = (ROOT / '.github/workflows/rpms.yml').read_text()
 PUBLISH = (ROOT / '.github/workflows/publish.yml').read_text()
 REQUEST = PUBLISH.split('\n  request-builds:\n', 1)[1].split('\n  sign:\n', 1)[0]
-FOLLOW = (ROOT / '.github/workflows/publish-fedora45.yml').read_text()
 
 
 class PublishRebuildTests(unittest.TestCase):
@@ -34,12 +33,8 @@ fi
                        GITHUB_WORKSPACE=str(ROOT), GITHUB_REPOSITORY='test/repo',
                        GITHUB_STEP_SUMMARY=str(root / 'summary'), API_RESULT=api_result, **inputs)
             subprocess.run(['bash', '-c', step], cwd=root, env=env, check=True, capture_output=True)
-            if job == FOLLOW:
-                self.assertEqual((root / 'endpoint').read_text().strip(),
-                                 'repos/test/repo/actions/runs/123/attempts/2/jobs?per_page=100')
-            else:
-                self.assertEqual((root / 'endpoint').read_text().strip(),
-                                 'repos/test/repo/actions/workflows/rpms.yml/runs?branch=main&event=workflow_dispatch&per_page=100')
+            self.assertEqual((root / 'endpoint').read_text().strip(),
+                             'repos/test/repo/actions/workflows/rpms.yml/runs?branch=main&event=workflow_dispatch&per_page=100')
             dispatch = root / 'dispatch'
             return dispatch.read_text().splitlines() if dispatch.exists() else []
 
@@ -51,6 +46,25 @@ fi
                 self.assertEqual(args, [
                     'workflow', 'run', 'rpms.yml', '--repo', 'test/repo', '--ref', 'main',
                     '-f', 'packages=aurora-camera-denoise mesa-aurora', '-f', f'releases={release}', '-f', 'recovery=true'])
+
+    def test_provenance_records_only_the_current_backlog(self):
+        step = PUBLISH.split('      - name: Record provenance', 1)[1]
+        program = textwrap.dedent(step.split("python3 - <<'PY'\n", 1)[1].split('\n          PY', 1)[0])
+        for pending in ('', 'aura mesa-aurora'):
+            with self.subTest(pending=pending), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                (root / 'site').mkdir()
+                env = dict(os.environ, GITHUB_SHA='a' * 40, BASE_RELEASE='testing-1', DEFERRED=pending)
+                subprocess.run(['python3', '-c', program], cwd=root, env=env, check=True)
+                data = json.loads((root / 'site/builds.json').read_text())
+                self.assertEqual(data.get('deferred', []), pending.split())
+                self.assertEqual('deferred' in data, bool(pending))
+
+    def test_recovery_includes_both_deferred_and_missing_sources(self):
+        self.assertIn("needs.plan.outputs.rebuild != ''", REQUEST)
+        args = self.dispatch(REQUEST, '{"workflow_runs":[]}', FEDORA_RELEASE='45',
+                             REBUILD='mesa-aurora aura', MISSING='aura kernel-aurora')
+        self.assertIn('packages=aura kernel-aurora mesa-aurora', args)
 
     def recover(self, *runs):
         return self.dispatch(REQUEST, json.dumps({'workflow_runs': runs}), FEDORA_RELEASE='45', REBUILD='aura')
@@ -86,16 +100,18 @@ fi
                       "github.event.workflow_run.conclusion == 'success'", collect.split('runs-on:', 1)[0])
         self.assertIn("needs.plan.outputs.dry-run != 'true'", REQUEST)
 
-    def test_follower_requires_a_successful_plan_and_work_in_the_triggering_attempt(self):
-        self.assertIn("github.event.workflow_run.event != 'workflow_dispatch'", FOLLOW)
-        for status in ('skipped\t0', 'failure\t0', 'cancelled\t0', '\t0', 'success\t0', 'skipped\t1'):
-            with self.subTest(status=status):
-                self.assertEqual(self.dispatch(FOLLOW, status, RUN_ID='123', ATTEMPT='2'), [])
-        for status in ('success\t1', 'success\t2'):
-            with self.subTest(status=status):
-                self.assertEqual(self.dispatch(FOLLOW, status, RUN_ID='123', ATTEMPT='2'), [
-                    'workflow', 'run', 'publish.yml', '--repo', 'test/repo', '--ref', 'main',
-                    '-f', 'fedora-release=45'])
+    def test_automatic_runs_publish_fedora_45(self):
+        self.assertIn("FEDORA_RELEASE: ${{ inputs.fedora-release || '45' }}", PUBLISH)
+        self.assertIn("options: ['45', '44']\n        default: '45'", PUBLISH)
+        self.assertNotIn("|| '44'", PUBLISH)
+        # Fedora 44 is frozen: only by hand, with the run and base of the one fix.
+        self.assertIn("[[ -n $BUILD_RUN && ( $FEDORA_RELEASE != 44 || -n $BASE_RELEASE ) ]]", PUBLISH)
+        self.assertIn('elif [[ $FEDORA_RELEASE == 44 ]]; then', PUBLISH)
+        # It keeps every other package of the base and never starts builds of them.
+        self.assertIn('[[ $FEDORA_RELEASE != 44 ]] || options+=(--keep-base)', PUBLISH)
+        self.assertIn("needs.plan.outputs.dry-run != 'true' && inputs.fedora-release != '44' &&", PUBLISH)
+        # Nothing may still wait for a Fedora 44 run to start the Fedora 45 one.
+        self.assertFalse((ROOT / '.github/workflows/publish-fedora45.yml').exists())
 
 
 if __name__ == '__main__':

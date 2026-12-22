@@ -1,9 +1,14 @@
-%global commit ff856dd1b10b1cb9e487f07a34c029a606217626
+%global commit ede6b1ff5d1eeb4d61f5219af67cbf8d30f9dca9
 %global mesa_libclc_version 22.1.8.3
 %global debug_package %{nil}
+# Like Fedora's own mesa.spec: upstream Mesa does not support LTO. Under
+# Fedora's default -flto=auto -ffat-lto-objects each of Mesa's ~370 test
+# executables ran a full LTO link, which took ~77 of the ~128 build minutes
+# on an 8-vCPU arm64 runner.
+%global _lto_cflags %{nil}
 Name: mesa-aurora
 Version: 27.0.0
-Release: 11%{?dist}.aurora
+Release: 17%{?dist}.aurora
 Summary: Aurora OpenGL, Vulkan and VA-API drivers for Apple Silicon and PCIe eGPUs
 License: MIT
 URL: https://github.com/aurora-silicon/mesa
@@ -163,6 +168,12 @@ sed "s|^libexecdir=.*|libexecdir=$PWD/mesa-libclc|" "%{SOURCE9}" > mesa-libclc/m
 install -pm644 "%{SOURCE10}" LICENSE.mesa-libclc
 
 %build
+# CI passes CCACHE_DIR; Fedora's ccache masquerade directory then wraps gcc,
+# g++ and the gcc that rustc links with, keeping CC/CXX single words.
+if [ -n "${CCACHE_DIR:-}" ] && [ -d %{_libdir}/ccache ]; then
+  export PATH="%{_libdir}/ccache:$PATH"
+  ccache --zero-stats
+fi
 # Release archives have no .git directory; stamp both Meson builds explicitly.
 export MESA_GIT_SHA1_OVERRIDE=%{commit}
 # Mesa moves the AGX sources from src/asahi to src/aurora and prefers the
@@ -193,6 +204,9 @@ printf "[binaries]\nmesa_clc = '%s'\nvtn_bindgen2 = '%s'\nasahi_clc = '%s'\n" \
   "$PWD/tools/src/compiler/clc/mesa_clc" "$PWD/tools/src/compiler/spirv/vtn_bindgen2" "$PWD/tools/$asahi_clc" > tools.ini
 meson setup build "${options[@]}" --native-file tools.ini -Dgallium-rusticl=false -Dllvm=disabled -Ddraw-use-llvm=false -Dspirv-tools=disabled -Dmesa-clc=system -Dprecomp-compiler=system -Dbuild-tests=true
 ninja -C build %{?_smp_mflags}
+if [ -n "${CCACHE_DIR:-}" ] && [ -d %{_libdir}/ccache ]; then
+  ccache --show-stats
+fi
 
 %check
 # RPM phases use separate shells. meson test rebuilds the always-stale Git
@@ -258,6 +272,28 @@ strings "$vulkan_driver" | grep -F "Mesa " | grep -F "(git-$(echo %{commit} | cu
 %{_libdir}/libRusticlOpenCL.so
 
 %changelog
+* Tue Dec 22 2026 Ryan Murray <ryan@aurorasilicon.org> - 27.0.0-17
+- Pin Mesa at ede6b1ff5d1e. 3D games: cut-out textures such as leaves
+  and fences no longer show wrong colours in the gaps.
+
+* Tue Dec 22 2026 Ryan Murray <ryan@aurorasilicon.org> - 27.0.0-16
+- Rebuild in step with mesa-aurora-fex-guest (x86 expat fix).
+
+* Mon Dec 21 2026 Aurora Silicon <hey@djdev.me> - 27.0.0-15
+- Track aurora-wip at 5670561c7f70: Borealis now reports Apple vendor ID 0x106b instead of 0x10005 (mesa#3276; triggers one-time Vulkan pipeline cache rebuild; MESA_VK_DEVICE_SELECT=10005: stops matching); includes mesa#3396 (32-bit VkDeviceMemory size_t truncation fix), mesa#3378/#3385 (Gen1 RT ray flags & compact SCS), mesa#3358/#3377/#3379/#3383/#3384/#3386-#3392, plus mesa#3240, mesa#3287, mesa#3330, mesa#3339, mesa#3343, mesa#3348, mesa#3356, mesa#3361, mesa#3363, mesa#3368-#3371, mesa#3373-#3375, mesa#3380.
+
+* Mon Dec 21 2026 Ryan Murray <81541646+RyanTheTide@users.noreply.github.com> - 27.0.0-14
+- Move in lockstep with aurora-flatpak-gl; same Mesa source.
+
+* Mon Dec 21 2026 Aurora Silicon <hey@djdev.me> - 27.0.0-13
+- Track aurora-wip at 6ef90e980423 for FS2CS scratch spills, direct
+  barycentrics and G18G texture staging fixes.
+
+* Mon Dec 21 2026 Ryan Murray <ryan@aurorasilicon.org> - 27.0.0-12
+- Build without LTO, as Fedora's mesa.spec does; LTO-linking every unit
+  test made the arm64 build take over two hours.
+- Use ccache in the build phase when the builder provides CCACHE_DIR.
+
 * Sun Dec 20 2026 Ryan Murray <ryan@aurorasilicon.org> - 27.0.0-11
 - Track aurora-wip at ff856dd1b10b: HDR WSI: separate Wayland alpha/opaque
   modifiers and direct-display HDR alpha fallbacks (mesa#3207), plus the AGX3,

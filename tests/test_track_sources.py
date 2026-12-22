@@ -72,7 +72,7 @@ class FedoraSpecTests(unittest.TestCase):
         text = self.spec('aura')
         self.assertIn(f'%global commit {NEW}\n', text)
         self.assertIn(f'%global stage1_commit {stage1}\n', text)
-        self.assertIn(f'%autosetup -n aura-{NEW}\n', text)
+        self.assertIn(f'%autosetup -p1 -n aura-{NEW}\n', text)
         self.assertEqual(int(module.tl.spec_field(text, 'Release').split('%')[0]), before + 1)
         self.assertIn(f'%changelog\n* Fri Oct 23 2026 Aurora Silicon <hey@djdev.me> - {version}-{before + 1}\n'
                       f'- Track aurora-silicon/x main at {NEW[:7]}.\n', text)
@@ -164,6 +164,12 @@ class FedoraSpecTests(unittest.TestCase):
         self.assertNotIn('# Tagged release.', text)
         self.assertIn('Name: aura\n', text)
         self.assertIn('%{?release_tag:AURA_VERSION_TAG=%{release_tag}}', text)
+
+    def test_aura_is_updated_by_hand_only_while_it_is_patched(self):
+        # Moving the pin drops release_tag, and a patched Stage 2 needs one.
+        entry = module.tl.load_tracking(ROOT)['sources']['aura']
+        patched = re.search(r'^Patch\d+:', self.spec('aura'), re.M)
+        self.assertEqual('manual_update_reason' in entry, patched is not None)
 
     def test_changelog_history_is_never_rewritten(self):
         spec = self.root / 'packages/aura/aura.spec'

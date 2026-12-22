@@ -1,6 +1,6 @@
 Name: aurora-release
 Version: 44
-Release:        12%{?dist}
+Release:        15%{?dist}
 Summary: Aurora Fedora Remix release identity
 License: MIT
 URL: https://github.com/aurora-silicon/fedora-aurora
@@ -17,6 +17,10 @@ Provides: fedora-release-identity-kde = 44
 Provides: fedora-release-workstation = 44
 Provides: fedora-release-kde = 44
 Conflicts: fedora-release-common fedora-release-identity-basic fedora-release-identity-workstation fedora-release-identity-kde
+# Fedora Asahi Remix's identity packages provide fedora-asahi-remix-release-identity
+# and own /usr/lib/os-release; without this the swap from Fedora Asahi Remix
+# fails in rpm with a file conflict instead of replacing them.
+Conflicts: fedora-asahi-remix-release-identity
 Requires: fedora-repos(44) fedora-gpg-keys
 # The Aurora repository, its key and the dnf vendor policies.
 Requires: aurora-repos
@@ -35,6 +39,10 @@ Source110: nm-dispatcher-persist.conf
 Source111: plasma-setup-xdg-autostart.conf
 Source112: rsyslog-ordering.conf
 Source113: binfmt-eager-mount.conf
+Source114: firewalld-desktop-defaults
+Source115: fedora45-notice
+Source116: aurora-fedora45-notice.sh
+Source117: aurora-fedora45-notice.desktop
 
 %description
 Aurora Fedora Remix release identity.
@@ -82,6 +90,18 @@ install -Dm644 %{SOURCE110} %{buildroot}%{_unitdir}/NetworkManager-dispatcher.se
 install -Dm644 %{SOURCE111} %{buildroot}%{_tmpfilesdir}/plasma-setup-xdg-autostart.conf
 install -Dm644 %{SOURCE112} %{buildroot}%{_unitdir}/rsyslog.service.d/50-aurora-ordering.conf
 install -Dm644 %{SOURCE113} %{buildroot}%{_unitdir}/systemd-binfmt.service.d/50-aurora-eager-mount.conf
+install -Dm755 %{SOURCE114} %{buildroot}%{_libexecdir}/aurora-release/firewalld-desktop-defaults
+# Fedora 44 only: this is its last release, and the notice points to 45.
+install -Dm755 %{SOURCE115} %{buildroot}%{_libexecdir}/aurora-release/fedora45-notice
+install -Dm644 %{SOURCE116} %{buildroot}%{_sysconfdir}/profile.d/aurora-fedora45-notice.sh
+install -Dm644 %{SOURCE117} %{buildroot}%{_sysconfdir}/xdg/autostart/aurora-fedora45-notice.desktop
+
+# Fedora's firewalld picks the desktop configuration (FedoraWorkstation zone,
+# desktop polkit policy) from VARIANT_ID, which Aurora's identity does not
+# match; make the same choice for graphical systems. Runs on every update so
+# installed systems get it too; a local firewalld.conf is left alone.
+%posttrans
+%{_libexecdir}/aurora-release/firewalld-desktop-defaults || :
 
 
 %files
@@ -96,6 +116,11 @@ install -Dm644 %{SOURCE113} %{buildroot}%{_unitdir}/systemd-binfmt.service.d/50-
 /etc/redhat-release
 /etc/system-release
 /etc/system-release-cpe
+%dir %{_libexecdir}/aurora-release
+%{_libexecdir}/aurora-release/firewalld-desktop-defaults
+%{_libexecdir}/aurora-release/fedora45-notice
+%{_sysconfdir}/profile.d/aurora-fedora45-notice.sh
+%{_sysconfdir}/xdg/autostart/aurora-fedora45-notice.desktop
 
 %files -n aurora-system-fixes
 %dir %{_unitdir}/malcontent-*.service.d
@@ -111,6 +136,23 @@ install -Dm644 %{SOURCE113} %{buildroot}%{_unitdir}/systemd-binfmt.service.d/50-
 %{_unitdir}/systemd-binfmt.service.d/50-aurora-eager-mount.conf
 
 %changelog
+* Mon Dec 21 2026 Ryan Murray <ryan@aurorasilicon.org> - 44-15
+- Tell each user once, on the desktop or in a terminal, that Aurora has
+  stopped updating Fedora 44 and how to upgrade to Fedora 45. This is the
+  last Fedora 44 update; the package for Fedora 45 does not carry the notice.
+
+* Mon Dec 21 2026 Ryan Murray <ryan@aurorasilicon.org> - 44-14
+- Give graphical systems Fedora's desktop firewalld defaults (FedoraWorkstation
+  zone, desktop polkit policy). firewalld chose them from VARIANT_ID, which is
+  aurora here, so Aurora desktops got the public zone and AirPlay speakers
+  could not reach the sender's timing port and never played. A local
+  firewalld.conf is kept; minimal systems keep the standard configuration.
+
+* Mon Dec 21 2026 Ryan Murray <ryan@aurorasilicon.org> - 44-13
+- Conflict with Fedora Asahi Remix's release identity packages, which own
+  /usr/lib/os-release; upgrading Fedora Asahi Remix to Aurora failed in rpm
+  with a file conflict on it.
+
 * Tue Dec 15 2026 DjDeveloperr <hey@djdev.me> - 44-12
 - Mount binfmt_misc eagerly to avoid a ~1 s systemd-binfmt stall on sysinit.target.
 

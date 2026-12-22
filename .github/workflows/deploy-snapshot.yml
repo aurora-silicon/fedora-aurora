@@ -3,17 +3,17 @@ on:
   workflow_dispatch:
     inputs:
       fedora-release:
-        description: Fedora release (45 supports testing and Edge)
+        description: Fedora release (44 is frozen; select it only to serve one of its existing snapshots again)
         type: choice
-        options: ['44', '45']
-        default: '44'
+        options: ['45', '44']
+        default: '45'
       channel:
         description: Update channel to change (edge serves only the snapshot the adopted Edge train names)
         type: choice
         options: [testing, stable, edge]
         default: testing
       release-tag:
-        description: Immutable signed snapshot for the selected Fedora release. For 44 stable, empty promotes testing
+        description: Immutable signed snapshot for the selected Fedora release. For stable, empty promotes testing
         default: ''
       allow-downgrade:
         description: Allow a package version to go backwards (rollback); requires stable-promotion approval
@@ -25,9 +25,12 @@ on:
         default: false
   workflow_call:
     inputs:
+      limit-packages:
+        type: boolean
+        default: false
       fedora-release:
         type: string
-        default: '44'
+        default: '45'
       channel:
         type: string
         required: true
@@ -57,7 +60,7 @@ jobs:
     permissions: {}
     steps:
       - env:
-          FEDORA_RELEASE: ${{ inputs.fedora-release || '44' }}
+          FEDORA_RELEASE: ${{ inputs.fedora-release || '45' }}
           CHANNEL: ${{ inputs.channel }}
           TAG: ${{ inputs.release-tag }}
         run: echo "Approved $CHANNEL change to ${TAG:-the current testing snapshot}." >> "$GITHUB_STEP_SUMMARY"
@@ -79,15 +82,20 @@ jobs:
         name: Authenticate every channel's snapshot and assemble the site
         env:
           GH_TOKEN: ${{ github.token }}
-          FEDORA_RELEASE: ${{ inputs.fedora-release || '44' }}
+          FEDORA_RELEASE: ${{ inputs.fedora-release || '45' }}
           CHANNEL: ${{ inputs.channel }}
           RELEASE_TAG: ${{ inputs.release-tag }}
           ALLOW_DOWNGRADE: ${{ inputs.allow-downgrade }}
+          LIMIT_PACKAGES: ${{ inputs.limit-packages }}
+          PACKAGES: ${{ vars.AUTO_DEPLOY_TESTING_PACKAGES }}
           MIN_SOAK_HOURS: ${{ vars.STABLE_MIN_SOAK_HOURS || '0' }}
         run: |
           set -euo pipefail
           flags=()
           [[ $ALLOW_DOWNGRADE != true ]] || flags=(--allow-downgrade)
+          if [[ $LIMIT_PACKAGES == true ]]; then
+            flags+=(--auto-deploy-packages="$PACKAGES")
+          fi
           if [[ $CHANNEL == edge ]]; then
             # Every distribution's Edge feed moves with the adopted aurora-distributions train.
             gh api 'repos/aurora-silicon/aurora-distributions/contents/site/installer/edge-train.json?ref=main' \
@@ -166,7 +174,7 @@ jobs:
           name: channel-state
       - name: Record the channel change on the channels branch
         env:
-          FEDORA_RELEASE: ${{ inputs.fedora-release || '44' }}
+          FEDORA_RELEASE: ${{ inputs.fedora-release || '45' }}
           CHANNEL: ${{ inputs.channel }}
         run: python3 scripts/channel-site.py record --fedora-release "$FEDORA_RELEASE" --channel "$CHANNEL" --state channel-state.json
 
@@ -174,7 +182,7 @@ jobs:
     # Optional (AUTO_IMAGES=true): rebuild the three images from the feed
     # testing now serves. Payloads and catalog adoption remain separate steps.
     needs: [assemble, record]
-    if: always() && needs.record.result == 'success' && inputs.channel == 'testing' && (inputs.fedora-release == '44' || inputs.fedora-release == '') && vars.AUTO_IMAGES == 'true'
+    if: always() && needs.record.result == 'success' && inputs.channel == 'testing' && inputs.fedora-release == '45' && vars.AUTO_IMAGES == 'true'
     runs-on: ubuntu-24.04
     permissions:
       actions: write
@@ -182,7 +190,7 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.assemble.outputs.tag }}
-          FEDORA_RELEASE: ${{ inputs.fedora-release || '44' }}
+          FEDORA_RELEASE: ${{ inputs.fedora-release || '45' }}
         run: |
           for profile in fedora-minimal fedora-kde fedora-gnome; do
             gh workflow run images.yml --repo "$GITHUB_REPOSITORY" --ref main -f profile="$profile" -f fedora-release="$FEDORA_RELEASE"

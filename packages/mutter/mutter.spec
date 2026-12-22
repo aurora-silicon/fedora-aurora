@@ -18,8 +18,8 @@
 %global tarball_version %%(echo %{version} | tr '~' '.')
 
 Name:          mutter
-Version:       50.6
-Release:       14%{?dist}.aurora
+Version:       50.7
+Release:       2%{?dist}.aurora
 Summary:       Window and compositing manager based on Clutter
 
 # Automatically converted from old format: GPLv2+ - review is highly recommended.
@@ -254,12 +254,15 @@ Viewer for nested mutter instances.
 %{_libexecdir}/mutter-devkit
 
 %changelog
-* Mon Dec 21 2026 Ryan Murray <ryan@aurorasilicon.org> - 50.6-14.aurora
+* Tue Dec 22 2026 Ryan Murray <ryan@aurorasilicon.org> - 50.7-2.aurora
 - Stop a KMS device that fails to open from closing fd 0: initialize the
   impl device's sync_file to -1 at instance init. On Apple Silicon the
   render-only GPU fails to open as an atomic and a simple device at every
   start, and each failed instance closed fd 0 (gnome-shell logged
   "g_close(fd:0) failed with EBADF"). Adds a test.
+
+* Sat Dec 19 2026 Ryan Murray <ryan@aurorasilicon.org> - 50.7-1.aurora
+- Update to 50.7, keeping the deferred cursor reschedule patch.
 
 * Fri Dec 18 2026 Ryan Murray <ryan@aurorasilicon.org> - 50.6-13.aurora
 - Reschedule deferred hardware cursor updates when an in-flight page flip
