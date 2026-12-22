@@ -1857,6 +1857,191 @@ class TrialTests(unittest.TestCase):
         self.assertEqual(self.marker.read_bytes(), b'armed\nm1n1/boot-ctxr.bin.next\n')
         self.assertEqual(self.candidate.read_bytes(), payload)
 
+    def report_stage1(self, version=None):
+        """Report this Stage 1 version, or none as on a proxy boot."""
+        for name in ('aura,stage1-version', 'aurora,aura-stage1-version', 'asahi,m1n1-stage1-version'):
+            (self.root / 'proc/device-tree/chosen' / name).unlink(missing_ok=True)
+        if version:
+            self.put('/proc/device-tree/chosen/asahi,m1n1-stage1-version', version.encode() + b'\0')
+
+    def failed_trial(self):
+        """7.3 is live on boot.bin; the trial of 7.4 was spent and fell back. Returns both images."""
+        self.trial_setup()
+        self.sane()
+        self.select('7.3')
+        self.target.write_bytes(bootchain.Update(self.root, self.env).plan()[3])
+        self.kernel('7.4', 3)
+        self.select('7.4')
+        self.assertEqual(self.update_aura()[0], 0)
+        self.marker.write_bytes(b'spent\nm1n1/boot.bin.next\n')
+        return self.target.read_bytes(), self.candidate.read_bytes()
+
+    def retire_failed_trial(self):
+        self.select('7.3')
+        self.assertIn('spent trial for kernel 7.4 retired', self.update_aura()[1])
+
+    def withdraw_retry(self):
+        self.select('7.4')
+        self.assertEqual(self.update_aura('--retry')[0], 0)
+        self.select('7.3')
+        self.assertIn('withdrawn before it was booted', self.update_aura()[1])
+
+    def retire_then_withdraw_retry(self):
+        self.retire_failed_trial()
+        self.withdraw_retry()
+
+    def supersede_failed_trial(self):
+        self.kernel('7.5', 5)
+        self.select('7.5')
+        self.assertEqual(self.update_aura()[0], 0)
+        self.trial_boot()
+        self.assertEqual(self.update_aura('--commit')[0], 0)
+        self.ordinary_boot()
+
+    def test_direct_update_never_writes_a_candidate_whose_trial_did_not_commit(self):
+        # Every way to lose the marker of a failed trial, then a boot that writes Stage 2 directly.
+        for lose_marker in (self.retire_failed_trial, self.withdraw_retry, self.retire_then_withdraw_retry,
+                            self.supersede_failed_trial, lambda: self.marker.unlink()):
+            for stage1 in (None, '1.0.0b3'):
+                with self.subTest(route=getattr(lose_marker, '__name__', ''), stage1=stage1):
+                    patch.stopall()
+                    self.setUp()
+                    _, failed = self.failed_trial()
+                    lose_marker()
+                    self.assertFalse(self.marker.exists())
+                    live = self.target.read_bytes()
+                    self.assertNotEqual(live, failed)
+                    record = self.attempt(failed).read_bytes()
+
+                    self.select('7.4')
+                    self.report_stage1(stage1)
+                    before = {p: p.read_bytes() for p in (self.root / 'esp').rglob('*') if p.is_file()}
+                    for args in ([], [], ['--allow-downgrade']):
+                        status, out = self.update_aura(*args)
+                        self.assertEqual(status, 0)
+                        self.assertIn('already attempted without committing', out)
+                        self.assertIn('Stage 2 left unchanged', out)
+                    self.assertEqual(self.update_aura('--retry')[0], 1)
+                    self.assertEqual({p: p.read_bytes() for p in (self.root / 'esp').rglob('*') if p.is_file()},
+                                     before)
+                    self.assertEqual(self.attempt(failed).read_bytes(), record)
+
+                    # On a normal boot nothing arms it either, and --retry still does.
+                    self.report_stage1('1.0.0b4')
+                    self.assertIn('not rearming', self.update_aura()[1])
+                    self.assertFalse(self.marker.exists())
+                    self.assertEqual(self.update_aura('--retry')[0], 0)
+                    self.assertEqual(self.marker.read_bytes(), b'armed\nm1n1/boot.bin.next\n')
+                    self.assertEqual(self.candidate.read_bytes(), failed)
+                    self.assertEqual(self.target.read_bytes(), live)
+
+    def test_direct_update_still_writes_new_and_committed_candidates(self):
+        good, failed = self.failed_trial()
+        self.retire_failed_trial()
+        self.report_stage1()
+        # New inputs are a new candidate, also for the kernel of the failed trial.
+        self.select('7.4')
+        self.put('/usr/lib64/m1n1/m1n1.bin', b'AURA-2')
+        self.assertIn('Stage 2 verified', self.update_aura()[1])
+        new = self.target.read_bytes()
+        self.assertTrue(new.startswith(b'AURA-2'))
+        self.assertNotEqual(new, failed)
+        self.assertEqual(self.target.with_name('boot.bin.old').read_bytes(), good)
+        # The failed one stays out, and commits only through a trial.
+        self.put('/usr/lib64/m1n1/m1n1.bin', b'AURA')
+        self.assertIn('Stage 2 left unchanged', self.update_aura()[1])
+        self.assertEqual(self.target.read_bytes(), new)
+        self.report_stage1('1.0.0b4')
+        self.assertEqual(self.update_aura('--retry')[0], 0)
+        self.trial_boot()
+        self.assertEqual(self.update_aura('--commit')[0], 0)
+        self.assertEqual(self.target.read_bytes(), failed)
+        self.ordinary_boot()
+        # Once committed it may be written directly like any other image.
+        self.report_stage1()
+        self.select('7.3')
+        self.assertEqual(self.update_aura()[0], 0)
+        self.assertEqual(self.target.read_bytes(), good)
+        self.select('7.4')
+        self.assertEqual(self.update_aura()[0], 0)
+        self.assertEqual(self.target.read_bytes(), failed)
+
+    def test_direct_update_refuses_an_unproven_candidate_without_a_live_image(self):
+        _, failed = self.failed_trial()
+        self.retire_failed_trial()
+        self.select('7.4')
+        self.report_stage1()
+        self.target.unlink()
+        for record in (self.attempt(failed).read_bytes(), b'{}', b'[]', b'garbage'):
+            self.attempt(failed).write_bytes(record)
+            self.assertEqual(self.update_aura()[0], 1)
+            self.assertFalse(self.target.exists())
+
+    def test_ctxr_without_a_stage1_version_never_writes_a_retired_candidate(self):
+        self.retired_trial()
+        live = self.ctxr.read_bytes()
+        self.select('7.4')
+        self.report_stage1()
+        status, out = self.update_aura()
+        self.assertEqual(status, 1)
+        self.assertIn('needs a pin-capable trial loader', out)
+        self.assertEqual(self.ctxr.read_bytes(), live)
+
+    def test_withdrawing_a_retry_keeps_its_attempt_record(self):
+        _, failed = self.failed_trial()
+        for _ in range(2):
+            self.withdraw_retry()
+            self.assertEqual(json.loads(self.attempt(failed).read_text())['sha256'],
+                             hashlib.sha256(failed).hexdigest())
+            self.assertFalse(self.candidate.exists())
+            self.select('7.4')
+            self.assertIn('not rearming', self.update_aura()[1])
+            self.assertFalse(self.marker.exists())
+
+    def test_interrupted_retry_of_a_spent_trial_needs_another_retry(self):
+        live, failed = self.failed_trial()
+        for step in range(1, 3):  # After the marker is removed, and after the records are written.
+            calls = iter(range(1, 9))
+
+            def interrupt():
+                if next(calls) == step:
+                    raise OSError('power lost')
+
+            self.flush.side_effect = interrupt
+            self.assertEqual(self.update_aura('--retry')[0], 1)
+            self.flush.side_effect = None
+            self.assertFalse(self.marker.exists())
+            self.assertEqual(self.update_aura('--commit')[0], 0)
+            self.assertIn('not rearming', self.update_aura()[1])
+            self.assertFalse(self.marker.exists())
+            self.report_stage1()
+            self.assertIn('Stage 2 left unchanged', self.update_aura()[1])
+            self.assertEqual(self.target.read_bytes(), live)
+            self.report_stage1('1.0.0b4')
+            self.assertEqual(self.update_aura('--retry')[0], 0)
+            self.assertEqual(self.marker.read_bytes(), b'armed\nm1n1/boot.bin.next\n')
+            self.assertEqual(self.candidate.read_bytes(), failed)
+            self.assertEqual(list(self.target.parent.glob('*.failed-*')), [])
+            self.marker.write_bytes(b'spent\nm1n1/boot.bin.next\n')
+
+    def test_retry_stages_the_selected_kernel_when_the_spent_trial_is_for_another(self):
+        # 7.4 and 7.5 ship the same trees, so both compose the same Stage 2.
+        payload = self.spent_non_default_trial()
+        self.kernel('7.5', 2, board='j700')
+        self.select('7.5')
+        status, out = self.update_aura()
+        self.assertEqual(status, 0)
+        self.assertIn('(kernel 7.4); not rearming', out)
+        self.assertIn("run 'sudo update-aura --retry'", out)
+        self.assertEqual(self.marker.read_bytes(), b'spent\nm1n1/boot-ctxr.bin.next\n')
+        status, out = self.update_aura('--retry')
+        self.assertEqual(status, 0)
+        self.assertIn('rearmed for kernel 7.5', out)
+        self.assertEqual(self.marker.read_bytes(), b'armed\nm1n1/boot-ctxr.bin.next\n')
+        self.assertEqual(self.candidate.read_bytes(), payload)
+        self.assertEqual(json.loads(self.attempt(payload).read_text())['kernel'], '7.5')
+        self.assertEqual(list(self.ctxr.parent.glob('*.failed-*')), [])
+
     def test_ctxr_recheck_tree_before_arming(self):
         self.ctxr_setup()
 

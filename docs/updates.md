@@ -174,7 +174,10 @@ generation, and rearms `aura-try` for one more boot. When `update-aura` finds th
 is the Stage 2 of the selected kernel, it removes the marker, candidate and receipt of a spent trial and
 keeps the attempt record. `--retry` then composes the Stage 2 of the selected kernel again. If that
 candidate has an uncommitted attempt record, it is staged with every check of a first trial and armed for one
-more boot. Otherwise `--retry` refuses. Any change to the Stage 2 inputs (kernel
+more boot. Otherwise `--retry` refuses. A retried candidate keeps its attempt record even if its trial is
+withdrawn before it boots. A boot that reports no trial support, such as a proxy boot, writes Stage 2
+directly and without a fallback, so there the updater keeps the live Stage 2 if the selected one has an
+uncommitted attempt record. `--allow-downgrade` does not lift that. Any change to the Stage 2 inputs (kernel
 device trees, aura, U-Boot or `/etc/aura.conf` / `/etc/m1n1.conf`) is a new candidate with its own trial, including on
 the kernel already in use; the previous candidate and receipt are kept beside the target as
 `.failed-<sha256>` files. A commit marks its record `committed`, so reverting to that exact image
