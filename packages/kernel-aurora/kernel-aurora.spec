@@ -252,6 +252,24 @@ fi
   <version>-aurora<build>, the same on each of them.
 - Linux 7.4, from aurora-silicon/linux main at adf311a.
 
+* Tue Dec 22 2026 Aurora Silicon <hey@djdev.me> - 7.3.0-84.aurora
+- Pin linux at 94f58732cb79. MacBook Pro, Mac mini, Mac Studio and Mac
+  Pro with M2 Pro, M2 Max or M2 Ultra: Aurora starts again after an
+  install or update. MacBook Neo: the pointer shows on an external
+  monitor. MacBook Neo: the "Adjust for TV" setting no longer freezes an
+  external monitor. MacBook Pro with M4 Pro or M5 Pro: several quick
+  restarts no longer lead to Apple's "reinstall macOS" screen. MacBook
+  Pro with M5 Pro: the Mac can go back to sleep after Wi-Fi or Bluetooth
+  wakes it, instead of staying on with black screens. MacBook Neo: open
+  Wi-Fi networks without a password work.
+
+* Tue Dec 22 2026 Aurora Silicon <hey@djdev.me> - 7.3.0-83.aurora
+- Pin linux at 287804b7286c. MacBook Pro with M4 Pro or M5 Pro: several
+  quick restarts no longer lead to Apple's "reinstall macOS" screen.
+  MacBook Pro with M5 Pro: the Mac can go back to sleep after Wi-Fi or
+  Bluetooth wakes it, instead of staying on with black screens. MacBook
+  Neo: open Wi-Fi networks without a password work.
+
 * Tue Dec 22 2026 Aurora Silicon <hey@djdev.me> - 7.3.0-82.aurora
 - Pin linux at 9a11280f695c, the last tested 7.3 main (a8f87bd4b157)
   with SME hidden by default again. Electron apps older than version 45
