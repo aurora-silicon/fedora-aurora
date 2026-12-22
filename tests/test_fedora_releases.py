@@ -254,9 +254,10 @@ class ReleaseTests(unittest.TestCase):
                     elif name == 'kinfocenter':
                         self.assertGreater(evr.vercmp_evr(candidate, ('0', '6.8.4', '2.fc45')), 0)
 
-    def test_pipewire_and_gstreamer_outrank_fedora_updates(self):
+    def test_multimedia_recipes_outrank_fedora_updates(self):
         evr = module('check-published-evr')
         floors = (
+            ('ffmpeg', 44, ('0', '8.1.4', '1.fc44')),
             ('pipewire', 44, ('0', '1.6.12', '1.fc44')),
             ('pipewire', 45, ('0', '1.6.12', '1.fc45')),
             ('gstreamer1-plugins-base', 44, ('0', '1.28.10', '1.fc44')),
