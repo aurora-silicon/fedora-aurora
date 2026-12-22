@@ -1,6 +1,6 @@
 Name: update-aura
 Version: 20261124
-Release: 34%{?dist}.aurora
+Release: 35%{?dist}.aurora
 Summary: Transactional Aurora Stage 2 updates with retained-kernel DTB checks
 License: MIT
 URL: https://github.com/aurora-silicon/fedora-aurora
@@ -252,6 +252,11 @@ AURORA_RPM_TRANSACTION_PID=$PPID %{_sbindir}/update-aura --transaction-begin || 
 %config(noreplace) %{_sysconfdir}/profile.d/aurora-upgrade-offer.sh
 
 %changelog
+* Wed Dec 23 2026 Ryan Murray <81541646+RyanTheTide@users.noreply.github.com> - 20261124-35
+- Check each distinct device tree once per run, eight at a time. An update
+  checked every tree in up to four passes, one after the other, which took
+  14 of the 20 seconds an Omarchy Mac spends before its first login.
+
 * Tue Dec 22 2026 Ryan Murray <81541646+RyanTheTide@users.noreply.github.com> - 20261124-34
 - Sync the new boot.bin before its directory, so a power cut right after a Stage 2
   update leaves the old image or the new one.
