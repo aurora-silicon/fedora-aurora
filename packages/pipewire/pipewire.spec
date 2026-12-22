@@ -167,6 +167,12 @@ Patch1021:      1021-module-raop-back-off-from-a-receiver-that-refuses-th.patch
 # raop-sink: start the session also when the receiver answers before the stream
 # runs, or the stream restarts before TEARDOWN is answered. To be sent upstream.
 Patch1022:      1022-module-raop-sink-always-start-the-session-of-a-running-s.patch
+# raop-discover: resolve the name again when the link in use goes, not reload a
+# dead address (completes Patch1020). To be sent upstream.
+Patch1023:      1023-module-raop-discover-look-a-receiver-up-again-when-it.patch
+# raop-sink: a missed TEARDOWN answer, a receiver that hangs up, a wrong
+# password (completes Patch1021 and 1022). To be sent upstream.
+Patch1024:      1024-module-raop-sink-end-sessions-the-receiver-does-not-e.patch
 
 ## upstream patches
 
@@ -1028,6 +1034,10 @@ systemctl --no-reload preset --global pipewire.socket >/dev/null 2>&1 || :
 * Tue Dec 22 2026 Ryan Murray <ryan@aurorasilicon.org> - 1.6.12-1.aurora4
 - Start every AirPlay session: a receiver that answered early, or a quick
   restart, left the speaker silent until the sink was suspended (Patch1022)
+- Look an AirPlay speaker up again when its network link went away or came back
+  with another address (Patch1023)
+- Recover when a speaker misses the end of a session or hangs up, and back off
+  from a wrong password (Patch1024)
 
 * Mon Dec 21 2026 Ryan Murray <ryan@aurorasilicon.org> - 1.6.12-1.aurora3
 - Stamp AirPlay packets with the start time the session announced, not minutes
