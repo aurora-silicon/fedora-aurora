@@ -487,6 +487,19 @@ class SpecTests(unittest.TestCase):
         self.assertIn('%{_prefix}/lib/dracut/modules.d/91aurora-usb4/', core_files)
         config = (ROOT / 'packages' / 'kernel-aurora' / 'required-config').read_text()
         self.assertIn('CONFIG_USB4_APPLE_SOC=m', config.splitlines())
+    def test_kernel_mesa_floor_has_the_epoch_of_each_release(self):
+        # Fedora 45's Mesa has an epoch and Fedora 44's has none. Without it in
+        # the kernel's Conflicts, every Fedora 45 Mesa counts as newer.
+        kernel = (ROOT / 'packages/kernel-aurora/kernel-aurora.spec').read_text()
+        block = re.search(r'(?ms)^%if 0%\{\?fedora\} >= 45\n(Conflicts: mesa.*?)^%else\n(.*?)^%endif', kernel)
+        new, old = block.groups() if block else (kernel, kernel)
+        for floors, recipe in ((old, 'mesa-aurora.spec'), (new, 'f45/mesa-aurora.spec')):
+            mesa = (ROOT / 'packages/mesa-aurora' / recipe).read_text()
+            epoch = re.search(r'(?m)^Epoch: (\d+)$', mesa)
+            prefix = f'{epoch[1]}:' if epoch else ''
+            for package in ('dri', 'vulkan'):
+                with self.subTest(recipe=recipe, package=package):
+                    self.assertRegex(floors, rf'(?m)^Conflicts: mesa-aurora-{package}-drivers < {prefix}27\.0\.0-10$')
     def test_initramfs_coldplugs_the_display_first(self):
         # F45's initramfs pivots before udev reaches the display; a pre-trigger
         # hook queues it (and its suppliers) ahead of systemd-udev-trigger.
