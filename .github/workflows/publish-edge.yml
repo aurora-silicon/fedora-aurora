@@ -361,7 +361,7 @@ jobs:
             bash scripts/check-repository-closure candidate/complete-rpms
             # aurora-repos hides Fedora's build of every fork it lists: refuse a
             # set that lacks one of them.
-            python3 -I scripts/check-fork-excludes check packages/aurora-repos/aurora-forks.repo candidate/complete-rpms
+            python3 -I scripts/check-fork-excludes check packages/aurora-repos candidate/complete-rpms
           '
           sudo chown -R "$(id -u):$(id -g)" candidate
           tar --sort=name --owner=0 --group=0 --numeric-owner --mtime=@0 -cf candidate.tar -C candidate .

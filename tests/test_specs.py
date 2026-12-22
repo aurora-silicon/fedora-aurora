@@ -1363,31 +1363,37 @@ class SpecTests(unittest.TestCase):
         self.assertRegex(spec, r'(?m)^Source106: aurora-forks\.repo$')
         self.assertIn('install -Dm644 %{SOURCE106} %{buildroot}/usr/share/dnf5/repos.override.d/60-aurora-forks.repo', spec)
         self.assertIn('\n/usr/share/dnf5/repos.override.d/60-aurora-forks.repo\n', spec.split('%files', 1)[1])
-        text = (d / 'aurora-forks.repo').read_text()
-        override = configparser.ConfigParser(interpolation=None)
-        override.read_string(text)
-        self.assertEqual(override.sections(), ['fedora', 'updates*'])
-        lists = [override[s]['excludepkgs'].split() for s in override.sections()]
-        self.assertEqual(lists[0], lists[1])
-        names = lists[0]
-        self.assertEqual(names, sorted(set(names)))
-        self.assertFalse([n for n in names if set(n) & set('*?[],')])
-        for fork in ['NetworkManager', 'gnome-control-center', 'gnome-settings-daemon', 'libavcodec-free', 'abrt']:
-            self.assertIn(fork, names)
-        # Aurora's own packages and renamed forks never collide with Fedora's names.
-        self.assertFalse([n for n in names if n.startswith(('aurora-', 'kernel', 'mesa'))])
-        # The aurora repository itself is never excluded.
-        self.assertNotIn('[aurora', text)
-        # The file is what the generator writes from its own names.
-        script = ROOT / 'scripts' / 'check-fork-excludes'
-        with tempfile.TemporaryDirectory() as tmp:
-            listing = Path(tmp) / 'names'
-            listing.write_text('\n'.join(names) + '\n')
-            out = Path(tmp) / 'forks.repo'
-            subprocess.run([sys.executable, '-I', str(script), 'write', str(out), str(listing)], check=True)
-            self.assertEqual(out.read_text(), text)
+        listed = {}
+        for path in [d / 'aurora-forks.repo', d / 'f45' / 'aurora-forks.repo']:
+            text = path.read_text()
+            override = configparser.ConfigParser(interpolation=None)
+            override.read_string(text)
+            self.assertEqual(override.sections(), ['fedora', 'updates*'])
+            lists = [override[s]['excludepkgs'].split() for s in override.sections()]
+            self.assertEqual(lists[0], lists[1])
+            names = lists[0]
+            listed[path.parent.name] = set(names)
+            self.assertEqual(names, sorted(set(names)))
+            self.assertFalse([n for n in names if set(n) & set('*?[],')])
+            for fork in ['NetworkManager', 'gnome-control-center', 'gnome-settings-daemon', 'libavcodec-free', 'abrt']:
+                self.assertIn(fork, names)
+            # Aurora's own packages and renamed forks never collide with Fedora's names.
+            self.assertFalse([n for n in names if n.startswith(('aurora-', 'kernel', 'mesa'))])
+            # The aurora repository itself is never excluded.
+            self.assertNotIn('[aurora', text)
+            # The file is what the generator writes from its own names.
+            script = ROOT / 'scripts' / 'check-fork-excludes'
+            with tempfile.TemporaryDirectory() as tmp:
+                listing = Path(tmp) / 'names'
+                listing.write_text('\n'.join(names) + '\n')
+                out = Path(tmp) / 'forks.repo'
+                subprocess.run([sys.executable, '-I', str(script), 'write', str(out), str(listing)], check=True)
+                self.assertEqual(out.read_text(), text)
+        # The forks Aurora ships on Fedora 45 only are hidden there, and stay
+        # visible on Fedora 44, which has no Aurora build of them.
+        self.assertLessEqual({'plasma-desktop', 'sddm-breeze', 'liblsp-audio-pipewire'}, listed['f45'] - listed['aurora-repos'])
         for workflow in ['publish.yml', 'publish-edge.yml']:
-            self.assertIn('scripts/check-fork-excludes check packages/aurora-repos/aurora-forks.repo',
+            self.assertIn('scripts/check-fork-excludes check packages/aurora-repos ',
                           (ROOT / '.github' / 'workflows' / workflow).read_text())
         self.assertIn('bash /src/scripts/test-fork-excludes /src/packages/aurora-repos',
                       (ROOT / '.github' / 'workflows' / 'checks.yml').read_text())

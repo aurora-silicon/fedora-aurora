@@ -1,6 +1,6 @@
 Name: aurora-repos
 Version: 44
-Release: 11%{?dist}
+Release: 12%{?dist}
 Summary: Aurora Silicon package repository, signing key and dnf vendor policies
 License: MIT
 URL: https://github.com/aurora-silicon/fedora-aurora
@@ -54,6 +54,12 @@ install -Dm644 %{SOURCE106} %{buildroot}/usr/share/dnf5/repos.override.d/60-auro
 /usr/share/dnf5/repos.override.d/60-aurora-forks.repo
 
 %changelog
+* Tue Dec 22 2026 Ryan Murray <ryan@aurorasilicon.org> - 44-12
+- Give Fedora 45 its own list of hidden Fedora builds. The shared list held
+  only the forks both releases ship, so plasma-desktop, sddm-breeze and the
+  lsp-plugins audio libraries, which Aurora forks on Fedora 45 only, could
+  still be offered from Fedora in GNOME Software (#994).
+
 * Mon Dec 21 2026 Ryan Murray <ryan@aurorasilicon.org> - 44-11
 - Hide Fedora's builds of the packages Aurora forks (excludepkgs on the
   fedora and updates* repositories, in a dnf5 repository override). GNOME
