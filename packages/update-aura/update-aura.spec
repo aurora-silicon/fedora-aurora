@@ -256,7 +256,8 @@ AURORA_RPM_TRANSACTION_PID=$PPID %{_sbindir}/update-aura --transaction-begin || 
   Stage 2 already matches. update-aura --retry stages a retired candidate again
   once its kernel is selected; nothing rearms it automatically.
 - bootchain: never write a candidate whose trial did not commit directly over the
-  live Stage 2, and keep the attempt record of a retried trial that is withdrawn.
+  live Stage 2, and keep the attempt record of a withdrawn trial that was, or in a
+  receipt from before this version may have been, a retry.
 
 * Mon Dec 21 2026 Ryan Murray <ryan@aurorasilicon.org> - 20261124-31
 - kernel-install-repair: take a kernel's name from its vmlinuz path instead of

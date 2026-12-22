@@ -1998,6 +1998,54 @@ class TrialTests(unittest.TestCase):
             self.assertIn('not rearming', self.update_aura()[1])
             self.assertFalse(self.marker.exists())
 
+    def test_withdrawing_a_trial_armed_by_an_older_updater_keeps_its_attempt_record(self):
+        live, failed = self.failed_trial()
+        self.assertEqual(self.update_aura('--retry')[0], 0)
+        # update-aura 20261124-31 armed it: its receipts never say `retried`.
+        receipt, attempt = self.candidate.with_name('boot.bin.next.json'), self.attempt(failed)
+        details = json.loads(receipt.read_text())
+        details.pop('retried', None)
+        self.assertEqual(sorted(details), ['dtb_offset', 'generation', 'kernel', 'path', 'previous_sha256', 'sha256'])
+        record = (json.dumps(details, sort_keys=True) + '\n').encode()
+        receipt.write_bytes(record)
+        attempt.write_bytes(record)
+
+        # This version is installed before the restart, and withdraws the trial.
+        self.select('7.3')
+        self.assertIn('withdrawn before it was booted', self.update_aura()[1])
+        self.assertFalse(self.marker.exists())
+        self.assertTrue(attempt.exists())
+        self.assertEqual(attempt.read_bytes(), record)
+
+        # Neither a direct update nor an automatic trial gets the failed candidate.
+        self.select('7.4')
+        self.report_stage1()
+        status, out = self.update_aura()
+        self.assertEqual(status, 0)
+        self.assertIn('already attempted without committing', out)
+        self.assertEqual(self.target.read_bytes(), live)
+        self.report_stage1('1.0.0b4')
+        self.assertIn('not rearming', self.update_aura()[1])
+        self.assertFalse(self.marker.exists())
+        self.assertEqual(self.update_aura('--retry')[0], 0)
+        self.assertEqual(self.candidate.read_bytes(), failed)
+
+    def test_receipts_say_whether_the_trial_is_a_retry(self):
+        self.trial_setup()
+        self.sane()
+        receipt = self.candidate.with_name('boot.bin.next.json')
+        self.apply()
+        attempt = self.attempt(self.candidate.read_bytes())
+        self.assertIs(json.loads(receipt.read_text())['retried'], False)
+        self.assertEqual(receipt.read_bytes(), attempt.read_bytes())
+        for retire in (False, True):  # With the spent trial in place, and staged again without it.
+            self.marker.write_bytes(b'spent\nm1n1/boot.bin.next\n')
+            if retire:
+                self.marker.unlink()
+            self.assertEqual(self.update_aura('--retry')[0], 0)
+            self.assertIs(json.loads(receipt.read_text())['retried'], True)
+            self.assertEqual(receipt.read_bytes(), attempt.read_bytes())
+
     def test_interrupted_retry_of_a_spent_trial_needs_another_retry(self):
         live, failed = self.failed_trial()
         for step in range(1, 3):  # After the marker is removed, and after the records are written.

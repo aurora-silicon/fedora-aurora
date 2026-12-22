@@ -1884,7 +1884,8 @@ class Update:
 
         A retried candidate already had a boot that did not commit. Its
         record stays, or a later update could arm it automatically or write
-        it over the live image directly.
+        it over the live image directly. Receipts up to 20261124-31 do not
+        say whether the trial was a retry, so their records stay too.
         """
         _, candidate, receipt, marker, _ = paths
         # Removing the marker disarms it; an interruption after that only
@@ -1893,7 +1894,7 @@ class Update:
         sync_dir(marker.parent)
         self.flush_esp()
         attempt, recorded = self.attempt(details['sha256'])
-        if recorded == details and not details.get('retried'):
+        if recorded == details and details.get('retried') is False:
             attempt.unlink()
             sync_dir(attempt.parent)
         receipt.unlink(missing_ok=True)
@@ -2067,11 +2068,9 @@ class Update:
         self.verify_stage2(candidate.read_bytes(), offset)
         details = {'kernel': selected, 'path': relative, 'sha256': digest,
                    'previous_sha256': hashlib.sha256(target.read_bytes()).hexdigest(),
-                   'dtb_offset': offset, 'generation': self.selected_generation}
+                   'dtb_offset': offset, 'generation': self.selected_generation, 'retried': retry}
         if self.pin_target(target):
             details['backup_sha256'] = self.file_hash(self.backup_paths(target)[0])
-        if retry:
-            details['retried'] = True
         self.record_and_arm(paths, current, details, payload)
 
     def drop_marker(self, marker):
