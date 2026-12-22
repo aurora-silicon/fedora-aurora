@@ -1,0 +1,97 @@
+#!/bin/bash
+# Replaces the repository's signing key inside a disposable Fedora container,
+# in the order docs/updates.md gives, with throwaway keys and the real
+# aurora-repos package: updates keep working without a prompt, and the retired
+# key is refused afterwards. Without a retired key nothing changes.
+# usage: test-key-replacement <aurora-repos source dir>
+set -euo pipefail
+source=${1:?aurora-repos source directory required}
+if ! rpm -q rpm-build rpm-sign createrepo_c gnupg2 systemd > /dev/null; then
+  dnf install -y -q --setopt=timeout=15 --setopt=minrate=100000 rpm-build rpm-sign createrepo_c gnupg2 systemd > /dev/null
+  dnf upgrade -y -q --setopt=timeout=15 --setopt=minrate=100000 'libdnf5 >= 5.4.7' dnf5 > /dev/null
+fi
+top=/var/tmp/key-replacement
+export GNUPGHOME=$top/gnupg
+mkdir -p "$top"
+mkdir -m 0700 "$GNUPGHOME"
+feed=$top/feed
+fail() { echo "FAIL: $*" >&2; exit 1; }
+for name in old new; do
+  gpg --batch --pinentry-mode loopback --passphrase '' \
+    --quick-generate-key "$name probe <$name@example.org>" ed25519 sign 0 2> /dev/null
+  gpg --armor --export "$name@example.org" > "$top/$name.asc"
+done
+fingerprint() { gpg --with-colons --list-keys "$1@example.org" | awk -F: '/^fpr:/ { print tolower($10); exit }'; }
+old=$(fingerprint old) new=$(fingerprint new)
+
+build() { # spec name, source dir, version, signing key
+  rpmbuild -bb --quiet --define "_topdir $top/build" --define "_sourcedir $2" --define "_rpmdir $feed" \
+    --define "probe_version $3" "$2/$1.spec" > "$top/build.log" 2>&1 || fail "rpmbuild: $(cat "$top/build.log")"
+  find "$feed" -name "$1-*.rpm" -newer "$top/build.log.start" -exec \
+    rpmsign --addsign --define "_openpgp_sign_id $4" --define '_gpg_sign_cmd_extra_args --batch' {} + > /dev/null
+}
+# One published state: aurora-repos with these keys and retired list, and a
+# new version of a probe package, all signed by one key.
+publish() { # version signing-key retired-fingerprint key-file...
+  local version=$1 signer=$2 retired=$3 sources=$top/sources
+  shift 3
+  rm -rf "$feed" "$sources"
+  mkdir -p "$feed" "$sources"
+  touch -d '1 minute ago' "$top/build.log.start"
+  cp "$source"/* "$sources/"
+  cat "$@" > "$sources/RPM-GPG-KEY-aurora"
+  [[ -z $retired ]] || echo "$retired" > "$sources/retired-keys"
+  sed -i "s/^Release: .*/Release: 9$version/" "$sources/aurora-repos.spec"
+  printf '%s\n' 'Name: aurora-key-probe' 'Version: %{probe_version}' 'Release: 1' 'Summary: probe' 'License: MIT' \
+    'BuildArch: noarch' '%description' probe '%files' > "$sources/aurora-key-probe.spec"
+  build aurora-repos "$sources" "$version" "$signer"
+  build aurora-key-probe "$sources" "$version" "$signer"
+  createrepo_c -q "$feed"
+  gpg --batch --yes --local-user "$signer" --armor --detach-sign "$feed/repodata/repomd.xml"
+}
+use_feed() { sed -i "s|^baseurl=.*|baseurl=file://$feed|" /etc/yum.repos.d/aurora.repo; }
+update() { dnf5 upgrade --refresh -y --repo aurora < /dev/null > "$top/update.log" 2>&1; }
+expect() { # version
+  update || fail "update to $1: $(cat "$top/update.log")"
+  # -y answers a key prompt too; there must be none to answer.
+  ! grep -q 'Importing OpenPGP key' "$top/update.log" || fail "the update to $1 asks about a key: $(cat "$top/update.log")"
+  rpm -q "aurora-key-probe-$1-1" > /dev/null || fail "$(rpm -q aurora-key-probe) after the update to $1"
+}
+trusted() { grep -q "^$1 " <<< "$(rpmkeys --list)"; }
+boot() { # what aurora-retire-keys.service does at boot
+  [[ ! -s /usr/share/aurora-repos/retired-keys ]] || /usr/libexec/aurora-repos/aurora-retire-keys
+}
+
+rm -f /etc/yum.repos.d/* /usr/share/dnf5/repos.d/*
+publish 1 "$old" '' "$top/old.asc"
+rpm --import "$top/old.asc"
+rpm -U --nodeps --replacefiles --replacepkgs "$feed"/noarch/*.rpm
+use_feed
+[[ ! -s /usr/share/aurora-repos/retired-keys ]] || fail 'a key is retired by default'
+[[ $(readlink -f /usr/lib/systemd/system/multi-user.target.wants/aurora-retire-keys.service) == \
+  /usr/lib/systemd/system/aurora-retire-keys.service ]] || fail 'the unit does not run at boot'
+systemd-analyze verify /usr/lib/systemd/system/aurora-retire-keys.service || fail 'invalid unit'
+before=$(rpmkeys --list); /usr/libexec/aurora-repos/aurora-retire-keys
+[[ $(rpmkeys --list) == "$before" ]] || fail 'an empty list changed the trusted keys'
+
+publish 2 "$old" '' "$top/old.asc" "$top/new.asc"; expect 2; boot
+trusted "$old" || fail 'the signing key was removed'
+publish 3 "$new" '' "$top/new.asc" "$top/old.asc"; expect 3; boot
+trusted "$new" || fail 'the new key is not trusted'
+echo 'Replacement: updates continued through the switch without a prompt'
+
+publish 4 "$new" "$old" "$top/new.asc"; expect 4
+trusted "$old" || fail 'expected the old key to stay until the next boot'
+boot
+! trusted "$old" || fail 'the retired key is still in the rpm database'
+trusted "$new" || fail 'the current key was removed'
+boot
+publish 5 "$new" "$old" "$top/new.asc"; expect 5
+publish 6 "$old" "$old" "$top/new.asc"
+! dnf5 --refresh --repo aurora repoquery aurora-key-probe < /dev/null > /dev/null 2>&1 ||
+  fail 'metadata signed by the retired key was accepted'
+! update || fail 'an update signed by the retired key was installed'
+rpm -q aurora-key-probe-5-1 > /dev/null || fail 'a package signed by the retired key was installed'
+rpmkeys --checksig "$feed"/noarch/aurora-key-probe-6-1.noarch.rpm > /dev/null 2>&1 &&
+  fail 'rpm accepts a package signed by the retired key'
+echo 'Retirement: the old key is refused for metadata and packages, the new one still updates'

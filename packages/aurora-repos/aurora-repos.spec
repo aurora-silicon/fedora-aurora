@@ -1,6 +1,6 @@
 Name: aurora-repos
 Version: 44
-Release: 11%{?dist}
+Release: 12%{?dist}
 Summary: Aurora Silicon package repository, signing key and dnf vendor policies
 License: MIT
 URL: https://github.com/aurora-silicon/fedora-aurora
@@ -20,6 +20,9 @@ Source103: aurora-vendors-fedora-remix.conf
 Source104: aurora-vendors-unvendored.conf
 Source105: aurora-override.repo
 Source106: aurora-forks.repo
+Source107: retired-keys
+Source108: aurora-retire-keys
+Source109: aurora-retire-keys.service
 
 %description
 The Aurora Silicon repository definition and its signing key, together with
@@ -45,6 +48,12 @@ install -Dm644 %{SOURCE103} %{buildroot}/usr/share/dnf5/vendors.d/aurora-fedora-
 install -Dm644 %{SOURCE104} %{buildroot}/usr/share/dnf5/vendors.d/aurora-unvendored.conf
 install -Dm644 %{SOURCE105} %{buildroot}/usr/share/dnf5/repos.override.d/50-aurora.repo
 install -Dm644 %{SOURCE106} %{buildroot}/usr/share/dnf5/repos.override.d/60-aurora-forks.repo
+install -Dm644 %{SOURCE107} %{buildroot}/usr/share/aurora-repos/retired-keys
+install -Dm755 %{SOURCE108} %{buildroot}/usr/libexec/aurora-repos/aurora-retire-keys
+install -Dm644 %{SOURCE109} %{buildroot}/usr/lib/systemd/system/aurora-retire-keys.service
+# Always on; it does nothing while retired-keys is empty.
+install -d %{buildroot}/usr/lib/systemd/system/multi-user.target.wants
+ln -s ../aurora-retire-keys.service %{buildroot}/usr/lib/systemd/system/multi-user.target.wants/
 
 %files
 %config(noreplace) %{_sysconfdir}/yum.repos.d/aurora.repo
@@ -52,8 +61,16 @@ install -Dm644 %{SOURCE106} %{buildroot}/usr/share/dnf5/repos.override.d/60-auro
 /usr/share/dnf5/vendors.d/aurora*.conf
 /usr/share/dnf5/repos.override.d/50-aurora.repo
 /usr/share/dnf5/repos.override.d/60-aurora-forks.repo
+/usr/share/aurora-repos
+/usr/libexec/aurora-repos
+/usr/lib/systemd/system/aurora-retire-keys.service
+/usr/lib/systemd/system/multi-user.target.wants/aurora-retire-keys.service
 
 %changelog
+* Tue Dec 22 2026 Ryan Murray <81541646+RyanTheTide@users.noreply.github.com> - 44-12
+- Remove the signing keys listed in /usr/share/aurora-repos/retired-keys from
+  rpm and dnf at boot. The list is empty.
+
 * Mon Dec 21 2026 Ryan Murray <ryan@aurorasilicon.org> - 44-11
 - Hide Fedora's builds of the packages Aurora forks (excludepkgs on the
   fedora and updates* repositories, in a dnf5 repository override). GNOME

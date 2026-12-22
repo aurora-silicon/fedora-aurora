@@ -353,6 +353,31 @@ checked.
   `dnf clean all` and with a repo file that sets `repo_gpgcheck=0`, and that metadata signed by another
   key or not signed at all is refused.
 
+## Replacing the signing key
+
+dnf takes a new key only from an update the old one signed, so the new key ships first. `keys/` holds the key
+that signs; `packages/aurora-repos/RPM-GPG-KEY-aurora` holds every key installed systems trust, the signing one
+first. Each step is published for every served release and channel before the next one starts, and raises
+`aurora-repos`'s release.
+
+1. **Ship the new key.** Append its armored public half to `packages/aurora-repos/RPM-GPG-KEY-aurora`. `keys/`
+   and the `testing-signing` secrets stay as they are, so the old key signs. Images built now carry both keys.
+2. **Wait** until every installer channel offers such an image and installed systems have had months to update.
+3. **Switch.** Put the new key in `keys/RPM-GPG-KEY-aurora` and `keys/fingerprint.txt`, put it first in
+   `packages/aurora-repos/RPM-GPG-KEY-aurora`, and change the secrets. `assemble-repository.py` refuses a base
+   snapshot of another key, so the first snapshot after the switch has to be complete, with every package
+   signed by the new key.
+4. **Retire the old key**, once nothing it signed is served any more: remove it from
+   `packages/aurora-repos/RPM-GPG-KEY-aurora` and add its fingerprint, 40 lowercase hex digits, as a line of
+   `packages/aurora-repos/retired-keys`.
+
+Removing a key from the key file alone changes nothing on an installed system: rpm keeps every key it ever
+imported, and dnf keeps the metadata keys in its cache. `aurora-retire-keys.service` removes the listed ones
+from both at the next boot; the package itself cannot, because rpm's keyring is locked during a transaction.
+While the list is empty the service does not start. A user's own dnf cache (`dnf` without root) keeps the old
+key until it is cleaned; it installs nothing. `scripts/test-key-replacement` goes through these steps with
+throwaway keys.
+
 ## Workflows
 
 | Workflow | Trigger | Does |

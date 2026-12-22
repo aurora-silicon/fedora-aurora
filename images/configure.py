@@ -17,6 +17,7 @@ HERE = Path(__file__).resolve().parent
 # The image keeps aurora-repos's file, so a later aurora-repos can replace it.
 REPOSITORY_FILE = HERE.parent / "packages/aurora-repos/aurora.repo"
 OVERRIDE_FILE = HERE.parent / "packages/aurora-repos/aurora-override.repo"
+PACKAGED_KEY = HERE.parent / "packages/aurora-repos/RPM-GPG-KEY-aurora"
 BUILD_REPOSITORY_ALIAS = "aurora-image"
 PROFILES = {
     "fedora-kde": "Workstation-KDE",
@@ -294,7 +295,10 @@ def prepare(source, destination, profile, repository_url, key, fingerprint, lock
     key_name = "RPM-GPG-KEY-aurora"
     key_dir = destination / "root/etc/pki/rpm-gpg"
     key_dir.mkdir(parents=True, exist_ok=True)
-    (key_dir / key_name).write_bytes(key_bytes)
+    # The image trusts what aurora-repos ships: while the signing key is being
+    # replaced that is two keys, the signing one among them.
+    packaged = PACKAGED_KEY.read_bytes()
+    (key_dir / key_name).write_bytes(packaged if key_bytes in packaged else key_bytes)
     # KIWI resolves description-local signing keys before the root filesystem exists.
     (destination / key_name).write_bytes(key_bytes)
     repository = ET.Element("image")

@@ -1319,7 +1319,14 @@ class SpecTests(unittest.TestCase):
     def test_aurora_repos_owns_the_repository_key_and_vendor_policies(self):
         d = ROOT / 'packages' / 'aurora-repos'
         spec = (d / 'aurora-repos.spec').read_text()
-        self.assertEqual((d / 'RPM-GPG-KEY-aurora').read_bytes(), (ROOT / 'keys' / 'RPM-GPG-KEY-aurora').read_bytes())
+        # The key that signs, and while it is being replaced the next or
+        # previous one after it (docs/updates.md).
+        self.assertTrue((d / 'RPM-GPG-KEY-aurora').read_bytes().startswith(
+            (ROOT / 'keys' / 'RPM-GPG-KEY-aurora').read_bytes()))
+        signing = (ROOT / 'keys' / 'fingerprint.txt').read_text().strip().lower()
+        retired = (d / 'retired-keys').read_text()
+        self.assertRegex(retired, r'\A(?:[0-9a-f]{40}\n)*\Z')
+        self.assertNotIn(signing, retired)
         repo = (d / 'aurora.repo').read_text()
         # The installed release picks its repository, and a release without
         # one stops a refresh or upgrade instead of dropping Aurora.

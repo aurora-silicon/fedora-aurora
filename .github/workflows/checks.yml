@@ -54,7 +54,7 @@ jobs:
           python3 -m compileall -q scripts images
           python3 -m py_compile scripts/check-fork-excludes
           for script in scripts/build-rpm scripts/build-flatpak-gl-repo \
-            packages/aurora-flatpak-gl/build-extension.sh scripts/test-graphics-upgrade scripts/test-fex-overlay-upgrade scripts/test-fex-guest-default scripts/test-fex-binfmt scripts/test-touchid-upgrade scripts/test-fedora-repository scripts/check-repository-closure scripts/test-repository-closure scripts/test-fedora44-compatibility scripts/test-system-upgrade scripts/test-vendor-change scripts/test-fork-excludes scripts/test-repo-trust scripts/test-bootchain-upgrade packages/update-aura/update-aura packages/update-aura/aurora-stage2-commit scripts/fleet-kit/*.sh; do
+            packages/aurora-flatpak-gl/build-extension.sh scripts/test-graphics-upgrade scripts/test-fex-overlay-upgrade scripts/test-fex-guest-default scripts/test-fex-binfmt scripts/test-touchid-upgrade scripts/test-fedora-repository scripts/check-repository-closure scripts/test-repository-closure scripts/test-fedora44-compatibility scripts/test-system-upgrade scripts/test-vendor-change scripts/test-fork-excludes scripts/test-repo-trust scripts/test-key-replacement scripts/test-bootchain-upgrade packages/update-aura/update-aura packages/update-aura/aurora-stage2-commit scripts/fleet-kit/*.sh; do
             bash -n "$script"
           done
           git diff --check
@@ -133,6 +133,10 @@ jobs:
         run: |
           docker run --rm -v "$PWD:/src:ro" registry.fedoraproject.org/fedora:${{ matrix.release }} \
             bash /src/scripts/test-repo-trust /src/packages/aurora-repos
+      - name: The signing key can be replaced and the old one retired
+        run: |
+          docker run --rm -v "$PWD:/src:ro" registry.fedoraproject.org/fedora:${{ matrix.release }} \
+            bash /src/scripts/test-key-replacement /src/packages/aurora-repos
   fex-guest-default:
     runs-on: >-
       ${{ vars.AURORA_SELF_HOSTED == 'on' && github.repository == 'aurora-silicon/fedora-aurora' &&

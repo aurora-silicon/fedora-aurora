@@ -325,6 +325,16 @@ class ConfigureTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "fedora has no signing key"):
             self.prepare(self.root / "rejected-unsigned", source=source, lock=lock)
 
+    def test_image_trusts_every_key_aurora_repos_ships(self):
+        packaged = self.root / "two-keys.asc"
+        packaged.write_bytes(self.key.read_bytes() + b"the next key\n")
+        with mock.patch.object(configure, "PACKAGED_KEY", packaged):
+            out = self.root / "two-keys"
+            self.prepare(out)
+        self.assertEqual((out / "root/etc/pki/rpm-gpg/RPM-GPG-KEY-aurora").read_bytes(), packaged.read_bytes())
+        # KIWI checks the packages it installs with the signing key alone.
+        self.assertEqual((out / "RPM-GPG-KEY-aurora").read_bytes(), self.key.read_bytes())
+
     def test_requires_the_aurora_repos_repository_file(self):
         changed = self.root / "changed.repo"
         changed.write_text("[aurora]\nname=Aurora\nmetalink=https://packages.example.org/metalink\n")
