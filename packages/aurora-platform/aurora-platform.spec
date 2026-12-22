@@ -3,7 +3,7 @@
 
 Name: aurora-platform
 Version: 44
-Release: 94%{?dist}
+Release: 95%{?dist}
 Summary: Aurora Apple Silicon hardware stack
 License: MIT
 URL: https://github.com/aurora-silicon/fedora-aurora
@@ -492,6 +492,12 @@ fi
 %{_unitdir}/user@.service.d/60-aurora-gdm-monitors-sync.conf
 
 %changelog
+* Tue Dec 22 2026 Ryan Murray <ryan@aurorasilicon.org> - 44-95
+- aurora-wifi-regdom: don't set the Wi-Fi country while Wi-Fi is connected or
+  joining. On the MacBook Neo that ended the connection, for example after
+  choosing the time zone in the setup assistant. The country now follows once
+  Wi-Fi is disconnected, or at the next start before NetworkManager.
+
 * Tue Dec 22 2026 Ryan Murray <ryan@aurorasilicon.org> - 44-94
 - Require aurora-control from aurora-platform-core: "aurora-control notch on"
   and "off" show or hide the notch area of the built-in screen.
