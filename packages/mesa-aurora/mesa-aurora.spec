@@ -195,6 +195,12 @@ tools_options=("${options[@]/#-Dvulkan-drivers=*/-Dvulkan-drivers=${agx_driver},
 tools_options=("${tools_options[@]/#-Dgallium-drivers=*/-Dgallium-drivers=${agx_driver},zink,softpipe}")
 tools_options=("${tools_options[@]/#-Dgallium-va=*/-Dgallium-va=disabled}")
 tools_options=("${tools_options[@]/#-Dvulkan-layers=*/-Dvulkan-layers=}")
+# debug_package is off, so nothing ships -g output; without it the build writes
+# 9 GB instead of 30. ccache has no direct mode with the combined -Wp options.
+for flags in CFLAGS CXXFLAGS; do
+  value="${!flags//-Wp,-U_FORTIFY_SOURCE,-D_FORTIFY_SOURCE=3/-U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=3}"
+  export "$flags=${value//-Wp,-D_GLIBCXX_ASSERTIONS/-D_GLIBCXX_ASSERTIONS} -g0"
+done
 meson setup tools "${tools_options[@]}" \
   --pkg-config-path="$PWD/mesa-libclc" -Dstatic-libclc=all \
   -Dllvm=enabled -Ddraw-use-llvm=true -Dgallium-rusticl=true -Dbuild-tests=false
