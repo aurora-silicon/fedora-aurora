@@ -132,6 +132,48 @@ class SpecTests(unittest.TestCase):
         for spec in (d / 'aurora-release.spec', d / 'f45' / 'aurora-release.spec'):
             with self.subTest(spec=str(spec.relative_to(ROOT))):
                 self.assertRegex(spec.read_text(), r'(?m)^Conflicts: fedora-asahi-remix-release-identity$')
+    def test_fedora44_tells_each_user_once_to_upgrade(self):
+        d = ROOT / 'packages' / 'aurora-release'
+        self.assertIn('fedora45-notice', (d / 'aurora-release.spec').read_text())
+        self.assertNotIn('fedora45-notice', (d / 'f45' / 'aurora-release.spec').read_text())
+        guide = (ROOT / 'docs/upgrade-fedora45.md').read_text()
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            stub = tmp / 'bin'
+            stub.mkdir()
+
+            def command(name, body):
+                (stub / name).write_text('#!/bin/sh\n' + body)
+                (stub / name).chmod(0o755)
+
+            def notice(mode, home):
+                return subprocess.run(['sh', str(d / 'fedora45-notice'), mode], check=True, text=True, capture_output=True,
+                                      env={'HOME': str(tmp / home), 'PATH': f'{stub}:/usr/bin:/bin',
+                                           'AURORA_NOTICE_RETRY_SECONDS': '0'}).stdout
+
+            text = notice('terminal', 'terminal')
+            commands = [line.strip() for line in text.splitlines() if line.startswith('  sudo ')]
+            self.assertEqual(len(commands), 3)
+            for line in commands:
+                self.assertIn(line + '\n', guide)
+            self.assertEqual(notice('terminal', 'terminal'), '')
+
+            log = tmp / 'log'
+            command('xdg-open', f'echo "open $1" >> {log}\n')
+            # No notification service: give up quietly and let a terminal tell them.
+            command('notify-send', f'echo try >> {log}\nexit 1\n')
+            notice('desktop', 'desktop')
+            self.assertEqual(log.read_text().splitlines(), ['try'] * 10)
+            log.unlink()
+            # It starts late, then the user presses the button.
+            command('notify-send', f'echo try >> {log}\n[ "$(wc -l < {log})" -ge 3 ] && echo guide\n')
+            notice('desktop', 'desktop')
+            self.assertEqual(log.read_text().splitlines()[:3], ['try'] * 3)
+            self.assertRegex(log.read_text(), r'open https://\S+/docs/upgrade-fedora45\.md\n$')
+            log.unlink()
+            notice('desktop', 'desktop')
+            self.assertFalse(log.exists())
+            self.assertEqual(notice('terminal', 'desktop'), '')
     def test_release_gives_desktops_fedoras_firewalld_defaults(self):
         # firewalld picks its desktop configuration from VARIANT_ID, which is
         # aurora here; in the public zone AirPlay receivers cannot reach us.
@@ -775,6 +817,16 @@ class SpecTests(unittest.TestCase):
         self.assertIn('# aurora-builder: x86_64', guest[3].splitlines())
         self.assertIn('Requires: mesa-dri-drivers = %{version}-%{release}', guest[3])
         self.assertIn('Requires: mesa-vulkan-drivers = %{version}-%{release}', guest[3])
+    def test_fex_guest_layer_ships_the_expat_its_drivers_link(self):
+        # Fedora 45's x86 drivers need LIBEXPAT_2.9.0; the stock FEX image has 2.8.0.
+        for spec in (ROOT / 'packages/mesa-aurora-fex-guest').glob('**/mesa-aurora-fex-guest.spec'):
+            with self.subTest(spec=spec):
+                text = spec.read_text()
+                install = text.split('%install\n', 1)[1].split('%check\n', 1)[0]
+                self.assertIn('cp -P /usr/$d/libexpat.so.1 /usr/$d/libexpat.so.1.* $L/usr/$d/', install)
+                self.assertIn("the layer's expat lacks", text.split('%check\n', 1)[1])
+                self.assertRegex(text, r'(?m)^BuildRequires: .*expat\(x86-64\) expat\(x86-32\)')
+
     def test_aurora_sep_ships_the_touch_id_reset(self):
         sep = ROOT / 'packages/aurora-sep'
         self.assertRegex((sep / 'aurora-sep.spec').read_text(), r'(?m)^Requires: aurora-xart$')
@@ -2267,4 +2319,14 @@ class SpecTests(unittest.TestCase):
         platform = (ROOT / 'packages/aurora-platform/aurora-platform.spec').read_text()
         core = platform.split('%package core', 1)[1].split('%description core', 1)[0]
         self.assertRegex(core, r'(?m)^Requires: .*\baurora-cec\b')
+    def test_aurora_control_packaged_and_required_by_platform_core(self):
+        pin = json.loads((ROOT / 'sources.json').read_text())['aurora-control']
+        spec = (ROOT / 'packages/aurora-control/aurora-control.spec').read_text()
+        self.assertIn(f"%global commit {pin['commit']}", spec)
+        self.assertIn(f"Version: {pin['version']}", spec)
+        self.assertIn('make install-control', spec)
+        self.assertIn('python3 -m unittest tests.test_control', spec)
+        platform = (ROOT / 'packages/aurora-platform/aurora-platform.spec').read_text()
+        core = platform.split('%package core', 1)[1].split('%description core', 1)[0]
+        self.assertRegex(core, r'(?m)^Requires: aurora-control$')
 if __name__ == '__main__': unittest.main()
