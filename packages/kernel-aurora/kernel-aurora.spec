@@ -63,8 +63,14 @@ Conflicts: aurora-fido < 0.2.0-2
 Conflicts: speakerguardd-v2 < 1.0.0~alpha.2-0.69
 # drm/aurora drives M3 and newer GPUs by default. Older Mesa does not support
 # it, so updating only the kernel would leave the desktop without the GPU.
+# Fedora 45's Mesa has an epoch; a floor without it never matches there.
+%if 0%{?fedora} >= 45
+Conflicts: mesa-aurora-dri-drivers < 1:27.0.0-10
+Conflicts: mesa-aurora-vulkan-drivers < 1:27.0.0-10
+%else
 Conflicts: mesa-aurora-dri-drivers < 27.0.0-10
 Conflicts: mesa-aurora-vulkan-drivers < 27.0.0-10
+%endif
 # SN012776 amp settings come from the DT that aura 1.0.0b5 fills in
 # (https://github.com/aurora-silicon/linux/pull/981,
 # https://github.com/aurora-silicon/aura/pull/75); under an older Stage 2
