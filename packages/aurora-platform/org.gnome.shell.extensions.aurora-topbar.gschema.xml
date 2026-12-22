@@ -13,7 +13,7 @@
     <key name="match-cutout-height" type="b">
       <default>true</default>
       <summary>Fit top bar around camera cutout</summary>
-      <description>Make GNOME's top bar taller when needed to fit around the camera cutout. Turn off to let GNOME or another extension set its height.</description>
+      <description>Make GNOME's top bar taller when needed to fit around the camera cutout, and keep windows below the cutout when the built-in display is not the primary one. Turn off to let GNOME or another extension set its height.</description>
     </key>
   </schema>
 </schemalist>

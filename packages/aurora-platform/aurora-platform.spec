@@ -3,7 +3,7 @@
 
 Name: aurora-platform
 Version: 44
-Release: 95%{?dist}
+Release: 96%{?dist}
 Summary: Aurora Apple Silicon hardware stack
 License: MIT
 URL: https://github.com/aurora-silicon/fedora-aurora
@@ -492,6 +492,10 @@ fi
 %{_unitdir}/user@.service.d/60-aurora-gdm-monitors-sync.conf
 
 %changelog
+* Tue Dec 22 2026 FormalSnake - 44-96
+- aurora-gnome-topbar: keep windows below the notch or camera cutout when the
+  built-in display is not the primary monitor and so has no top bar.
+
 * Tue Dec 22 2026 Ryan Murray <ryan@aurorasilicon.org> - 44-95
 - aurora-gnome-topbar: run aurora-gdm-monitors-sync with Python's isolated
   mode, so it uses only the system's Python modules.

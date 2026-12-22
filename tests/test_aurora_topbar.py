@@ -202,6 +202,11 @@ assert.deepEqual(splitClockText('Dec 8\\u2002\\u20073:24 PM', '\\u20073:23 PM'),
 
 const pill = parseCutoutGeometry('3024 1986 1453 16 118 64 32 32 96');
 assert.equal(projectCutout(pill, 1512, 993, 0).minPanelHeight, 48);
+const notch14 = parseCutoutGeometry('3024 1964 1328 0 368 63 0 20 74');
+assert.equal(projectCutout(notch14, 1512, 982, 0).minPanelHeight, 37);
+// Turned on its side, or with the notch rows cropped, there is nothing to keep clear of.
+assert.equal(projectCutout(notch14, 982, 1512, 0), null);
+assert.equal(projectCutout(notch14, 1512, 945, 0), null);
 assert.equal(projectCutout(pill, 2016, 1324, 0).minPanelHeight, 64);
 assert.equal(projectCutout(pill, 3024, 1986, 0).minPanelHeight, 96);
 assert.equal(projectCutout(pill, 1008, 662, 0).minPanelHeight, 32);

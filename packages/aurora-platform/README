@@ -45,5 +45,7 @@ and display scale across user sessions, the GDM login screen, and the lock
 screen (configurable via Extension Preferences; when turned off, top bar height
 is left untouched for GNOME or other extensions). Notchless displays, cropped
 (notch-hidden) mode, and external primary monitors keep GNOME's centred clock
-and default height. Users can disable the extension in Extensions or remove
-aurora-gnome-topbar.
+and default height. A built-in display that is not the primary monitor gets a
+black strip as tall as the cutout, so windows start below it; the same top bar
+height preference turns it off. Users can disable the extension in Extensions
+or remove aurora-gnome-topbar.
