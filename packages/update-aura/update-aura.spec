@@ -1,6 +1,6 @@
 Name: update-aura
 Version: 20261124
-Release: 33%{?dist}.aurora
+Release: 34%{?dist}.aurora
 Summary: Transactional Aurora Stage 2 updates with retained-kernel DTB checks
 License: MIT
 URL: https://github.com/aurora-silicon/fedora-aurora
@@ -146,7 +146,7 @@ fi
 # repair queries rpm, and this transaction holds the rpm lock until it ends, so
 # systemd runs it once dnf is done. Without a running systemd (an image build)
 # it runs here, as before. The marker keeps it due until a run succeeds, and
-# the unit runs at boot while it's there.
+# the unit runs at boot while it's there. The repair clears it under the same lock.
 %posttrans
 migrate_dir=/etc/sysconfig/.update-m1n1.aurora-migrate
 migrate_pending="$migrate_dir/sysconfig-pending"
@@ -196,7 +196,7 @@ fi
 if [ "$migrate_rc" -eq 0 ] && [ -d "$migrate_dir" ]; then
     rmdir "$migrate_dir" 2>/dev/null || :
 fi
-mkdir -p /var/lib/update-aura && touch /var/lib/update-aura/repair-pending || :
+mkdir -p /var/lib/update-aura && flock /var/lib/update-aura touch /var/lib/update-aura/repair-pending || :
 if [ -d /run/systemd/system ]; then
     # systemd reloads changed units only after every %%posttrans: start the
     # repair as this package ships it, not as the old one did.
@@ -252,6 +252,10 @@ AURORA_RPM_TRANSACTION_PID=$PPID %{_sbindir}/update-aura --transaction-begin || 
 %config(noreplace) %{_sysconfdir}/profile.d/aurora-upgrade-offer.sh
 
 %changelog
+* Tue Dec 22 2026 kaczordodgers <336236323+kaczordodgers@users.noreply.github.com> - 20261124-34
+- kernel-install-repair: keep the repair due when rpm cannot list the installed
+  kernels, and when another update asks for a repair while one runs.
+
 * Tue Dec 22 2026 BL3IP <230514768+BL3IP@users.noreply.github.com> - 20261124-33
 - kernel-install-repair: give the image kernel's boot entry this Mac's machine
   ID on first boot and on existing installs, so GRUB lists kernels newest
