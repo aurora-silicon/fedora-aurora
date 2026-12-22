@@ -1,4 +1,4 @@
-%global commit 1f8613d2d7927a761450ea42b6429148465724a5
+%global commit df588214db03b80352a68f583dd4e88cff57d99e
 %global shortcommit %{lua:print(string.sub(rpm.expand("%{commit}"), 1, 12))}
 %global snapdate 20261223
 
@@ -69,10 +69,15 @@ systemctl --no-reload --preset-mode=enable-only preset aurora-speaker-upgrade.se
 %{_presetdir}/50-aurora-speaker-upgrade.preset
 
 %changelog
-* Wed Dec 23 2026 DjDeveloperr <hey@djdev.me> - 0.1-0.58.20261223git1f8613d2d792
+* Wed Dec 23 2026 Ryan Murray <ryan@aurorasilicon.org> - 0.1-0.58.20261223gitdf588214db03
 - Run the silent self-check on kernels with only the v2 speaker interface when
   no record exists yet, so the first try after a fresh install completes, and
   say why a self-check cannot run (speakerguardd#466).
+- Retry by itself when the network comes up, reuse tuning that is already
+  stored, and stop waiting minutes for an address that does not answer
+  (speakerguardd#469, #475).
+- A login during the switch or a stalled live check is no lasting refusal
+  (speakerguardd#471, #472).
 
 * Wed Dec 23 2026 Ryan Murray <ryan@aurorasilicon.org> - 0.1-0.57.20261223git476fea54b0df
 - Keep the upgrade helper on the same source as speakerguardd-v2; the

@@ -1,4 +1,4 @@
-%global commit 1f8613d2d7927a761450ea42b6429148465724a5
+%global commit df588214db03b80352a68f583dd4e88cff57d99e
 %global shortcommit %{lua:print(string.sub(rpm.expand("%{commit}"), 1, 12))}
 %global snapdate 20261223
 %global selinuxtype targeted
@@ -256,9 +256,11 @@ fi
 %ghost %verify(not md5 size mode mtime) %{_sharedstatedir}/selinux/%{selinuxtype}/active/modules/200/%{modulename}
 
 %changelog
-* Wed Dec 23 2026 DjDeveloperr <hey@djdev.me> - 1.0.0~alpha.2-0.92.20261223git1f8613d2d792
+* Wed Dec 23 2026 Ryan Murray <ryan@aurorasilicon.org> - 1.0.0~alpha.2-0.92.20261223gitdf588214db03
 - Hold and ramp the speakers back in when protection is granted again in the
   middle of playback, instead of resuming abruptly (speakerguardd#459).
+- Notice a login that becomes active while the session follower runs
+  (speakerguardd#477).
 
 * Wed Dec 23 2026 Ryan Murray <ryan@aurorasilicon.org> - 1.0.0~alpha.2-0.91.20261223git476fea54b0df
 - The volume controls behind the speaker protection stay at 100 %, and the
