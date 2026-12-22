@@ -255,6 +255,8 @@ AURORA_RPM_TRANSACTION_PID=$PPID %{_sbindir}/update-aura --transaction-begin || 
 * Wed Dec 23 2026 Ryan Murray <81541646+RyanTheTide@users.noreply.github.com> - 20261124-34
 - kernel-install-repair: after an update, also finish a kernel that came in the
   same update and has no boot entry
+- kernel-install-repair: wait for rpm's transaction lock itself; an rpm query
+  succeeds during a transaction, so the wait ended too early
 
 * Tue Dec 22 2026 BL3IP <230514768+BL3IP@users.noreply.github.com> - 20261124-33
 - kernel-install-repair: give the image kernel's boot entry this Mac's machine
