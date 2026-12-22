@@ -1528,6 +1528,7 @@ class Update:
             measured = list(self.boot_measurements(b'stage2', b'dtb'))
             if len(measured) != 1 or measured[0] not in {hashlib.sha256(tree).digest() for tree in trees}:
                 raise Refused('missing, ambiguous or mismatched CTXR device tree measurement')
+        return planned
 
     def verify_ctxr_backup(self, backup, saved, details):
         try:
@@ -2000,11 +2001,15 @@ class Update:
                                         or self.file_hash(self.backup_paths(target)[0]) != details['backup_sha256']):
             raise Refused('CTXR retry parent or backup changed')
         if self.pin_target(target):
-            self.verify_ctxr_selection(details, payload)
+            composed = self.verify_ctxr_selection(details, payload)
         else:
-            selected, _, _, _ = self.plan()
+            selected, _, _, composed = self.plan()
             if details['kernel'] != selected:
                 raise Refused(f'spent trial is for kernel {details["kernel"]}, not {selected}')
+        # The same kernel can have a spent trial with another aura or U-Boot.
+        if loaded_digest(payload) != hashlib.sha256(composed).hexdigest():
+            raise Refused(f'spent trial {relative} is not the selected Stage 2: aura, U-Boot, their '
+                          'configuration or the device trees changed since it was armed')
         hold = self.stage1_hold(target) or self.downgrade_hold(payload, target)
         if hold:
             raise Refused(hold)

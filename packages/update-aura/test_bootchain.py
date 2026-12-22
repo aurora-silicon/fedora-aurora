@@ -4117,6 +4117,8 @@ class TrialRetryTests(unittest.TestCase):
     commit = TrialTests.commit
     ordinary_boot = TrialTests.ordinary_boot
     sane = TrialTests.sane
+    ctxr_setup = TrialTests.ctxr_setup
+    measure_ctxr = TrialTests.measure_ctxr
 
     def retry(self):
         bootchain.Update(self.root, self.env).retry_trial()
@@ -4204,6 +4206,48 @@ class TrialRetryTests(unittest.TestCase):
         with self.assertRaisesRegex(bootchain.Refused, 'spent trial is for kernel 7.3, not 7.4'):
             self.retry()
         self.assertEqual(self.marker.read_bytes(), b'spent\nm1n1/boot.bin.next\n')
+
+    def fail_two_auras_then_select_the_first(self):
+        for aura in (b'AURA', b'AURA-2'):
+            self.put('/usr/lib64/m1n1/m1n1.bin', aura)
+            self.apply()
+            self.assertTrue(self.candidate.read_bytes().startswith(aura))
+            self.marker.write_bytes(f'spent\nm1n1/{self.candidate.name}\n'.encode())
+        self.put('/usr/lib64/m1n1/m1n1.bin', b'AURA')
+        self.apply()
+
+    def assert_retry_refuses_the_other_stage2(self):
+        def state():
+            return {p: p.read_bytes() for d in ('esp', 'var') for p in (self.root / d).rglob('*') if p.is_file()}
+        before = state()
+        with self.assertRaisesRegex(bootchain.Refused, 'not the selected Stage 2'):
+            self.retry()
+        self.assertEqual(state(), before)
+
+    def test_retry_refuses_the_spent_trial_of_another_aura(self):
+        self.trial_setup()
+        self.fail_two_auras_then_select_the_first()
+        self.assert_retry_refuses_the_other_stage2()
+
+        # With the aura of the spent trial selected again, it can be retried.
+        self.put('/usr/lib64/m1n1/m1n1.bin', b'AURA-2')
+        self.retry()
+        self.assertEqual(self.marker.read_bytes(), b'armed\nm1n1/boot.bin.next\n')
+
+    def test_ctxr_retry_refuses_the_spent_trial_of_another_aura(self):
+        self.ctxr_setup()
+        self.fail_two_auras_then_select_the_first()
+        self.assert_retry_refuses_the_other_stage2()
+
+    def test_retry_compares_a_signed_candidate_without_its_signature(self):
+        def sign(update, payload):
+            return payload + b'aura_sig' + bytes(104) + len(payload).to_bytes(8, 'little') + b'AURSIGT1'
+        self.trial_setup()
+        with patch.object(bootchain.Update, 'sign', sign):
+            self.apply()
+        self.marker.write_bytes(b'spent\nm1n1/boot.bin.next\n')
+        self.retry()
+        self.assertEqual(self.marker.read_bytes(), b'armed\nm1n1/boot.bin.next\n')
 
     def test_prefers_aurora_boot_and_aura_conf_with_legacy_fallbacks(self):
         self.kernel('7.3', 2)

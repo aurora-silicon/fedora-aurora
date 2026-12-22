@@ -170,7 +170,8 @@ Keep the attempt record even if the trial files are gone. A changed payload gets
 trial once the ESP marker is free. To retry a fell-back candidate explicitly (for example after a trial boot stopped at
 the LUKS passphrase prompt), run `sudo update-aura --retry` (or `sudo update-m1n1 --retry` on Arch
 Linux ARM): it re-validates the candidate, receipt, recorded attempt, kernel selection and DT ABI
-generation, and rearms `aura-try` for one more boot. Any change to the Stage 2 inputs (kernel
+generation, and rearms `aura-try` for one more boot. It refuses when the candidate is not the Stage 2
+that the installed files give now, for example after another aura was installed. Any change to the Stage 2 inputs (kernel
 device trees, aura, U-Boot or `/etc/aura.conf` / `/etc/m1n1.conf`) is a new candidate with its own trial, including on
 the kernel already in use; the previous candidate and receipt are kept beside the target as
 `.failed-<sha256>` files. A commit marks its record `committed`, so reverting to that exact image

@@ -255,6 +255,8 @@ AURORA_RPM_TRANSACTION_PID=$PPID %{_sbindir}/update-aura --transaction-begin || 
 * Tue Dec 22 2026 kaczordodgers <336236323+kaczordodgers@users.noreply.github.com> - 20261124-34
 - Keep the live Stage 2 when the attempt record of the selected one is JSON but
   not an object, instead of stopping with an AttributeError.
+- update-aura --retry refuses a spent trial of another aura, U-Boot, configuration
+  or device tree set than the one selected now.
 
 * Tue Dec 22 2026 BL3IP <230514768+BL3IP@users.noreply.github.com> - 20261124-33
 - kernel-install-repair: give the image kernel's boot entry this Mac's machine
