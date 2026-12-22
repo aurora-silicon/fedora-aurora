@@ -78,8 +78,9 @@ Conflicts: mesa-aurora-vulkan-drivers < 27.0.0-10
 # https://github.com/aurora-silicon/aura/pull/75); under an older Stage 2
 # the speakers stay off. This pin's J473 device tree runs HDMI from the
 # primary display processor (linux#3405), which needs aura 1.0.0b18
-# (aura#544), so require it.
-Requires: aura >= 1.0.0~b18
+# (aura#544). The M5 Ultra's device tree (linux#7682) needs b18 as well, or a
+# monitor port goes dark. Ask for the release this kernel is tested with.
+Requires: aura >= 1.0.0~b23.1
 # apple-avd loads apple/avd-fw-v*.bin from /usr/lib/firmware; without the
 # images the decoder does not probe. Its queued transport needs queue ABI 2
 # with per-image codec VP pools (avd-fw 6756ca99), and the T8122 (M3) device
