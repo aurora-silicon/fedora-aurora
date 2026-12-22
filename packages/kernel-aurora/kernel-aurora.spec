@@ -10,6 +10,8 @@
 %global __brp_strip %{nil}
 %global __brp_strip_comment_note %{nil}
 %global __brp_strip_lto %{nil}
+# The headers are the shared build's files, unchanged.
+%global __brp_mangle_shebangs_exclude_from ^/usr/src/kernels/
 # 1 with a kernel pin whose configuration resolves CONFIG_ARM64_CTXR_EXECMEM=y
 # (aurora-silicon/linux#985), which keeps every kernel code page inside the CTXR
 # window an aura without the monitor moves the kernel into. kernel-aurora-core
@@ -114,6 +116,23 @@ Provides: kernel-16k-modules-extra = %{version}-%{release}
 %description modules-extra
 Matching modules for the Aurora kernel.
 
+%package devel
+Summary: Headers and tools for building modules for the Aurora kernel
+# The kernel is built with clang, and DKMS calls clang for it: gcc rejects flags
+# of this configuration.
+Requires: clang lld llvm make dwarves elfutils-libelf openssl-libs zlib
+# Its scripts name interpreters and libraries that most module builds never use.
+AutoReqProv: no
+%if %{one_hyphen}
+Provides: kernel-devel-uname-r = %{krel}
+%endif
+Provides: installonlypkg(kernel)
+Provides: kernel-16k-devel = %{version}-%{release}
+
+%description devel
+Headers, configuration and build tools for compiling modules, for example with
+DKMS, against the Aurora kernel.
+
 %package -n aurora-userpages
 Summary: Run programs with 4K userspace pages on the Aurora kernel
 Requires: grubby
@@ -165,6 +184,10 @@ install -Dm644 COPYING %{buildroot}%{_defaultlicensedir}/kernel-aurora-%{krel}/C
 # Two packages of one kernel share its files and boot entry; see %%preun.
 touch "$modules/packages/%{release}"
 rm -f "$modules/build" "$modules/source"
+# As in Fedora's kernel: the link is in core, and its target in devel.
+ln -s /usr/src/kernels/%{krel} "$modules/build"
+mkdir -p %{buildroot}/usr/src/kernels
+cp -a --no-preserve=ownership headers %{buildroot}/usr/src/kernels/%{krel}
 find "$modules" -type f -name '*.ko' | sed 's@^%{buildroot}@@' > modules.files
 find "$modules" -maxdepth 1 -type f ! -name vmlinuz ! -name config ! -name System.map ! -name dtb-abi | sed 's@^%{buildroot}@@' > metadata.files
 install -Dm755 aurora-userpages/tools/aurora-userpages/userpages %{buildroot}%{_bindir}/userpages
@@ -231,9 +254,13 @@ fi
 /usr/lib/modules/%{krel}/config
 /usr/lib/modules/%{krel}/System.map
 /usr/lib/modules/%{krel}/dtb-abi
+/usr/lib/modules/%{krel}/build
 /usr/lib/modules/%{krel}/dtb/
 %dir /usr/lib/modules/%{krel}/packages
 /usr/lib/modules/%{krel}/packages/%{release}
+
+%files devel
+/usr/src/kernels/%{krel}
 
 %files modules-extra -f modules.files
 %dir /usr/lib/modules/%{krel}/kernel
