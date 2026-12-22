@@ -1983,15 +1983,22 @@ class Update:
         # revert. One that fell back or was interrupted is never rearmed.
         if recorded is not None and recorded.get('result') != 'committed':
             refusal = self.trial_refusal(digest)
-            retryable = (current == ('spent', relative)
-                         and recorded.get('sha256') == digest
-                         and recorded.get('kernel') == selected
-                         and recorded.get('result') is None
-                         and (refusal is None or refusal.get('reason') != 'selection-changed')
-                         and self.armed_trial(candidate, receipt, relative) == recorded)
-            if retryable and refusal and refusal.get('reason') == 'wrong-kernel':
+            retryable = recorded.get('sha256') == digest and recorded.get('result') is None
+            if current is None:
+                # Its trial files are gone: retry_trial() would stage it again.
+                retryable = retryable and not self.chosen('aurora,trial')
+            else:
+                retryable = (retryable and current == ('spent', relative)
+                             and recorded.get('kernel') == selected
+                             and self.armed_trial(candidate, receipt, relative) == recorded)
+            if retryable and refusal and refusal['reason'] == 'wrong-kernel':
                 note = (f'; {refusal["detail"]}; run {self.retry_command!r} '
                         f'once kernel {selected} is the one booting')
+            elif retryable and (current is None or refusal):
+                # This candidate is composed from the current selection, so
+                # one that had changed during the trial is selected again.
+                note = (f'; if that trial stopped before unlocking the disk, or kernel {selected} was not '
+                        f'the one selected and booted, run {self.retry_command!r} to try it once more')
             elif retryable:
                 note = (f'; if that trial stopped before unlocking the disk, run '
                         f'{self.retry_command!r} to try it once more')
@@ -2001,21 +2008,33 @@ class Update:
                   f'(kernel {recorded.get("kernel")}); not rearming{note}')
             self.keep(selected, target, 'the selected Stage 2 was already attempted')
             return
-        attempt = self.attempts() / digest
         if current and current[0] == 'armed':
             raise Refused('a Stage 2 trial is already armed')
+        self.arm_trial(paths, current, selected, payload)
+
+    def arm_trial(self, paths, current, selected, payload, *, action='armed'):
+        """Write `payload` as the candidate, record its attempt, then arm it for one boot.
+
+        The caller has checked the holds and the attempt record. `current` is
+        the marker it saw, which must not have changed before this one is written.
+        """
+        target, candidate, receipt, marker, relative = paths
+        digest = hashlib.sha256(payload).hexdigest()
+        attempt = self.attempts() / digest
         offset = len(self.aura_path().read_bytes())
         self.verify_stage2(payload, offset)
         self.verify_sep_identity_mirror(target)
         if candidate.exists():
             # Keep the previous trial evidence when a newer kernel is staged.
+            # An interrupted retirement or retry can leave this same candidate.
             suffix = hashlib.sha256(candidate.read_bytes()).hexdigest()
-            replace_file(target.with_name(target.name + '.failed-' + suffix), candidate.read_bytes())
-            if receipt.exists():
-                replace_file(target.with_name(target.name + '.failed-' + suffix + '.json'), receipt.read_bytes())
+            if suffix != digest:
+                replace_file(target.with_name(target.name + '.failed-' + suffix), candidate.read_bytes())
+                if receipt.exists():
+                    replace_file(target.with_name(target.name + '.failed-' + suffix + '.json'), receipt.read_bytes())
         replace_file(candidate, payload)
         self.verify_stage2(candidate.read_bytes(), offset)
-        details = {'kernel': selected, 'path': relative, 'sha256': hashlib.sha256(payload).hexdigest(),
+        details = {'kernel': selected, 'path': relative, 'sha256': digest,
                    'previous_sha256': hashlib.sha256(target.read_bytes()).hexdigest(),
                    'dtb_offset': offset, 'generation': self.selected_generation}
         if self.pin_target(target):
@@ -2040,20 +2059,50 @@ class Update:
         os.replace(temporary, marker)
         sync_dir(marker.parent)
         self.flush_esp()
-        print(f'Stage 2 trial armed for kernel {selected} at {relative}, sha256 {digest}; '
+        print(f'Stage 2 trial {action} for kernel {selected} at {relative}, sha256 {digest}; '
               f'live image kept; the next boot tries it once (unlock the disk in that boot '
               f'so it can commit)')
+
+    def restage_trial(self, paths):
+        """Explicitly try the selected Stage 2 once more after its trial files were cleaned up.
+
+        retire_spent_trial() removes the marker, candidate and receipt but
+        keeps the attempt record, so nothing rearms that candidate on its own.
+        The record shows here that the Stage 2 composed from the current
+        selection had its automatic trial and did not commit. One without a
+        record, or with a committed one, is stage_trial()'s to arm. The new
+        trial passes the same checks as a first one and stays recorded as
+        attempted, so each --retry gives it one boot.
+        """
+        target = paths[0]
+        self.check_trial_owner(paths)
+        selected, _, _, payload = self.plan()
+        payload = self.sign(payload)
+        digest = hashlib.sha256(payload).hexdigest()
+        _, recorded = self.attempt(digest)
+        if (not isinstance(recorded, dict) or recorded.get('sha256') != digest
+                or recorded.get('result') is not None):
+            raise Refused(f'no spent Stage 2 trial to retry for kernel {selected}')
+        if self.file_hash(target) == digest:
+            raise Refused('no spent Stage 2 trial to retry: the selected Stage 2 is already live')
+        hold = self.stage1_hold(target) or self.downgrade_hold(payload, target)
+        if hold:
+            raise Refused(hold)
+        self.arm_trial(paths, None, selected, payload, action='rearmed')
+        self.clear_trial_refusal(digest)
 
     def retry_trial(self):
         """Explicitly rearm a spent Stage 2 trial that fell back for one more boot."""
         if not self.supports_trial():
             raise Refused('Stage 1 does not support aura-try')
-        target, candidate, receipt, marker, relative = self.trial_paths()
+        paths = self.trial_paths()
+        target, candidate, receipt, marker, relative = paths
         current = self.marker(marker)
         if self.trial_running(current) or self.chosen('aurora,trial'):
             raise Refused('a trial is running; preserve its candidate until the next boot')
         if not current:
-            raise Refused('no spent Stage 2 trial to retry')
+            self.restage_trial(paths)
+            return
         if current[1] != relative:
             raise Refused('another aura-try owns the ESP marker')
         if current[0] == 'armed':

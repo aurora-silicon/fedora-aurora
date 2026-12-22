@@ -253,7 +253,8 @@ AURORA_RPM_TRANSACTION_PID=$PPID %{_sbindir}/update-aura --transaction-begin || 
 - bootchain: record CTXR kernel/selection mismatch refusals so subsequent boots
   report the actual reason once instead of repeating the LUKS --retry hint, and
   retire leftover spent trial candidates when update-aura verifies the live
-  Stage 2 already matches.
+  Stage 2 already matches. update-aura --retry stages a retired candidate again
+  once its kernel is selected; nothing rearms it automatically.
 
 * Mon Dec 21 2026 Ryan Murray <ryan@aurorasilicon.org> - 20261124-31
 - kernel-install-repair: take a kernel's name from its vmlinuz path instead of
