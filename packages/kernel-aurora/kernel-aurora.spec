@@ -1,4 +1,4 @@
-%global commit 817ce7e2e5729c1671699dab3d160d9fb7b5f6cb
+%global commit 3d784473259579f645c074827a8fe34df756f345
 # APFS (aurora-silicon/apfs kmod/) is built with this kernel and installed
 # with its modules, so modules_install signs it with this build's key and
 # 'modprobe apfs' works on a stock install. Pinned in sources.json.
@@ -249,6 +249,9 @@ fi
 %{_docdir}/aurora-userpages/
 
 %changelog
+* Tue Dec 22 2026 Ryan Murray <ryan@aurorasilicon.org> - 7.3.0-85.aurora
+- Test build of linux 3d7844732595 for the sleep fixes. Not for release.
+
 * Tue Dec 22 2026 Ryan Murray <ryan@aurorasilicon.org> - 7.3.0-85.aurora
 - Test build of linux 817ce7e2e572 for the sleep fixes. Not for release.
 
