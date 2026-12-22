@@ -250,10 +250,9 @@ fi
 
 %changelog
 * Tue Dec 22 2026 Aurora Silicon <hey@djdev.me> - 7.3.0-86.aurora
-- Pin linux at 461837dc6091. MacBook Pro and Mac mini with M4 Pro: the
-  Mac goes into deep sleep with the lid closed or when told to sleep,
-  and uses less battery. A USB-C hub or monitor no longer keeps the Mac
-  from going to sleep.
+- Pin linux at 461837dc6091. 14- and 16-inch MacBook Pro with M4 Pro: the
+  Mac goes into deep sleep with the lid closed or when told to sleep. A
+  USB-C hub or monitor no longer keeps it from going to sleep.
 
 * Tue Dec 22 2026 Aurora Silicon <hey@djdev.me> - 7.3.0-84.aurora
 - Pin linux at 94f58732cb79. MacBook Pro, Mac mini, Mac Studio and Mac
