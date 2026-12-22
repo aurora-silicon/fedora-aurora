@@ -237,6 +237,8 @@ jobs:
           fi
           read -r -a pending <<< "$DEFERRED"
           for name in "${pending[@]}"; do options+=(--defer "$name"); done
+          # Fedora 44 is frozen: its base snapshot is behind main on purpose.
+          [[ $FEDORA_RELEASE != 44 ]] || options+=(--keep-base)
           check=(--old base-rpms --new complete-rpms)
           [[ $ALLOW_DOWNGRADE != true ]] || check+=(--allow-downgrade)
           if docker run --rm --env FEDORA_RELEASE -v "$PWD:/src" -w /src "$FEDORA_IMAGE" bash -euo pipefail -c '
@@ -310,7 +312,7 @@ jobs:
   request-builds:
     needs: [plan, collect]
     if: >-
-      always() && needs.plan.outputs.dry-run != 'true' &&
+      always() && needs.plan.outputs.dry-run != 'true' && inputs.fedora-release != '44' &&
       (needs.plan.outputs.rebuild != '' || needs.collect.outputs.status == 'missing')
     runs-on: ubuntu-24.04
     permissions:

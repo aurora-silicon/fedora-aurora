@@ -107,6 +107,9 @@ fi
         # Fedora 44 is frozen: only by hand, with the run and base of the one fix.
         self.assertIn("[[ -n $BUILD_RUN && ( $FEDORA_RELEASE != 44 || -n $BASE_RELEASE ) ]]", PUBLISH)
         self.assertIn('elif [[ $FEDORA_RELEASE == 44 ]]; then', PUBLISH)
+        # It keeps every other package of the base and never starts builds of them.
+        self.assertIn('[[ $FEDORA_RELEASE != 44 ]] || options+=(--keep-base)', PUBLISH)
+        self.assertIn("needs.plan.outputs.dry-run != 'true' && inputs.fedora-release != '44' &&", PUBLISH)
         # Nothing may still wait for a Fedora 44 run to start the Fedora 45 one.
         self.assertFalse((ROOT / '.github/workflows/publish-fedora45.yml').exists())
 
