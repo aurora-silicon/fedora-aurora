@@ -132,12 +132,14 @@ class KernelBuildCacheTests(unittest.TestCase):
         key = "rpm-ccache-v1-${{ matrix.package }}-f${{ matrix.release }}-${{ runner.arch }}-${{ hashFiles(format('packages/{0}/**', matrix.package)) }}"
         self.assertEqual(text.count(f'key: {key}'), 2)
         self.assertIn('rpm-ccache-v1-${{ matrix.package }}-f${{ matrix.release }}-${{ runner.arch }}-\n', text)
-        self.assertIn("if: matrix.package == 'kernel-aurora' || matrix.package == 'mesa-aurora'", text)
+        self.assertIn('if: contains(fromJSON(\'["kernel-aurora","kwin","mesa-aurora"]\'), matrix.package)', text)
         self.assertIn("steps.ccache.outputs.cache-hit != 'true'", text)
         self.assertIn("github.ref == 'refs/heads/main' && github.event_name != 'pull_request'", text)
         self.assertIn('kernel-aurora) ccache_size=4G ;;', text)
         self.assertIn('mesa-aurora) ccache_size=2G ;;', text)
-        self.assertIn('if [[ -n ${CCACHE_DIR:-} ]]; then dnf install -y ccache; fi', text)
+        self.assertIn('kwin) ccache_size=2G ;;', text)
+        self.assertRegex(text, r'if \[\[ -n \$\{CCACHE_DIR:-\} \]\]; then\n +dnf install -y ccache\n')
+        self.assertIn('if [[ $1 == kwin ]]; then export PATH="/usr/lib64/ccache:$PATH"; fi', text)
         self.assertIn('Runner parallelism: nproc=$(nproc) AURORA_BUILD_JOBS=$(nproc)', text)
         self.assertIn('Container parallelism: nproc=$(nproc) AURORA_BUILD_JOBS=$AURORA_BUILD_JOBS', text)
         for env_flag in (
