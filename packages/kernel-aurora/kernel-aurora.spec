@@ -282,6 +282,15 @@ fi
 - Require aura 1.0.0b23.1, the Stage 2 this kernel is tested with.
 - Removing a kernel no longer leaves its empty module folders behind.
 
+* Wed Dec 23 2026 Aurora Silicon <hey@djdev.me> - 7.3.0-88.aurora
+- Pin linux at ad6dc4f47178. The MacBook Neo keeps its Wi-Fi when the
+  wireless country changes during a connection, for example when Australia
+  is chosen as the time zone. On the M2 Mac mini the driver no longer
+  sends the request after which the display firmware sometimes crashed at
+  start and left the HDMI monitor dark.
+  On the M4 Pro and M4 Max a USB 3 dock can no longer get into a loop of
+  resets when link power saving is on. Nothing else changes.
+
 * Wed Dec 23 2026 Aurora Silicon <hey@djdev.me> - 7.3.0-87.aurora
 - Pin linux at ecade607cd56. 80 fixes that Linux released for 7.3 up to
   7.3.10, against data loss, crashes and security problems in file
