@@ -1,0 +1,23 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Stop trusting the signing keys aurora-repos lists as retired. rpm keeps every
+# key it ever imported, and dnf keeps those it checked repository metadata
+# with, so a key that leaves RPM-GPG-KEY-aurora stays trusted without this.
+# Runs at boot and not from the package: rpm's keyring is locked during a
+# transaction. Changes nothing once the listed keys are gone.
+set -euo pipefail
+list=/usr/share/aurora-repos/retired-keys
+current=/etc/pki/rpm-gpg/RPM-GPG-KEY-aurora
+
+imported=$(rpmkeys --list)
+while read -r fingerprint; do
+  [[ $fingerprint =~ ^[0-9a-f]{40}$ ]] || { echo "invalid line in $list: $fingerprint" >&2; exit 1; }
+  if grep -q "^$fingerprint " <<<"$imported"; then
+    # The key that replaces it first, so updates never ask for one.
+    rpm --import "$current"
+    rpmkeys --delete "$fingerprint"
+    echo "Removed the retired signing key $fingerprint"
+  fi
+  id=${fingerprint: -16}
+  rm -f /var/cache/libdnf5/aurora-*/pubring/"${id^^}".pub
+done < "$list"

@@ -1,0 +1,9 @@
+[Unit]
+Description=Remove retired Aurora signing keys
+Documentation=https://github.com/aurora-silicon/fedora-aurora/blob/main/docs/updates.md
+# Empty unless a key has been retired.
+ConditionFileNotEmpty=/usr/share/aurora-repos/retired-keys
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/aurora-repos/aurora-retire-keys
