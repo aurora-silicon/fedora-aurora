@@ -50,9 +50,8 @@ it, offered Fedora's builds over the forks and then applied nothing on Restart &
 therefore also ships `/usr/share/dnf5/repos.override.d/60-aurora-forks.repo`, which adds the forks' package
 names to `excludepkgs` of the `fedora` and `updates*` repositories (appended to any excludes set locally).
 dnf, dnf5daemon, PackageKit and offline updates then see only Aurora's build. The list holds the names
-Aurora ships that Fedora also ships, one list per release (`packages/aurora-repos/aurora-forks.repo` for
-Fedora 44, `f45/aurora-forks.repo` for 45); `scripts/check-fork-excludes names <rpms or repo>` prints them in
-a container of that release and `scripts/check-fork-excludes write` regenerates the file. The publish
+Aurora ships for every release that Fedora also ships; `scripts/check-fork-excludes names <rpms or repo>`
+prints them for one release and `scripts/check-fork-excludes write` regenerates the file from both. The publish
 workflows run `check-fork-excludes check`, which refuses a set that lacks a listed package (Fedora's
 build is hidden, so it would have none) and warns about forks the list does not cover yet. It also warns
 about every fork that is older than Fedora's build: users no longer see that Fedora update, a security fix

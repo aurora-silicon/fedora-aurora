@@ -36,9 +36,8 @@ SPEC
 probe NetworkManager 1.0 2.aurora1 aurora
 probe NetworkManager 1.0 1 fedora
 probe NetworkManager 1.0 3 updates
-# A fork Aurora ships on Fedora 45 only; Fedora 44 checks one both have.
-release=$(rpm -E %fedora) fork=plasma-desktop
-(( release > 44 )) || fork=abrt
+# A fork the list first missed.
+fork=plasma-desktop
 probe "$fork" 1.0 1.aurora1 aurora
 probe "$fork" 1.0 2 updates
 # A package Aurora does not fork keeps Fedora's updates.
@@ -72,10 +71,7 @@ upgrades() { dnf -q repoquery --upgrades --qf '%{name}-%{evr} %{repoid}\n' | sor
 dnf -q check-upgrade NetworkManager "$fork"
 upgrades | grep -Fx 'NetworkManager-1.0-3 updates'
 
-# scripts/build-rpm lays the release's own recipe files over the base ones.
-forks=$source/aurora-forks.repo
-if [[ -f $source/f$release/aurora-forks.repo ]]; then forks=$source/f$release/aurora-forks.repo; fi
-install -Dm644 "$forks" /usr/share/dnf5/repos.override.d/60-aurora-forks.repo
+install -Dm644 "$source/aurora-forks.repo" /usr/share/dnf5/repos.override.d/60-aurora-forks.repo
 # The override appends to the repository's own excludes, for updates-testing too.
 dnf5 --dump-repo-config=updates | grep -E '^excludepkgs = user-exclude-probe,.*\bNetworkManager\b'
 dnf5 --dump-repo-config=fedora | grep -E '^excludepkgs = .*\bNetworkManager-wifi\b'

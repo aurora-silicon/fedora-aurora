@@ -55,10 +55,9 @@ install -Dm644 %{SOURCE106} %{buildroot}/usr/share/dnf5/repos.override.d/60-auro
 
 %changelog
 * Tue Dec 22 2026 Ryan Murray <ryan@aurorasilicon.org> - 44-12
-- Give Fedora 45 its own list of hidden Fedora builds. The shared list held
-  only the forks both releases ship, so plasma-desktop, sddm-breeze and the
-  lsp-plugins audio libraries, which Aurora forks on Fedora 45 only, could
-  still be offered from Fedora in GNOME Software (#994).
+- Hide Fedora's builds of plasma-desktop, sddm-breeze and the lsp-plugins
+  audio libraries too. The list missed these forks, so GNOME Software could
+  still offer them from Fedora (#994).
 
 * Mon Dec 21 2026 Ryan Murray <ryan@aurorasilicon.org> - 44-11
 - Hide Fedora's builds of the packages Aurora forks (excludepkgs on the
