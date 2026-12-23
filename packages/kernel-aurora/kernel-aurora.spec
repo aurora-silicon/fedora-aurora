@@ -1,4 +1,4 @@
-%global commit a5e4934c0c1002369003b9d3faeb360d449115ec
+%global commit 97e6863748acd7516f61c81fd59a2125e1e99534
 # APFS (aurora-silicon/apfs kmod/) is built with this kernel and installed
 # with its modules, so modules_install signs it with this build's key and
 # 'modprobe apfs' works on a stock install. Pinned in sources.json.
@@ -250,7 +250,7 @@ fi
 
 %changelog
 * Wed Dec 23 2026 Aurora Silicon <hey@djdev.me> - 7.3.0-89.aurora
-- Pin linux at a5e4934c0c10. With KDE on a MacBook Air with M4, the
+- Pin linux at 97e6863748ac. With KDE on a MacBook Air with M4, the
   display could fail at the login screen and the Mac restart; this should
   no longer happen. The keyboard light no longer gets brighter than under
   macOS, and the 14-inch MacBook Pro with M4 no longer drives its screen
