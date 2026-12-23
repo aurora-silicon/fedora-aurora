@@ -1,4 +1,4 @@
-%global commit 942032b99c4689c5161edbda54a825269631133a
+%global commit 31cd8f72b079169ecf32322f4fb6bc5d0f85a94f
 %global mesa_libclc_version 22.1.8.3
 %global debug_package %{nil}
 # Like Fedora's own mesa.spec: upstream Mesa does not support LTO. Under
@@ -275,7 +275,7 @@ strings "$vulkan_driver" | grep -F "Mesa " | grep -F "(git-$(echo %{commit} | cu
 
 %changelog
 * Thu Dec 24 2026 Ryan Murray <ryan@aurorasilicon.org> - 1:27.0.0-20
-- Pin Mesa at 942032b99c46. On Macs with M3 and M4, a program that
+- Pin Mesa at 31cd8f72b079. On Macs with M3 and M4, a program that
   computes on the graphics chip could now and then read old data, without
   any message; on Macs with M1 and M2 only with two queues. This should no
   longer happen.

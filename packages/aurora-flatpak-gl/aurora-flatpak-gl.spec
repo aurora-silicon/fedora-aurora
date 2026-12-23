@@ -17,7 +17,7 @@
 #
 # Source10 is mandatory. scripts/build-rpm builds it for both supported
 # runtimes (or consumes AURORA_FLATPAK_GL_REPO_TAR). Never publish settings alone.
-%{!?commit:%global commit 942032b99c4689c5161edbda54a825269631133a}
+%{!?commit:%global commit 31cd8f72b079169ecf32322f4fb6bc5d0f85a94f}
 %{!?host_version:%global host_version 27.0.0}
 %{!?host_release:%global host_release 20%{?dist}.aurora}
 %global shortcommit %{sub %{commit} 1 12}
@@ -105,7 +105,7 @@ fi
 
 %changelog
 * Thu Dec 24 2026 Ryan Murray <ryan@aurorasilicon.org> - 27.0.0-20
-- Pin Mesa at 942032b99c46. On Macs with M3 and M4, a program that
+- Pin Mesa at 31cd8f72b079. On Macs with M3 and M4, a program that
   computes on the graphics chip could now and then read old data, without
   any message; on Macs with M1 and M2 only with two queues. This should no
   longer happen.
