@@ -273,22 +273,12 @@ fi
 
 %changelog
 * Wed Dec 23 2026 Aurora Silicon <hey@djdev.me> - 7.4.0-aurora6.1
-- Track aurora-silicon/linux main at ff0a9b6.
-- Upstream head: Merge pull request #7620 from aurora-silicon/fix/drm-aurora-neo-full-effort
-
-* Tue Dec 22 2026 Aurora Silicon <hey@djdev.me> - 7.4.0-aurora3.1
-- Track aurora-silicon/linux main at c9eed8d.
-- Upstream head: Merge pull request #7377 from aurora-silicon/pci/apple-dark-wake-l1ss
-
-* Tue Dec 22 2026 Aurora Silicon <hey@djdev.me> - 7.4.0-aurora2.1
-- Track aurora-silicon/linux main at 7c1909a.
-- Upstream head: Merge pull request #7258 from aurora-silicon/fix/sme-default-off
-
-* Tue Dec 22 2026 Aurora Silicon <hey@djdev.me> - 7.4.0-aurora1.1
+- Linux 7.4, from aurora-silicon/linux main at ff0a9b6.
 - Package the kernel that aurora-silicon/linux builds once for every
   distribution, instead of compiling it here. uname -r is now
   <version>-aurora<build>, the same on each of them.
-- Linux 7.4, from aurora-silicon/linux main at adf311a.
+- Add kernel-aurora-devel, for modules built on the Mac.
+- Require aura 1.0.0b23.1, the Stage 2 this kernel is tested with.
 
 * Wed Dec 23 2026 Aurora Silicon <hey@djdev.me> - 7.3.0-87.aurora
 - Pin linux at ecade607cd56. 80 fixes that Linux released for 7.3 up to
