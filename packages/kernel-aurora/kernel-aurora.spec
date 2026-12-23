@@ -1,4 +1,4 @@
-%global commit e2f7134a7ffa557baa608147d3d01559245e2bf8
+%global commit ad6dc4f47178648360be068abb3b4529fc669796
 # APFS (aurora-silicon/apfs kmod/) is built with this kernel and installed
 # with its modules, so modules_install signs it with this build's key and
 # 'modprobe apfs' works on a stock install. Pinned in sources.json.
@@ -250,11 +250,13 @@ fi
 
 %changelog
 * Wed Dec 23 2026 Aurora Silicon <hey@djdev.me> - 7.3.0-88.aurora
-- Pin linux at e2f7134a7ffa. The MacBook Neo keeps its Wi-Fi when the
+- Pin linux at ad6dc4f47178. The MacBook Neo keeps its Wi-Fi when the
   wireless country changes during a connection, for example when Australia
   is chosen as the time zone. On the M2 Mac mini the driver no longer
   sends the request after which the display firmware sometimes crashed at
-  start and left the HDMI monitor dark. Nothing else changes.
+  start and left the HDMI monitor dark.
+  On the M4 Pro and M4 Max a USB 3 dock can no longer get into a loop of
+  resets when link power saving is on. Nothing else changes.
 
 * Wed Dec 23 2026 Aurora Silicon <hey@djdev.me> - 7.3.0-87.aurora
 - Pin linux at ecade607cd56. 80 fixes that Linux released for 7.3 up to
