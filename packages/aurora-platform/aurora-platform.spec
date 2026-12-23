@@ -3,7 +3,7 @@
 
 Name: aurora-platform
 Version: 44
-Release: 99%{?dist}
+Release: 100%{?dist}
 Summary: Aurora Apple Silicon hardware stack
 License: MIT
 URL: https://github.com/aurora-silicon/fedora-aurora
@@ -501,6 +501,10 @@ fi
 %{_unitdir}/user@.service.d/60-aurora-gdm-monitors-sync.conf
 
 %changelog
+* Wed Dec 23 2026 Ryan Murray <ryan@aurorasilicon.org> - 44-100
+- Keep the driver of Intel eGPUs (xe), which Linux 7.4 builds, out of the
+  image's initrd, like those for AMD and NVIDIA.
+
 * Wed Dec 23 2026 Ryan Murray <ryan@aurorasilicon.org> - 44-99
 - aurora-wifi-regdom: don't set the Wi-Fi country while Wi-Fi is connected or
   joining. On the MacBook Neo that ended the connection, for example after
