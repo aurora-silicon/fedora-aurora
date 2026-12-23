@@ -1,4 +1,4 @@
-%global commit 476fea54b0df91693f218bfceb12876cdfc8365f
+%global commit f0fb8c1485c06b6731fe08159d87db87dde746ef
 %global shortcommit %{lua:print(string.sub(rpm.expand("%{commit}"), 1, 12))}
 %global snapdate 20261223
 %global selinuxtype targeted
@@ -8,7 +8,7 @@
 
 Name: speakerguardd-v2
 Version: 1.0.0~alpha.2
-Release: 0.91.%{snapdate}git%{shortcommit}%{?dist}
+Release: 0.94.%{snapdate}git%{shortcommit}%{?dist}
 Summary: In-graph speaker protection for Apple Silicon Macs (speakerguardd 1.0)
 # aurora-speaker-tuning is based on aurora-audio-dsp by saku, also MIT.
 License: MIT
@@ -256,6 +256,20 @@ fi
 %ghost %verify(not md5 size mode mtime) %{_sharedstatedir}/selinux/%{selinuxtype}/active/modules/200/%{modulename}
 
 %changelog
+* Wed Dec 23 2026 Ryan Murray <ryan@aurorasilicon.org> - 1.0.0~alpha.2-0.94.20261223gitf0fb8c1485c0
+- Switch the speakers on again when "Speaker Switch" is off, before protection
+  is granted. Speakers that went silent after headphones were used come back
+  by themselves (speakerguardd#489).
+
+* Wed Dec 23 2026 Ryan Murray <ryan@aurorasilicon.org> - 1.0.0~alpha.2-0.93.20261223git2bf3e5ed9dc9
+- Use only the controls that the sound driver created (speakerguardd#485).
+
+* Wed Dec 23 2026 Ryan Murray <ryan@aurorasilicon.org> - 1.0.0~alpha.2-0.92.20261223gitdf588214db03
+- Hold and ramp the speakers back in when protection is granted again in the
+  middle of playback, instead of resuming abruptly (speakerguardd#459).
+- Notice a login that becomes active while the session follower runs
+  (speakerguardd#477).
+
 * Wed Dec 23 2026 Ryan Murray <ryan@aurorasilicon.org> - 1.0.0~alpha.2-0.91.20261223git476fea54b0df
 - The volume controls behind the speaker protection stay at 100 %, and the
   speakers are released only while they do (speakerguardd#479).
