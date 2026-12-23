@@ -190,6 +190,8 @@ ln -s /usr/src/kernels/%{krel} "$modules/build"
 mkdir -p %{buildroot}/usr/src/kernels
 cp -a --no-preserve=ownership headers %{buildroot}/usr/src/kernels/%{krel}
 find "$modules" -type f -name '*.ko' | sed 's@^%{buildroot}@@' > modules.files
+# The package owns the folders too, or rpm leaves them behind when the kernel is removed.
+find "$modules/kernel" "$modules/extra" -type d | sed 's@^%{buildroot}@%%dir @' >> modules.files
 find "$modules" -maxdepth 1 -type f ! -name vmlinuz ! -name config ! -name System.map ! -name dtb-abi | sed 's@^%{buildroot}@@' > metadata.files
 install -Dm755 aurora-userpages/tools/aurora-userpages/userpages %{buildroot}%{_bindir}/userpages
 %{__strip} %{buildroot}%{_bindir}/userpages
@@ -264,7 +266,6 @@ fi
 /usr/src/kernels/%{krel}
 
 %files modules-extra -f modules.files
-%dir /usr/lib/modules/%{krel}/kernel
 
 %files -n aurora-userpages
 %license COPYING
@@ -279,6 +280,7 @@ fi
   <version>-aurora<build>, the same on each of them.
 - Add kernel-aurora-devel, for modules built on the Mac.
 - Require aura 1.0.0b23.1, the Stage 2 this kernel is tested with.
+- Removing a kernel no longer leaves its empty module folders behind.
 
 * Wed Dec 23 2026 Aurora Silicon <hey@djdev.me> - 7.3.0-87.aurora
 - Pin linux at ecade607cd56. 80 fixes that Linux released for 7.3 up to
