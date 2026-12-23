@@ -1,6 +1,6 @@
 Name:    kwin
 Version: 6.8.4
-Release: 3%{?dist}.aurora4
+Release: 3%{?dist}.aurora5
 Summary: KDE Window manager
 
 License: BSD-2-Clause AND BSD-3-Clause AND CC0-1.0 AND GPL-2.0-only AND GPL-2.0-or-later AND GPL-3.0-only AND GPL-3.0-or-later AND LGPL-2.0-only AND LGPL-2.0-or-later AND LGPL-2.1-only AND LGPL-2.1-or-later AND LGPL-3.0-only AND (GPL-2.0-only OR GPL-3.0-only) AND (LGPL-2.1-only OR LGPL-3.0-only) AND MIT
@@ -34,6 +34,9 @@ Patch4: 0004-output-boundary.patch
 Patch5: 0005-map-xf86info.patch
 # Bound DRM retries when layer configuration or a link recovery modeset fails
 Patch6: 0006-drm-bound-presentation-repair.patch
+# Automatic brightness follows the light before the user has taught it, instead
+# of staying at 100%
+Patch7: 0007-default-auto-brightness-curve.patch
 
 
 # Base
@@ -314,6 +317,10 @@ sed -i \
 
 
 %changelog
+* Tue Dec 22 2026 DjDeveloperr <hey@djdev.me> - 6.8.4-3.aurora5
+- Give automatic brightness a default curve that follows the light, and use it
+  in place of the flat one existing configurations have saved
+
 * Sun Dec 20 2026 DjDeveloperr <43033058+DjDeveloperr@users.noreply.github.com> - 6.8.4-3.aurora4
 - Bound compositor retries after DRM presentation and modeset failures
 
