@@ -2,8 +2,8 @@
 # (.github/workflows/kernel-dist.yml there). This recipe packages that build:
 # uname -r, the modules and their signatures are the same on each of them.
 # The published build of this commit on linux main, dist-<krel>:
-%global commit c9eed8d04a73efb5f102187a7a062a5683936902
-%global krel 7.4.0-aurora3
+%global commit ff0a9b65291be8748c30febd9647db8d2d7ef7e8
+%global krel 7.4.0-aurora6
 %global debug_package %{nil}
 # rpm's strip passes would rewrite each .ko and drop its signature, so they are
 # off; %%check verifies the signatures.
@@ -23,7 +23,7 @@
 Name: kernel-aurora
 Version: 7.4.0
 # aurora<build>.<packaging>: the second number is this recipe's own.
-Release: aurora3.1%{?dist}
+Release: aurora6.1%{?dist}
 Summary: Aurora kernel for Apple Silicon Macs
 License: GPL-2.0-only
 URL: https://github.com/aurora-silicon/linux
@@ -272,6 +272,10 @@ fi
 %{_docdir}/aurora-userpages/
 
 %changelog
+* Wed Dec 23 2026 Aurora Silicon <hey@djdev.me> - 7.4.0-aurora6.1
+- Track aurora-silicon/linux main at ff0a9b6.
+- Upstream head: Merge pull request #7620 from aurora-silicon/fix/drm-aurora-neo-full-effort
+
 * Tue Dec 22 2026 Aurora Silicon <hey@djdev.me> - 7.4.0-aurora3.1
 - Track aurora-silicon/linux main at c9eed8d.
 - Upstream head: Merge pull request #7377 from aurora-silicon/pci/apple-dark-wake-l1ss
