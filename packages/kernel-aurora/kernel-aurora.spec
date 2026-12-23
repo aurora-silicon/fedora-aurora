@@ -1,4 +1,4 @@
-%global commit eb9e75438aaaa342869808330f5d42a8ed11bb69
+%global commit 81b8fa8119c8c4fe32817439bc82a416e92aff1d
 # APFS (aurora-silicon/apfs kmod/) is built with this kernel and installed
 # with its modules, so modules_install signs it with this build's key and
 # 'modprobe apfs' works on a stock install. Pinned in sources.json.
@@ -250,7 +250,7 @@ fi
 
 %changelog
 * Thu Dec 24 2026 Aurora Silicon <hey@djdev.me> - 7.3.0-93.aurora
-- Pin linux at eb9e75438aaa. Security fixes from Linux for network,
+- Pin linux at 81b8fa8119c8. Security fixes from Linux for network,
   Bluetooth, USB input and sound. Please install all updates and restart.
 
 * Thu Dec 24 2026 Aurora Silicon <hey@djdev.me> - 7.3.0-92.aurora
