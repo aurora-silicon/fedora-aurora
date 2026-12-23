@@ -1,4 +1,4 @@
-From ca185dde842044734a7dbf1e3fe1de09002b939d Mon Sep 17 00:00:00 2001
+From dc3ae0e3e8495be6e5a87b520e07e05ea9fdc07e Mon Sep 17 00:00:00 2001
 From: Ryan Murray <ryan@aurorasilicon.org>
 Date: Wed, 23 Dec 2026 23:17:37 +1100
 Subject: [PATCH] video: keep text out from behind the camera notch
@@ -7,20 +7,24 @@ On a MacBook with a notch, the kernel offers a DRM master the full panel,
 including the rows beside the notch, so the first lines of the console ran
 beside and behind it. The kernel's own console does not use those rows.
 
-The kernel also takes the same timing without them. Derive that mode from
-the connector's cutout_geometry and use it. The panel keeps its timing and
-the rows stay black. The notch setting of desktops is not touched, so
-switching between a desktop and a console keeps both as they are.
+The kernel also takes the same timing without them, on every panel whose
+connector has the notch attribute. Derive that mode from the connector's
+cutout_geometry and use it. The panel keeps its timing and the rows stay
+black. The notch setting of desktops is not touched, so switching between a
+desktop and a console keeps both as they are.
+
+With some display firmware the kernel cannot switch and has one mode only.
+The attribute is missing there, and the mode is left alone.
 
 Signed-off-by: Ryan Murray <ryan@aurorasilicon.org>
 ---
  src/video/drm_notch.c  | 32 +++++++++++++++++++++
  src/video/drm_notch.h  | 15 ++++++++++
- src/video/drm_shared.c | 25 ++++++++++++++++
+ src/video/drm_shared.c | 29 +++++++++++++++++++
  src/video/meson.build  |  2 +-
  tests/meson.build      | 16 +++++++++++
  tests/test_drm_notch.c | 65 ++++++++++++++++++++++++++++++++++++++++++
- 6 files changed, 154 insertions(+), 1 deletion(-)
+ 6 files changed, 158 insertions(+), 1 deletion(-)
  create mode 100644 src/video/drm_notch.c
  create mode 100644 src/video/drm_notch.h
  create mode 100644 tests/test_drm_notch.c
@@ -85,7 +89,7 @@ index 0000000..a33e091
 +
 +#endif /* DRM_NOTCH_H */
 diff --git a/src/video/drm_shared.c b/src/video/drm_shared.c
-index 1f4b0ca..2deb132 100644
+index 1f4b0ca..15357f4 100644
 --- a/src/video/drm_shared.c
 +++ b/src/video/drm_shared.c
 @@ -32,12 +32,14 @@
@@ -103,7 +107,7 @@ index 1f4b0ca..2deb132 100644
  #include "drm_shared_internal.h"
  #include "shl/dlist.h"
  #include "shl/log.h"
-@@ -1382,6 +1384,25 @@ static bool is_mode_null(drmModeModeInfoPtr mode)
+@@ -1382,6 +1384,29 @@ static bool is_mode_null(drmModeModeInfoPtr mode)
  	return mode->hdisplay == 0;
  }
  
@@ -117,6 +121,10 @@ index 1f4b0ca..2deb132 100644
 +	buf[0] = 0;
 +	if (!card)
 +		return;
++	/* Without this attribute the kernel has only one of the two modes. */
++	snprintf(path, sizeof(path), "/sys/class/drm/%s-%s/notch", card + 1, connector);
++	if (access(path, F_OK))
++		return;
 +	snprintf(path, sizeof(path), "/sys/class/drm/%s-%s/cutout_geometry", card + 1, connector);
 +	file = fopen(path, "re");
 +	if (!file)
@@ -129,7 +137,7 @@ index 1f4b0ca..2deb132 100644
  static void init_modes(struct display *disp, drmModeConnector *conn)
  {
  	struct video *video = disp->video;
-@@ -1391,8 +1412,11 @@ static void init_modes(struct display *disp, drmModeConnector *conn)
+@@ -1391,8 +1416,11 @@ static void init_modes(struct display *disp, drmModeConnector *conn)
  	drmModeModeInfoPtr mode;
  	unsigned int width, height, rate;
  	bool specified_mode;
@@ -141,7 +149,7 @@ index 1f4b0ca..2deb132 100644
  	current_crtc = get_current_crtc(vdrm->fd, conn->encoder_id);
  
  	specified_mode =
-@@ -1400,6 +1424,7 @@ static void init_modes(struct display *disp, drmModeConnector *conn)
+@@ -1400,6 +1428,7 @@ static void init_modes(struct display *disp, drmModeConnector *conn)
  
  	for (i = 0; i < conn->count_modes; ++i) {
  		mode = &conn->modes[i];
