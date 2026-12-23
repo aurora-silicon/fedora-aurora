@@ -281,6 +281,12 @@ fi
 - Add kernel-aurora-devel, for modules built on the Mac.
 - Require aura 1.0.0b23.1, the Stage 2 this kernel is tested with.
 - Removing a kernel no longer leaves its empty module folders behind.
+* Wed Dec 23 2026 Aurora Silicon <hey@djdev.me> - 7.3.0-89.aurora
+- Pin linux at 97e6863748ac. With KDE on a MacBook Air with M4, the
+  display could fail at the login screen and the Mac restart; this should
+  no longer happen. The keyboard light no longer gets brighter than under
+  macOS, and the 14-inch MacBook Pro with M4 no longer drives its screen
+  above 600 nits. Nothing else changes.
 
 * Wed Dec 23 2026 Aurora Silicon <hey@djdev.me> - 7.3.0-88.aurora
 - Pin linux at ad6dc4f47178. The MacBook Neo keeps its Wi-Fi when the
