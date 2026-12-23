@@ -4221,6 +4221,41 @@ class TrialRetryTests(unittest.TestCase):
         self.assertFalse(self.candidate.exists() and self.candidate.read_bytes() == failed)
         self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
 
+    def test_a_refused_newer_update_leaves_the_waiting_one(self):
+        self.trial_setup()
+        self.apply()
+        waiting = self.candidate.read_bytes()
+        self.put('/usr/lib64/m1n1/m1n1.bin', b'AURA-2')
+        for check in ('verify_stage2', 'verify_sep_identity_mirror'):
+            with self.subTest(check=check), \
+                    patch.object(bootchain.Update, check, side_effect=bootchain.Refused('bad')), \
+                    self.assertRaisesRegex(bootchain.Refused, 'bad'):
+                self.apply()
+            self.assertEqual(self.marker.read_bytes(), b'armed\nm1n1/boot.bin.next\n')
+            self.assertEqual(self.candidate.read_bytes(), waiting)
+
+    def test_a_held_newer_update_leaves_the_waiting_one(self):
+        self.trial_setup()
+        self.apply()
+        waiting = self.candidate.read_bytes()
+        self.put('/usr/lib64/m1n1/m1n1.bin', b'AURA-2')
+        with patch.object(bootchain.Update, 'downgrade_hold',
+                          side_effect=lambda payload, target: 'older' if payload != waiting else None):
+            self.apply()
+        self.assertEqual(self.marker.read_bytes(), b'armed\nm1n1/boot.bin.next\n')
+        self.assertEqual(self.candidate.read_bytes(), waiting)
+
+    def test_a_new_update_takes_the_message_away(self):
+        self.trial_setup()
+        self.apply()
+        self.interrupted_twice()
+        self.commit()
+        self.assertTrue(self.notice().exists())
+        self.put('/usr/lib64/m1n1/m1n1.bin', b'AURA-2')
+        self.apply()
+        self.assertEqual(self.marker.read_bytes(), b'armed\nm1n1/boot.bin.next\n')
+        self.assertFalse(self.notice().exists())
+
     def test_another_tools_armed_trial_is_not_replaced(self):
         self.trial_setup()
         self.apply()

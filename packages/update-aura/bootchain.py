@@ -1918,7 +1918,10 @@ class Update:
                 stale = unloaded or self.downgrade_hold(candidate.read_bytes(), target)
                 if not stale and not hold and armed['sha256'] != digest:
                     # A second update before the restart. Refusing it would lose it: nothing
-                    # composes Stage 2 again after the older trial commits.
+                    # composes Stage 2 again after the older trial commits. Check the newer
+                    # one first: if it is refused, the waiting one stays armed.
+                    self.verify_stage2(payload, len(self.aura_path().read_bytes()))
+                    self.verify_sep_identity_mirror(target)
                     stale = 'a later update replaces it'
             if stale:
                 self.withdraw_trial(paths, armed, stale)
@@ -1984,6 +1987,7 @@ class Update:
         os.replace(temporary, marker)
         sync_dir(marker.parent)
         self.flush_esp()
+        self.path('/run/aurora-stage2-notice').unlink(missing_ok=True)
         print(f'Stage 2 trial armed for kernel {selected} at {relative}, sha256 {digest}; '
               f'live image kept; the next boot tries it once (unlock the disk in that boot '
               f'so it can commit)')
