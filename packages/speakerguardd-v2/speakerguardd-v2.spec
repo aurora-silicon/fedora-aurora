@@ -1,4 +1,4 @@
-%global commit 4b1e9497fa2d7111381e5ea9365a3eb125a901e7
+%global commit f0fb8c1485c06b6731fe08159d87db87dde746ef
 %global shortcommit %{lua:print(string.sub(rpm.expand("%{commit}"), 1, 12))}
 %global snapdate 20261223
 %global selinuxtype targeted
@@ -256,7 +256,7 @@ fi
 %ghost %verify(not md5 size mode mtime) %{_sharedstatedir}/selinux/%{selinuxtype}/active/modules/200/%{modulename}
 
 %changelog
-* Wed Dec 23 2026 Ryan Murray <ryan@aurorasilicon.org> - 1.0.0~alpha.2-0.94.20261223git4b1e9497fa2d
+* Wed Dec 23 2026 Ryan Murray <ryan@aurorasilicon.org> - 1.0.0~alpha.2-0.94.20261223gitf0fb8c1485c0
 - Switch the speakers on again when "Speaker Switch" is off, before protection
   is granted. Speakers that went silent after headphones were used come back
   by themselves (speakerguardd#489).
