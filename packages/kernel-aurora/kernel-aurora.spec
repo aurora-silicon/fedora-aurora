@@ -286,6 +286,18 @@ fi
   <version>-aurora<build>, the same on each of them.
 - Linux 7.4, from aurora-silicon/linux main at adf311a.
 
+* Wed Dec 23 2026 Aurora Silicon <hey@djdev.me> - 7.3.0-87.aurora
+- Pin linux at ecade607cd56. 80 fixes that Linux released for 7.3 up to
+  7.3.10, against data loss, crashes and security problems in file
+  systems, networking, Bluetooth and memory management. A Mac with a USB
+  disk in use now sleeps lightly instead of cutting the disk off. MacBook
+  Neo: Wi-Fi joins networks more reliably. M4 Macs and external monitors:
+  dark colours no longer turn black while the pointer is visible. M4 Pro
+  Macs no longer restart in deep sleep when the security chip driver is
+  missing. A crash in the graphics driver is fixed. The hardware video
+  decoder refuses broken H.264 and AV1 streams. Normal users can no longer
+  load BPF programs.
+
 * Tue Dec 22 2026 Aurora Silicon <hey@djdev.me> - 7.3.0-86.aurora
 - Pin linux at 461837dc6091. 14- and 16-inch MacBook Pro with M4 Pro: the
   Mac goes into deep sleep with the lid closed or when told to sleep. A
