@@ -82,7 +82,6 @@ install -Dm644 %{SOURCE9} %{buildroot}%{_presetdir}/90-aurora-stage2.preset
 install -Dm644 /dev/null %{buildroot}%{_datadir}/aurora/stage2-sign-hook
 install -Dm644 %{SOURCE15} %{buildroot}%{_sysconfdir}/profile.d/aurora-upgrade-offer.sh
 install -Dm755 %{SOURCE17} %{buildroot}%{_libexecdir}/aurora/stage2-notice
-%{_libexecdir}/aurora/aurora-initrd-check
 install -Dm644 %{SOURCE18} %{buildroot}%{_sysconfdir}/xdg/autostart/aurora-stage2-notice.desktop
 
 %pre
