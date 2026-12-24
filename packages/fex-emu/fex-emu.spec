@@ -419,8 +419,8 @@ fi
 
 %changelog
 * Thu Dec 24 2026 Aurora Silicon <hey@djdev.me> - 2610-25.aurora
-- Update to FEX aa9bc3c500: Chromium's sandboxed programs (Steam's pages,
-  Electron, Chrome) no longer crash when a page starts web workers.
+- Update to FEX aa9bc3c500: x86 programs built on Chromium (Electron,
+  Chrome) no longer crash when a page starts web workers.
 
 * Wed Dec 23 2026 DjDeveloperr <hey@djdev.me> - 2610-24.aurora
 - Update to FEX 3ad7fcdbd2 (includes #301 upper-half clear / Wine DLL fix,
