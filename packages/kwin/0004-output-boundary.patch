@@ -31,7 +31,13 @@ Exercise boundary isolation, zero idle neighbor repaints/frames across
 both 150% and 170%/145% adjacent layouts, and one-shot repaint restore
 when moving back from a spanning position in FractionalRepaintTest.
 
-Signed-off-by: DjDeveloperr <43033058+DjDeveloperr@users.noreply.github.com>
+Initialize WindowItem::m_window before m_windowContainer so the repaint
+check triggered when m_windowContainer adds itself as a child never
+reads an uninitialized window pointer. Also record the first candidate
+view's pixel count in SurfaceItemWayland::primaryView() so subsequent
+views compare against it properly.
+
+Signed-off-by: DjDeveloperr <hey@djdev.me>
 ---
 diff --git a/autotests/integration/fractional_repaint_test.cpp b/autotests/integration/fractional_repaint_test.cpp
 index 35f725c..182b267 100644
@@ -487,6 +493,41 @@ index c3ed0c5..a3a2fc4 100644
          if (pixels < currentPixels) {
              continue;
          }
+diff --git a/src/scene/windowitem.cpp b/src/scene/windowitem.cpp
+index f8a05bf..1d1e28e 100644
+--- a/src/scene/windowitem.cpp
++++ b/src/scene/windowitem.cpp
+@@ -26,8 +26,8 @@ namespace KWin
+ 
+ WindowItem::WindowItem(Window *window, Item *parent)
+     : Item(parent)
+-    , m_windowContainer(std::make_unique<Item>(this))
+     , m_window(window)
++    , m_windowContainer(std::make_unique<Item>(this))
+ {
+     connect(window, &Window::decorationChanged, this, &WindowItem::updateDecorationItem);
+     updateDecorationItem();
+diff --git a/src/scene/windowitem.h b/src/scene/windowitem.h
+index b4f5fa4..dd065b6 100644
+--- a/src/scene/windowitem.h
++++ b/src/scene/windowitem.h
+@@ -66,6 +66,8 @@ protected:
+     explicit WindowItem(Window *window, Item *parent = nullptr);
+     void updateSurfaceItem(std::unique_ptr<SurfaceItem> &&surfaceItem);
+ 
++    // Initialize before m_windowContainer adds itself as a child item.
++    Window *m_window;
+     const std::unique_ptr<Item> m_windowContainer;
+ 
+ private Q_SLOTS:
+@@ -84,7 +86,6 @@ private:
+     void markDamaged();
+     void freeze();
+ 
+-    Window *m_window;
+     std::unique_ptr<SurfaceItem> m_surfaceItem;
+     std::unique_ptr<DecorationItem> m_decorationItem;
+     std::unique_ptr<ShadowItem> m_shadowItem;
 diff --git a/src/scene/workspacescene.cpp b/src/scene/workspacescene.cpp
 index 2c7d7a3..4005d2f 100644
 --- a/src/scene/workspacescene.cpp
