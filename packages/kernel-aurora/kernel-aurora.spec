@@ -1,4 +1,4 @@
-%global commit 6174e5a8f1a1667cd8ee130ab97d7eb633847cb3
+%global commit 1ce5def3908e21552866975449f133e45f7e7183
 # APFS (aurora-silicon/apfs kmod/) is built with this kernel and installed
 # with its modules, so modules_install signs it with this build's key and
 # 'modprobe apfs' works on a stock install. Pinned in sources.json.
@@ -253,12 +253,15 @@ fi
 
 %changelog
 * Fri Dec 25 2026 Aurora Silicon <hey@djdev.me> - 7.3.0-96.aurora
-- Pin linux at 6174e5a8f1a1. More security fixes from Linux. Please
+- Pin linux at 1ce5def3908e. More security fixes from Linux. Please
   restart after this update. The built-in screen offers HDR only on Macs
   where it was seen to work, and brightness changes fade evenly. Macs with
   M1 to M3 finish waking the internal disk before they sleep again. A
   laptop with a USB network adapter or dock no longer hangs on its way
   into sleep.
+- Memory on Macs with M1 Pro and M1 Max stays fast after deep sleep. A rare
+  hang on waking, after activity on USB-C while the Mac went to sleep, should
+  be gone.
 - Leave out the kernel options of 7.3.0-95 for now: they come with a later
   kernel, for all distributions together.
 
