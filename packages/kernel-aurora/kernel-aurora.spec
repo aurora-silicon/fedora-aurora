@@ -18,7 +18,7 @@
 %global ctxr_execmem 1
 Name: kernel-aurora
 Version: 7.3.0
-Release: 95%{?dist}.aurora
+Release: 96%{?dist}.aurora
 Summary: Aurora kernel for Apple Silicon Macs
 License: GPL-2.0-only
 URL: https://github.com/aurora-silicon/linux
@@ -252,13 +252,22 @@ fi
 %{_docdir}/aurora-userpages/
 
 %changelog
-* Fri Dec 25 2026 Aurora Silicon <hey@djdev.me> - 7.3.0-95.aurora
+* Fri Dec 25 2026 Aurora Silicon <hey@djdev.me> - 7.3.0-96.aurora
 - Pin linux at 6174e5a8f1a1. More security fixes from Linux. Please
   restart after this update. The built-in screen offers HDR only on Macs
   where it was seen to work, and brightness changes fade evenly. Macs with
   M1 to M3 finish waking the internal disk before they sleep again. A
   laptop with a USB network adapter or dock no longer hangs on its way
   into sleep.
+- Leave out the kernel options of 7.3.0-95 for now: they come with a later
+  kernel, for all distributions together.
+
+* Thu Dec 24 2026 BL3IP <230514768+BL3IP@users.noreply.github.com> - 7.3.0-95.aurora
+- Enable KASLR, MGLRU, sched_ext, crash dumps, livepatch, fs-verity,
+  memory-failure handling, AF_XDP, I/O latency cgroups and hardened usercopy
+  in fedora.config, matching Fedora's kernel and aurora_defconfig.
+  validate-config.py now fails the build if Kconfig drops any of them, or
+  E0PD, which keeps KASLR from turning page table isolation on.
 
 * Thu Dec 24 2026 Aurora Silicon <hey@djdev.me> - 7.3.0-94.aurora
 - Pin linux at ecd83d78d58a. The fans start earlier under load on many
