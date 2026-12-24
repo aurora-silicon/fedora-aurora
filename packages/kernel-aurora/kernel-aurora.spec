@@ -287,6 +287,19 @@ fi
 - Require aura 1.0.0b23.1, the Stage 2 this kernel is tested with.
 - Removing a kernel no longer leaves its empty module folders behind.
 
+* Fri Dec 25 2026 Aurora Silicon <hey@djdev.me> - 7.3.0-96.aurora
+- Pin linux at 1ce5def3908e. More security fixes from Linux. Please
+  restart after this update. The built-in screen offers HDR only on Macs
+  where it was seen to work, and brightness changes fade evenly. Macs with
+  M1 to M3 finish waking the internal disk before they sleep again. A
+  laptop with a USB network adapter or dock no longer hangs on its way
+  into sleep.
+- Memory on Macs with M1 Pro and M1 Max stays fast after deep sleep. A rare
+  hang on waking, after activity on USB-C while the Mac went to sleep, should
+  be gone.
+- Leave out the kernel options of 7.3.0-95 for now: they come with a later
+  kernel, for all distributions together.
+
 * Thu Dec 24 2026 BL3IP <230514768+BL3IP@users.noreply.github.com> - 7.3.0-95.aurora
 - Enable KASLR, MGLRU, sched_ext, crash dumps, livepatch, fs-verity,
   memory-failure handling, AF_XDP, I/O latency cgroups and hardened usercopy
