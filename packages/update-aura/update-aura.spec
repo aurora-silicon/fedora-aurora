@@ -1,6 +1,6 @@
 Name: update-aura
 Version: 20261124
-Release: 38%{?dist}.aurora
+Release: 39%{?dist}.aurora
 Summary: Transactional Aurora Stage 2 updates with retained-kernel DTB checks
 License: MIT
 URL: https://github.com/aurora-silicon/fedora-aurora
@@ -23,6 +23,9 @@ Source15: aurora-upgrade-offer.sh
 Source16: 94-aurora-trial.install
 Source17: stage2-notice
 Source18: aurora-stage2-notice.desktop
+Source19: aurora-initrd-check
+Source20: 93-aurora-initrd-check.install
+Source21: test_aurora_initrd_check.py
 Provides: aurora-stage2-ctxr-slot = 1
 Provides: update-m1n1 = %{version}-%{release}
 Obsoletes: update-m1n1 < %{version}
@@ -47,10 +50,11 @@ keep the live image until a successful trial boot. Stage 1 is never changed.
 cp %{SOURCE5} .
 
 %build
-python3 -m py_compile %{SOURCE1}
+python3 -m py_compile %{SOURCE1} %{SOURCE19}
 
 %check
 python3 %{SOURCE6}
+python3 %{SOURCE21}
 
 %install
 install -Dpm0755 %{SOURCE0} %{buildroot}%{_sbindir}/update-aura
@@ -62,6 +66,8 @@ install -Dm644 %{SOURCE1} %{buildroot}%{_libexecdir}/aurora/bootchain.py
 install -Dm755 %{SOURCE2} %{buildroot}%{_sysconfdir}/kernel/install.d/10-devicetree.install
 install -Dm755 %{SOURCE3} %{buildroot}%{_kernel_install_dir}/15-update-aura.install
 install -Dm755 %{SOURCE16} %{buildroot}%{_kernel_install_dir}/94-aurora-trial.install
+install -Dm755 %{SOURCE19} %{buildroot}%{_libexecdir}/aurora/aurora-initrd-check
+install -Dm755 %{SOURCE20} %{buildroot}%{_kernel_install_dir}/93-aurora-initrd-check.install
 install -Dm644 %{SOURCE4} %{buildroot}%{_sysconfdir}/sysconfig/update-aura
 install -Dm755 %{SOURCE7} %{buildroot}%{_libexecdir}/aurora/aurora-stage2-commit
 install -Dm755 %{SOURCE12} %{buildroot}%{_libexecdir}/aurora/kernel-install-repair
@@ -76,6 +82,7 @@ install -Dm644 %{SOURCE9} %{buildroot}%{_presetdir}/90-aurora-stage2.preset
 install -Dm644 /dev/null %{buildroot}%{_datadir}/aurora/stage2-sign-hook
 install -Dm644 %{SOURCE15} %{buildroot}%{_sysconfdir}/profile.d/aurora-upgrade-offer.sh
 install -Dm755 %{SOURCE17} %{buildroot}%{_libexecdir}/aurora/stage2-notice
+%{_libexecdir}/aurora/aurora-initrd-check
 install -Dm644 %{SOURCE18} %{buildroot}%{_sysconfdir}/xdg/autostart/aurora-stage2-notice.desktop
 
 %pre
@@ -242,6 +249,7 @@ AURORA_RPM_TRANSACTION_PID=$PPID %{_sbindir}/update-aura --transaction-begin || 
 %{_libexecdir}/aurora/aurora-stage2-commit
 %{_libexecdir}/aurora/kernel-install-repair
 %{_libexecdir}/aurora/stage2-notice
+%{_libexecdir}/aurora/aurora-initrd-check
 %{_sysconfdir}/xdg/autostart/aurora-stage2-notice.desktop
 %{_unitdir}/aurora-stage2-commit.service
 %{_unitdir}/aurora-stage2-guard.service
@@ -253,11 +261,16 @@ AURORA_RPM_TRANSACTION_PID=$PPID %{_sbindir}/update-aura --transaction-begin || 
 %{_datadir}/aurora/stage2-sign-hook
 %config(noreplace) %{_sysconfdir}/kernel/install.d/10-devicetree.install
 %{_kernel_install_dir}/15-update-aura.install
+%{_kernel_install_dir}/93-aurora-initrd-check.install
 %{_kernel_install_dir}/94-aurora-trial.install
 %config(noreplace) %{_sysconfdir}/sysconfig/update-aura
 %config(noreplace) %{_sysconfdir}/profile.d/aurora-upgrade-offer.sh
 
 %changelog
+* Thu Dec 24 2026 Ryan Murray <ryan@aurorasilicon.org> - 20261124-39
+- Verify after every kernel install that the initramfs carries Apple NVMe and
+  keyboard modules matching the kernel image; rebuild once via dracut on mismatch.
+
 * Thu Dec 24 2026 Ryan Murray <81541646+RyanTheTide@users.noreply.github.com> - 20261124-38
 - Check each distinct device tree once per run, eight at a time. An update
   checked every tree in up to four passes, one after the other, which took

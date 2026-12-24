@@ -1,0 +1,26 @@
+#!/usr/bin/bash
+# SPDX-License-Identifier: MIT
+# Verify that the newly built initramfs contains Apple NVMe and keyboard
+# modules matching the kernel image; rebuild once via dracut on mismatch.
+set -eu
+[[ ${1:-} == add ]] || exit 0
+kver=${2:-}
+entry_dir=${3:-}
+[[ -n $kver ]] || exit 0
+[[ ${KERNEL_INSTALL_LAYOUT:-} != uki ]] || exit 0
+
+checker=/usr/libexec/aurora/aurora-initrd-check
+[[ -x $checker ]] || exit 0
+
+if [[ -f /boot/vmlinuz-$kver && -f /boot/initramfs-$kver.img ]]; then
+    vmlinuz="/boot/vmlinuz-$kver"
+    initrd="/boot/initramfs-$kver.img"
+elif [[ -n $entry_dir && -f $entry_dir/linux && -f $entry_dir/initrd ]]; then
+    vmlinuz="$entry_dir/linux"
+    initrd="$entry_dir/initrd"
+else
+    exit 0
+fi
+
+exec "$checker" "$kver" "$vmlinuz" "$initrd" \
+    --rebuild dracut --force "$initrd" "$kver"
