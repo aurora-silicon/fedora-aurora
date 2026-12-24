@@ -8,7 +8,7 @@
 # Keep the checked library bytes: no strip or other rewriting.
 %global __os_install_post %{nil}
 %global upstream_version 11-9
-%global fex_commit 3ad7fcdbd2e5da5f01dc2ae9d62be758c53622be
+%global fex_commit aa9bc3c5009a4b69dda18cac7a321c9ff74aba97
 %global vkd3d_commit bfdb811c6d7ccd8c6151f19532654b063a6631f2
 %global steam_native_commit 2d597774ebbc07173ffeb28d6cefa33bab3654f1
 %global ge_ntdll_commit 44e93652cd067c9ba32f9c7c5479eaf88146ebf5
@@ -54,7 +54,7 @@ Source13: build-fex-wine.sh
 Source14: arm64x.py
 # GE-Proton11-9 dispatcher, fast wake and ARM64X verifier absent from Source201.
 Source15: aurora-steam-native-44e93652cd067c9ba32f9c7c5479eaf88146ebf5.tar.gz
-Source100: fex-emu-3ad7fcdbd2e5da5f01dc2ae9d62be758c53622be.tar.gz
+Source100: fex-emu-aa9bc3c5009a4b69dda18cac7a321c9ff74aba97.tar.gz
 Source101: cpp-optparse-9f94388a339fcbb0bc95c17768eb786c85988f6e.tar.gz
 Source102: drm-headers-3e49836995c1dcb3df709440ad2f270b569c6a5f.tar.gz
 Source103: jemalloc-8436195ad5e1bc347d9b39743af3d29abee59f06.tar.gz
@@ -328,6 +328,9 @@ test -x proton
 * Thu Dec 24 2026 DjDeveloperr <hey@djdev.me> - 11.9-19
 - Keep the sleeps after busy ARM64 NtYieldExecution calls short, for shorter
   frame spikes in games, with Steam Native 2d597774eb.
+
+* Thu Dec 24 2026 Aurora Silicon <hey@djdev.me> - 11.9-18
+- Rebuild the FEX Wine pair with FEX aa9bc3c500, matching fex-emu 2610-25.aurora.
 
 * Wed Dec 23 2026 DjDeveloperr <hey@djdev.me> - 11.9-17
 - Rebuild the FEX Wine pair with FEX 3ad7fcdbd2, matching fex-emu 2610-24.aurora.
