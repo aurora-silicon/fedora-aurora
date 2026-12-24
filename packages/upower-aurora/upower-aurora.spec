@@ -2,7 +2,7 @@
 Name: upower
 Epoch: 1
 Version: 1.91.5
-Release: 9%{?dist}.aurora
+Release: 10%{?dist}.aurora
 Summary: Power management service with Aurora macsmc battery estimates
 License: GPL-2.0-or-later
 URL: https://github.com/aurora-silicon/upower
@@ -75,7 +75,13 @@ grep -q test_macsmc_kernel_time_charge_units registered-tests.txt
 # only this one until the build container raises that limit.
 sed 's/.* - //' registered-tests.txt | grep -vx 'upower:Tests\.test_wacom_dongle' > selected-tests.txt
 test "$(wc -l < selected-tests.txt)" -eq "$(( $(wc -l < registered-tests.txt) - 1 ))"
-meson test -C %{_vpath_builddir} --num-processes %{_smp_build_ncpus} --print-errorlogs $(cat selected-tests.txt)
+# upowerd flushes its five history files to disk one by one, and the self-test
+# and test_battery_id_change allow one to two seconds for that. On a build
+# machine with a busy disk they fail at random, so the tests keep their
+# temporary files in memory.
+test_tmpdir=$(mktemp -d /dev/shm/upower-check.XXXXXX)
+trap 'rm -rf "$test_tmpdir"' EXIT
+TMPDIR="$test_tmpdir" meson test -C %{_vpath_builddir} --num-processes %{_smp_build_ncpus} --print-errorlogs $(cat selected-tests.txt)
 
 %install
 %meson_install
@@ -133,6 +139,10 @@ ln -s ../upower-charge-limit-migrate.service %{buildroot}%{_unitdir}/upower.serv
 %{_datadir}/dbus-1/interfaces/org.freedesktop.UPower*.xml
 
 %changelog
+* Fri Dec 25 2026 Ryan Murray <ryan@aurorasilicon.org> - 1:1.91.5-10.aurora
+- Keep the temporary files of the tests in memory: a busy disk made the
+  self-test and test_battery_id_change fail at random.
+
 * Mon Dec 21 2026 Ryan Murray <81541646+RyanTheTide@users.noreply.github.com> - 1:1.91.5-9.aurora
 - Leave out test_wacom_dongle on Fedora 44 too: it fails there at random for
   the same reason as on Fedora 45.
