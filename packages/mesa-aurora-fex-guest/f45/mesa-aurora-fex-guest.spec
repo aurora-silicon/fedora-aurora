@@ -11,9 +11,9 @@
 #            --define 'host_release 0.12.aurora.borealis.<12-hex>%%{?dist}' ...
 # Both lines provide mesa-dri-drivers and mesa-vulkan-drivers at their own
 # version-release, which is what this package requires.
-%{!?commit:%global commit 6e98bc6c8765cdc25fcf0a51d140827123203449}
+%{!?commit:%global commit 203ffb6c617a7cd33b134576a521edde63a6f890}
 %{!?host_version:%global host_version 27.0.0}
-%{!?host_release:%global host_release 21%{?dist}.aurora}
+%{!?host_release:%global host_release 22%{?dist}.aurora}
 %{!?host_epoch:%global host_epoch 1}
 %global debug_package %{nil}
 # Fedora's x86_64 build flags carry -m64 and would turn the i686 build into a
@@ -240,6 +240,17 @@ fi
 %{_presetdir}/80-aurora-fex-mesa.preset
 
 %changelog
+* Thu Dec 24 2026 DjDeveloperr <43033058+DjDeveloperr@users.noreply.github.com> - 1:27.0.0-22
+- Pin Mesa at 203ffb6c617a: seven fixes on top of 6e98bc6c8765. Games with
+  several ray generation shaders no longer lose the GPU on M4 with drm/asahi
+  (Ace Combat 8 demo). OpenGL keeps what was drawn earlier with antialiasing
+  and several color targets, and copies inside one texture give the right
+  pixels. A query no longer reports success with the value 0. Shaders that
+  read a multisampled texture with an offset compile on M3 and later.
+  Min/max samplers give the right values on cube maps and custom borders on
+  M1 and M2. The end of a constant buffer no longer reads as 0 on Macs
+  without soft faults.
+
 * Thu Dec 24 2026 Erik Bourget <erik@ebourget.net> - 1:27.0.0-21
 - Pin Mesa at 6e98bc6c8765. 64-bit x86 programs get OpenGL in Steam's
   container again; Cyberpunk 2077's launcher stopped with "Failed to create
