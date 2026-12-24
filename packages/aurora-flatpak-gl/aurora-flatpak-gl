@@ -51,6 +51,19 @@ env_ld="LD_LIBRARY_PATH=$gl/aurora/lib/mesa:/app/lib"
 old_dri="$legacy_dri:$gl_x86_64/lib/dri"
 env_dri="LIBGL_DRIVERS_PATH=$gl/aurora/lib/dri:$gl/lib/dri:$gl_x86_64/lib/dri"
 
+# Fedora Platform mounts GL.default at /usr/lib64/GL. Keep the existing
+# overrides recognizable during upgrades and on removal.
+managed=(-e "$legacy_vk" -e "$old_vk" -e "$legacy_egl" -e "$env_egl"
+         -e "$env_vk_aurora" -e "$env_vk_asahi" -e "$env_vk_aurora_unmasked"
+         -e "$legacy_dri" -e "$old_dri" -e "$env_dri" -e "$env_ld")
+fedora_lvp=/usr/lib64/GL/vulkan/icd.d/lvp_icd.aarch64.json
+env_vk_aurora+=":$fedora_lvp"
+env_vk_asahi+=":$fedora_lvp"
+env_vk_aurora_unmasked+=":$fedora_lvp"
+env_egl+=":/usr/lib64/GL/glvnd/egl_vendor.d/50_mesa.json"
+managed+=(-e "$env_vk_aurora" -e "$env_vk_asahi" -e "$env_vk_aurora_unmasked" -e "$env_egl")
+
+
 repo_refs() {
   local d=$repo/refs/heads/runtime/$id/aarch64 branch
   for branch in "$d"/*; do
@@ -178,8 +191,7 @@ enable() {
     for line in "$env_vk" "$env_egl" "$env_dri" "$env_ld"; do
       key=${line%%=*}
       if [ -f "$overrides" ] && grep "^$key=" "$overrides" |
-         grep -qvxF -e "$legacy_vk" -e "$old_vk" -e "$env_vk_aurora" -e "$env_vk_asahi" \
-           -e "$env_vk_aurora_unmasked" -e "$legacy_egl" -e "$legacy_dri" -e "$old_dri"; then
+         grep -qvxF "${managed[@]}"; then
         continue
       fi
       args+=("--env=$line")
@@ -205,8 +217,7 @@ remove_overrides() {
   # Check the redirection separately: a shell open failure can also return 1,
   # whereas grep returning 1 means the filter validly selected no lines.
   if exec {output_fd}>"$tmp"; then
-    grep -vxF -e "$env_vk_aurora" -e "$env_vk_aurora_unmasked" -e "$env_vk_asahi" -e "$env_egl" -e "$env_dri" \
-      -e "$old_dri" -e "$env_ld" -e "$old_vk" -e "$legacy_vk" -e "$legacy_egl" -e "$legacy_dri" "$overrides" >&"$output_fd" || filter_rc=$?
+    grep -vxF "${managed[@]}" "$overrides" >&"$output_fd" || filter_rc=$?
     exec {output_fd}>&- || filter_rc=2
   else
     filter_rc=2
