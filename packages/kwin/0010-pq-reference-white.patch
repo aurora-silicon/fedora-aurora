@@ -60,16 +60,16 @@ index 3d1bda3..32aaa63 100644
      DrmEnumProperty<Colorspace> colorspace;
      DrmProperty path;
 diff --git a/src/backends/drm/drm_output.cpp b/src/backends/drm/drm_output.cpp
-index 9254ca1..3cf430d 100644
+index 9254ca1..a76a12d 100644
 --- a/src/backends/drm/drm_output.cpp
 +++ b/src/backends/drm/drm_output.cpp
 @@ -440,15 +440,30 @@ double DrmOutput::calculateMaxArtificialHdrHeadroom(const State &next) const
      return std::min(maxPossibleHeadroom, maxHdrHeadroom);
  }
  
-+std::optional<double> DrmOutput::backlightPqReference(const State &next) const
++std::optional<double> DrmOutput::pqReferenceLuminance() const
 +{
-+    if (!isInternal() || !next.brightnessDevice || !m_connector->pqReferenceLuminance.isValid() || m_connector->pqReferenceLuminance.value() == 0) {
++    if (!isInternal() || !m_connector->pqReferenceLuminance.isValid() || m_connector->pqReferenceLuminance.value() == 0) {
 +        return std::nullopt;
 +    }
 +    return m_connector->pqReferenceLuminance.value();
@@ -78,7 +78,7 @@ index 9254ca1..3cf430d 100644
 +bool DrmOutput::hdrBrightnessInSoftware(const State &next) const
 +{
 +    const bool hdr = next.highDynamicRange && (capabilities() & Capability::HighDynamicRange);
-+    return hdr && !backlightPqReference(next);
++    return hdr && (!next.brightnessDevice || !pqReferenceLuminance());
 +}
 +
  std::shared_ptr<ColorDescription> DrmOutput::createColorDescription(const State &next) const
@@ -100,9 +100,9 @@ index 9254ca1..3cf430d 100644
          break;
      }
  
-+    if (const auto pqReference = backlightPqReference(next); effectiveHdr && pqReference) {
++    if (const auto pqReference = pqReferenceLuminance(); effectiveHdr && pqReference) {
 +        // The panel shows this PQ level at the white the backlight sets,
-+        // so the backlight stays the brightness control
++        // so reference white stays there even while no brightness device is attached
 +        maxReferenceLuminance = *pqReference;
 +    }
 +
@@ -139,7 +139,7 @@ index 9254ca1..3cf430d 100644
          // With DDC/CI, dimming should be applied in software only,
          // to avoid unnecessary EEPROM writes on the display side
 diff --git a/src/backends/drm/drm_output.h b/src/backends/drm/drm_output.h
-index d687da0..552f805 100644
+index d687da0..16c6137 100644
 --- a/src/backends/drm/drm_output.h
 +++ b/src/backends/drm/drm_output.h
 @@ -82,6 +82,15 @@ public:
@@ -148,9 +148,9 @@ index d687da0..552f805 100644
      double calculateMaxArtificialHdrHeadroom(const State &next) const;
 +    /**
 +     * The PQ level that a built-in panel shows at the white the backlight sets,
-+     * or nullopt if the driver doesn't say so or there's no backlight to control
++     * or nullopt if the driver doesn't say so
 +     */
-+    std::optional<double> backlightPqReference(const State &next) const;
++    std::optional<double> pqReferenceLuminance() const;
 +    /**
 +     * Whether brightness is applied to the HDR signal, with the backlight at 100%
 +     */
