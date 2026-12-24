@@ -73,6 +73,11 @@ Conflicts: mesa-aurora-vulkan-drivers < 1:27.0.0-10
 Conflicts: mesa-aurora-dri-drivers < 27.0.0-10
 Conflicts: mesa-aurora-vulkan-drivers < 27.0.0-10
 %endif
+# HDR is offered only on built-in panels where it was seen to work. An older
+# KWin keeps a saved "HDR on" there, and the panel stays at full brightness.
+%if 0%{?fedora} >= 45
+Conflicts: kwin < 6.8.4-3%{?dist}.aurora7
+%endif
 # SN012776 amp settings come from the DT that aura 1.0.0b5 fills in
 # (https://github.com/aurora-silicon/linux/pull/981,
 # https://github.com/aurora-silicon/aura/pull/75); under an older Stage 2
