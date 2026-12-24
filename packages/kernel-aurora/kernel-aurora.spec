@@ -273,7 +273,7 @@ fi
 %{_docdir}/aurora-userpages/
 
 %changelog
-* Wed Dec 23 2026 Aurora Silicon <hey@djdev.me> - 7.4.0-aurora9.1
+* Thu Dec 24 2026 Aurora Silicon <hey@djdev.me> - 7.4.0-aurora9.1
 - Linux 7.4, from aurora-silicon/linux at dae46dd.
 - Package the kernel that aurora-silicon/linux builds once for every
   distribution, instead of compiling it here. uname -r is now
@@ -281,6 +281,32 @@ fi
 - Add kernel-aurora-devel, for modules built on the Mac.
 - Require aura 1.0.0b23.1, the Stage 2 this kernel is tested with.
 - Removing a kernel no longer leaves its empty module folders behind.
+* Thu Dec 24 2026 Aurora Silicon <hey@djdev.me> - 7.3.0-94.aurora
+- Pin linux at ecd83d78d58a. The fans start earlier under load on many
+  Macs that got very hot, among them the 14-inch MacBook Pro and the Mac
+  mini with M4 and the Mac mini with M6. On Macs with the base M5, a
+  program less often loses its picture when another one draws at the same
+  time.
+
+* Thu Dec 24 2026 Aurora Silicon <hey@djdev.me> - 7.3.0-93.aurora
+- Pin linux at 81b8fa8119c8. Security fixes from Linux for network,
+  Bluetooth, USB input and sound. Please install all updates and restart.
+
+* Thu Dec 24 2026 Aurora Silicon <hey@djdev.me> - 7.3.0-92.aurora
+- Pin linux at 2da6454c36e9. The left-back USB-C port of the 14-inch
+  MacBook Pro with M5 Pro works. Wrong or missing parts of the picture on
+  Macs with M3 and M4 and graphics crashes on Macs with M5 should no
+  longer happen. Macs with M5 Pro could restart when another computer on
+  the USB-C cable restarted twice during one sleep. On the Mac mini with
+  M6, the picture on HDMI stays on at start.
+  A MacBook that was started with its lid closed can sleep.
+
+* Wed Dec 23 2026 Aurora Silicon <hey@djdev.me> - 7.3.0-91.aurora
+- Pin linux at bcdb2948b321. On the 14-inch and 16-inch MacBook Pro with
+  M4 Pro, the keyboard and trackpad could stop working after a deep sleep
+  until the Mac was switched off; this should no longer happen. The
+  16-inch MacBook Pro with M5 Pro gets graphics acceleration.
+
 * Wed Dec 23 2026 Aurora Silicon <hey@djdev.me> - 7.3.0-89.aurora
 - Pin linux at 97e6863748ac. With KDE on a MacBook Air with M4, the
   display could fail at the login screen and the Mac restart; this should

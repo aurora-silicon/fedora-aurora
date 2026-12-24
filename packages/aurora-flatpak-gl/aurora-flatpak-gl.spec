@@ -17,9 +17,9 @@
 #
 # Source10 is mandatory. scripts/build-rpm builds it for both supported
 # runtimes (or consumes AURORA_FLATPAK_GL_REPO_TAR). Never publish settings alone.
-%{!?commit:%global commit 11abc4b304605eb657f14f1a1c08cbd7a99950a8}
+%{!?commit:%global commit 6e98bc6c8765cdc25fcf0a51d140827123203449}
 %{!?host_version:%global host_version 27.0.0}
-%{!?host_release:%global host_release 19%{?dist}.aurora}
+%{!?host_release:%global host_release 21%{?dist}.aurora}
 %global shortcommit %{sub %{commit} 1 12}
 %global debug_package %{nil}
 %global __requires_exclude_from ^%{_datadir}/aurora-flatpak-gl/
@@ -104,6 +104,17 @@ fi
 %{_datadir}/aurora-flatpak-gl/
 
 %changelog
+* Thu Dec 24 2026 Erik Bourget <erik@ebourget.net> - 27.0.0-21
+- Pin Mesa at 6e98bc6c8765. 64-bit x86 programs get OpenGL in Steam's
+  container again; Cyberpunk 2077's launcher stopped with "Failed to create
+  OpenGL context".
+
+* Thu Dec 24 2026 Ryan Murray <ryan@aurorasilicon.org> - 27.0.0-20
+- Pin Mesa at 31cd8f72b079. On Macs with M3 and M4, a program that
+  computes on the graphics chip could now and then read old data, without
+  any message; on Macs with M1 and M2 only with two queues. This should no
+  longer happen.
+
 * Thu Dec 24 2026 Ryan Murray <ryan@aurorasilicon.org> - 27.0.0-19
 - Pin Mesa at 11abc4b30460. On the MacBook Pro with M6, the desktop no longer
   stays black except for the mouse pointer.
