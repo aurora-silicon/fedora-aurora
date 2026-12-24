@@ -100,6 +100,24 @@ client versions. Keep failed and fallback runs as evidence.
    reset, IOMMU fault, lost profile, or growing resource count. Repeat `vainfo`
    after seek, close and reopen testing.
 
+## Chromium
+
+Stock Fedora `chromium` builds aarch64 with `%global use_vaapi 0` and
+`%global use_v4l2_codec 1`. Without flags it falls back to software decode
+(0 AVD interrupts); forcing Chromium's native `V4L2VideoDecoder` stalls H.264,
+leaves AV1 in software, and hangs/resets AVD firmware on HEVC.
+
+`packages/chromium` imports Fedora's dist-git recipe via
+`scripts/import-fedora-chromium.py` with `%global use_vaapi 1` and
+`%global use_v4l2_codec 0` on aarch64 (matching upstream Chromium and Debian
+arm64) and adds `ChromeOSHWVBREncoding,VaapiIgnoreDriverChecks` to
+`/etc/chromium/chromium.conf` so VA-API stays active under Vulkan/WebGPU on
+Borealis. It is marked `# aurora-builder: heavy` (manual dispatch on 30/32-core
+arm64 runners). Until upstream Fedora flips `use_vaapi` to `1` on aarch64,
+official Google Chrome for Linux arm64 (`.rpm`) and Flathub
+`org.chromium.Chromium` (via `aurora-flatpak-gl`) also decode H.264, HEVC, VP9,
+AV1, 4K and 4K HDR10 on AVD without an Aurora rebuild.
+
 ## Other distributions
 
 ALARM installs the driver under `/usr/lib/dri` with the same relative aliases.
