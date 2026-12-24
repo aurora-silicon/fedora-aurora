@@ -1,9 +1,9 @@
 # aurora-silicon/linux compiles the kernel once for every distribution
 # (.github/workflows/kernel-dist.yml there). This recipe packages that build:
 # uname -r, the modules and their signatures are the same on each of them.
-# The published build of this commit, dist-release-7.4.0-aurora17:
-%global commit 13f3013b941da7e759a88d71eb9f1fb11b2d2bf7
-%global krel 7.4.0-aurora17
+# The published build of this commit, dist-release-7.4.0-aurora18:
+%global commit 302ed355f0622bb1b72eee9c621501bc80e65bb1
+%global krel 7.4.0-aurora18
 %global debug_package %{nil}
 # rpm's strip passes would rewrite each .ko and drop its signature, so they are
 # off; %%check verifies the signatures.
@@ -23,7 +23,7 @@
 Name: kernel-aurora
 Version: 7.4.0
 # aurora<build>.<packaging>: the second number is this recipe's own.
-Release: aurora17.1%{?dist}
+Release: aurora18.1%{?dist}
 Summary: Aurora kernel for Apple Silicon Macs
 License: GPL-2.0-only
 URL: https://github.com/aurora-silicon/linux
@@ -278,8 +278,8 @@ fi
 %{_docdir}/aurora-userpages/
 
 %changelog
-* Thu Dec 24 2026 Aurora Silicon <hey@djdev.me> - 7.4.0-aurora17.1
-- Linux 7.4, from aurora-silicon/linux at 13f3013.
+* Thu Dec 24 2026 Aurora Silicon <hey@djdev.me> - 7.4.0-aurora18.1
+- Linux 7.4, from aurora-silicon/linux at 302ed35.
 - Package the kernel that aurora-silicon/linux builds once for every
   distribution, instead of compiling it here. uname -r is now
   <version>-aurora<build>, the same on each of them.
