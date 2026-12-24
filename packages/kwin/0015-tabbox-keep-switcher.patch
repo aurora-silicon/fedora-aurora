@@ -122,7 +122,7 @@ index c9b3b08..bde9ce7 100644
  
  } // namespace Tabbox
 diff --git a/src/tabbox/switchers/thumbnail_grid/contents/ui/main.qml b/src/tabbox/switchers/thumbnail_grid/contents/ui/main.qml
-index a60f73b..26ff3e8 100644
+index a60f73b..68cb916 100644
 --- a/src/tabbox/switchers/thumbnail_grid/contents/ui/main.qml
 +++ b/src/tabbox/switchers/thumbnail_grid/contents/ui/main.qml
 @@ -19,11 +19,9 @@ import org.kde.kirigami as Kirigami
@@ -194,7 +194,27 @@ index a60f73b..26ff3e8 100644
                                      }
                                  }
                              }
-@@ -228,6 +235,5 @@ KWin.TabBoxSwitcher {
+@@ -197,7 +204,18 @@ KWin.TabBoxSwitcher {
+                         prefix: "hover"
+                     }
+ 
+-                    onCurrentIndexChanged: tabBox.currentIndex = thumbnailGridView.currentIndex;
++                    // While hidden, the view moves its own index along with the rows; take the switcher's when it opens.
++                    onCurrentIndexChanged: if (tabBox.visible) {
++                        tabBox.currentIndex = thumbnailGridView.currentIndex;
++                    }
++                    Connections {
++                        target: tabBox
++                        function onVisibleChanged() {
++                            if (tabBox.visible) {
++                                thumbnailGridView.currentIndex = Qt.binding(() => tabBox.currentIndex);
++                            }
++                        }
++                    }
+                 } // GridView
+ 
+                 Kirigami.PlaceholderMessage {
+@@ -228,6 +246,5 @@ KWin.TabBoxSwitcher {
              onSceneGraphError: () => {
                  // This slot is intentionally left blank, otherwise QtQuick may post a qFatal() message on a graphics reset.
              }
