@@ -1,4 +1,4 @@
-%global commit ecd83d78d58a70bf88fe002b3defbcd6675d9f55
+%global commit 2da6454c36e98be189f29fcc0728a1083b5e942e
 # APFS (aurora-silicon/apfs kmod/) is built with this kernel and installed
 # with its modules, so modules_install signs it with this build's key and
 # 'modprobe apfs' works on a stock install. Pinned in sources.json.
@@ -18,7 +18,7 @@
 %global ctxr_execmem 1
 Name: kernel-aurora
 Version: 7.3.0
-Release: 94%{?dist}.aurora
+Release: 95%{?dist}.aurora
 Summary: Aurora kernel for Apple Silicon Macs
 License: GPL-2.0-only
 URL: https://github.com/aurora-silicon/linux
@@ -249,6 +249,10 @@ fi
 %{_docdir}/aurora-userpages/
 
 %changelog
+* Thu Dec 24 2026 Aurora Silicon <hey@djdev.me> - 7.3.0-95.aurora
+- Pin linux at 2da6454c36e9. Back to the kernel from before the updates of
+  24 December.
+
 * Thu Dec 24 2026 Aurora Silicon <hey@djdev.me> - 7.3.0-94.aurora
 - Pin linux at ecd83d78d58a. The fans start earlier under load on many
   Macs that got very hot, among them the 14-inch MacBook Pro and the Mac
