@@ -1,6 +1,6 @@
 Name:    kwin
 Version: 6.8.4
-Release: 3%{?dist}.aurora8
+Release: 3%{?dist}.aurora9
 Summary: KDE Window manager
 
 License: BSD-2-Clause AND BSD-3-Clause AND CC0-1.0 AND GPL-2.0-only AND GPL-2.0-or-later AND GPL-3.0-only AND GPL-3.0-or-later AND LGPL-2.0-only AND LGPL-2.0-or-later AND LGPL-2.1-only AND LGPL-2.1-or-later AND LGPL-3.0-only AND (GPL-2.0-only OR GPL-3.0-only) AND (LGPL-2.1-only OR LGPL-3.0-only) AND MIT
@@ -43,6 +43,15 @@ Patch8: 0008-perceived-brightness.patch
 Patch9: 0009-hdr-not-offered.patch
 # Fullscreen windows go straight to an sRGB or P3 panel with the EDID profile too
 Patch10: 0010-edid-standard-primaries.patch
+# scene: pass the current time into frameTimeEstimation()
+# https://invent.kde.org/plasma/kwin/-/commit/2996437a4abacb9ef244ef0bf730fb069769f6f6
+Patch11: 2996437a4abacb9ef244ef0bf730fb069769f6f6.patch
+# Do not restart an active delayedVrrTimer on continuous non-driver repaints
+Patch12: 0011-renderloop-do-not-restart-delayed-vrr-timer.patch
+# Release hidden WindowThumbnailItem offscreen sources without breaking OffscreenQuickView
+Patch13: 0012-windowthumbnailitem-release-source-when-hidden.patch
+# Keep thumbnail_grid and switcher window warm across Alt+Tab opens
+Patch14: 0013-tabbox-keep-thumbnail-grid-warm.patch
 
 
 # Base
@@ -148,6 +157,9 @@ Requires:       %{name}-common%{?_isa} = %{version}-%{release}
 Requires:       kscreenlocker%{?_isa}
 Requires:       kf6-kirigami2%{?_isa}
 Requires:       kf6-kdeclarative%{?_isa}
+# KSvg 6.33.0 (commit 46d080a2) dropped the synchronous main-thread KImageCache
+# PNG serializer that stalled kwin_wayland 600 ms after opening Plasma dialogs
+Requires:       kf6-ksvg%{?_isa} >= 6.33.0
 Requires:       libplasma%{?_isa} >= %{plasma_version}
 Requires:       qt6-qtmultimedia%{?_isa}
 Requires:       qt6-qtdeclarative%{?_isa}
@@ -323,6 +335,14 @@ sed -i \
 
 
 %changelog
+* Thu Dec 24 2026 DjDeveloperr <hey@djdev.me> - 6.8.4-3.aurora9
+- Keep the thumbnail_grid task switcher and its window warm across opens,
+  release hidden WindowThumbnail offscreen sources, update ClientModel rows
+  in-place, and require kf6-ksvg >= 6.33.0 to avoid synchronous main-thread
+  PNG cache serialization stalls
+- Backport upstream frameTimeEstimation(now) and avoid restarting an active
+  delayedVrrTimer on non-driver repaints
+
 * Thu Dec 24 2026 DjDeveloperr <43033058+DjDeveloperr@users.noreply.github.com> - 6.8.4-3.aurora8
 - Show fullscreen windows without compositing on sRGB panels that use the
   built-in (EDID) color profile
