@@ -1,156 +1,108 @@
+# TEST BRANCH, never merged. Builds an image from a draft's own packages on top
+# of the published Testing repository. Nothing is signed, attested, released or
+# published. Installed systems trust only the production key and repository.
 name: Native Fedora Aurora images
 on:
   workflow_dispatch:
     inputs:
       profile:
-        description: Installation profile
         type: choice
         options: [fedora-gnome, fedora-kde, fedora-minimal]
         default: fedora-gnome
-      channel:
-        description: Update channel the installed system follows (testing keeps today's repository URL)
-        type: choice
-        options: [testing, stable, edge]
-        default: testing
-      edge-snapshot:
-        description: Signed Edge snapshot of the selected Fedora release
-        default: ''
-      fedora-release:
-        description: Fedora release of the image. Fedora 44 is frozen and gets no new images
-        type: choice
-        options: ['45']
-        default: '45'
+      package-run:
+        description: RPM build run of the draft
+        required: true
+      package-sha:
+        description: Commit that run must have built
+        required: true
+      packages:
+        description: Artifacts to take from it, separated by spaces
+        required: true
 permissions:
   contents: read
+  actions: read
 defaults:
   run:
     shell: bash
 jobs:
   image:
-    # AURORA_UBICLOUD_IMAGES=on: build on Ubicloud (main, not Edge: the Edge payload pin predates
-    # aurora-distributions#125, which
-    # accepts the attestation only from this run's own Ubicloud image job.
-    runs-on: >-
-      ${{ vars.AURORA_UBICLOUD_IMAGES == 'on' && github.repository == 'aurora-silicon/fedora-aurora' &&
-          github.ref == 'refs/heads/main' && inputs.channel != 'edge' &&
-          'ubicloud-standard-16-arm' || 'ubuntu-24.04-arm' }}
+    if: github.repository == 'aurora-silicon/fedora-aurora' && github.ref != 'refs/heads/main'
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 180
-    permissions:
-      contents: read
-      id-token: write
-      attestations: write
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
-      - name: Authenticate the Edge snapshot the image installs from
-        if: inputs.channel == 'edge'
+      - name: Fetch the draft's packages
         env:
           GH_TOKEN: ${{ github.token }}
-          FEDORA_RELEASE: ${{ inputs.fedora-release || '45' }}
-          EDGE_SNAPSHOT: ${{ inputs.edge-snapshot }}
+          PACKAGE_RUN: ${{ inputs.package-run }}
+          PACKAGE_SHA: ${{ inputs.package-sha }}
+          PACKAGES: ${{ inputs.packages }}
         run: |
           set -euo pipefail
-          python3 -c 'import os,sys; sys.path.insert(0,"scripts"); import edgelib; edgelib.snapshot(os.environ["EDGE_SNAPSHOT"], os.environ["FEDORA_RELEASE"])'
-          download="$RUNNER_TEMP/edge-snapshot"
-          gh release download "$EDGE_SNAPSHOT" --repo "$GITHUB_REPOSITORY" --dir "$download" \
-            --pattern 'repository-metadata-*' --pattern edge-sources.json --pattern SHA256SUMS
-          gh attestation verify "$download/repository-metadata-$EDGE_SNAPSHOT.tar.gz" --repo "$GITHUB_REPOSITORY" \
-            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/publish-edge.yml" \
-            --source-ref refs/heads/main --deny-self-hosted-runners --format json > "$download/attestation.json"
-          python3 - "$download" "$EDGE_SNAPSHOT" <<'PY'
-          import hashlib, json, sys
-          from pathlib import Path
-          sys.path.insert(0, 'scripts')
-          import edgelib
-          download = Path(sys.argv[1])
-          tag = sys.argv[2]
-          listed = {}
-          for line in (download / 'SHA256SUMS').read_text().splitlines():
-              digest, name = line.split(maxsplit=1)
-              listed[name.lstrip('*')] = digest
-          required = [f'repository-metadata-{tag}.tar.gz', f'repository-metadata-{tag}.tar.gz.asc', 'edge-sources.json']
-          expected = {}
-          for name in required:
-              path = download / name
-              if path.is_symlink() or not path.is_file():
-                  raise ValueError(f'missing Edge snapshot asset: {name}')
-              with path.open('rb') as stream:
-                  actual = hashlib.file_digest(stream, 'sha256').hexdigest()
-              if listed.get(name) != actual:
-                  raise ValueError(f'Edge snapshot asset differs from SHA256SUMS: {name}')
-              expected[name] = actual
-          edgelib.verify_single_attestation(
-              json.loads((download / 'attestation.json').read_text()),
-              expected,
-              source_ref='refs/heads/main',
-          )
-          PY
-          export GNUPGHOME="$RUNNER_TEMP/edge-gnupg"
-          mkdir -m 0700 "$GNUPGHOME"
-          gpg --batch --import keys/RPM-GPG-KEY-aurora
-          gpg --batch --verify "$download/repository-metadata-$EDGE_SNAPSHOT.tar.gz.asc" \
-            "$download/repository-metadata-$EDGE_SNAPSHOT.tar.gz"
-          mkdir -p out/edge-snapshot
-          python3 - "$download/repository-metadata-$EDGE_SNAPSHOT.tar.gz" out/edge-snapshot <<'PY'
-          import sys, tarfile
-          with tarfile.open(sys.argv[1]) as bundle:
-              bundle.extractall(sys.argv[2], filter='data')
-          PY
-          repository="out/edge-snapshot/$FEDORA_RELEASE/edge/aarch64"
-          gpg --batch --verify "$repository/repodata/repomd.xml.asc" "$repository/repodata/repomd.xml"
-          jq -e --arg tag "$EDGE_SNAPSHOT" --arg repo "$GITHUB_REPOSITORY" \
-            --arg fpr "$(cat keys/fingerprint.txt)" --argjson release "$FEDORA_RELEASE" \
-            '.channel == "edge" and .fedora == $release and .dry_run != true and .signing_key == $fpr
-             and .asset_base == ("https://github.com/" + $repo + "/releases/download/" + $tag)' \
-            "$repository/manifest.json"
-          cp "$download/edge-sources.json" out/edge-snapshot/edge-sources.json
-          {
-            echo "AURORA_EDGE_SNAPSHOT=$EDGE_SNAPSHOT"
-            echo "AURORA_EDGE_REPOSITORY=/src/$repository"
-            echo "AURORA_EDGE_SOURCES=/src/out/edge-snapshot/edge-sources.json"
-          } >> "$GITHUB_ENV"
-      - name: Build the ${{ inputs.channel || 'testing' }} image using verified Fedora and Aurora repositories
+          [[ $PACKAGE_RUN =~ ^[0-9]+$ && $PACKAGE_SHA =~ ^[0-9a-f]{40}$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PACKAGE_RUN" > "$RUNNER_TEMP/run.json"
+          jq -e --arg sha "$PACKAGE_SHA" --arg repo "$GITHUB_REPOSITORY" '.head_sha == $sha and
+            .path == ".github/workflows/rpms.yml" and .head_repository.full_name == $repo' "$RUNNER_TEMP/run.json"
+          # The image recipe and the packages come from the same commit.
+          git fetch --depth 1 origin "$PACKAGE_SHA"
+          git diff --exit-code --stat "$PACKAGE_SHA" HEAD -- . ':!.github/workflows/images.yml' ':!images/configure.py'
+          mkdir -p out/draft-packages
+          for name in $PACKAGES; do
+            [[ $name =~ ^rpm-f45-[a-z0-9.+-]+$ ]]
+            gh run download "$PACKAGE_RUN" --repo "$GITHUB_REPOSITORY" --name "$name" --dir "$RUNNER_TEMP/new/$name"
+            found=$(find "$RUNNER_TEMP/new/$name" -name '*.rpm' ! -name '*.src.rpm' ! -name '*-debuginfo-*' ! -name '*-debugsource-*' -print \
+              -exec cp -t out/draft-packages {} + | wc -l)
+            (( found > 0 )) || { echo "$name has no packages" >&2; exit 1; }
+          done
+          (cd out/draft-packages && sha256sum ./*.rpm) | tee package-changes.txt
+      - name: Build the test image
         env:
           PROFILE: ${{ inputs.profile }}
-          CHANNEL: ${{ inputs.channel || 'testing' }}
-          FEDORA_RELEASE: ${{ inputs.fedora-release || '45' }}
         run: |
           set -euo pipefail
-          [[ $FEDORA_RELEASE == 45 ]] || { echo 'Images are built for Fedora 45 only' >&2; exit 1; }
-          [[ $CHANNEL != edge || -n ${AURORA_EDGE_SNAPSHOT:-} ]] || { echo 'An Edge image needs its Edge snapshot' >&2; exit 1; }
           docker run --rm --privileged -v /dev:/dev -v /run/udev:/run/udev:ro -v "$PWD:/src" -w /src \
-            -e AURORA_EDGE_SNAPSHOT -e AURORA_EDGE_REPOSITORY -e AURORA_EDGE_SOURCES \
-            -e AURORA_REPOSITORY_URL="https://aurorasilicon.org/fedora-aurora/\$releasever/$CHANNEL/aarch64" \
-            "registry.fedoraproject.org/fedora:$FEDORA_RELEASE" bash -euo pipefail -c '
-              dnf install -y --setopt=fastestmirror=1 --setopt=timeout=15 --setopt=minrate=100000 kiwi-cli kiwi-systemdeps distribution-gpg-keys git gnupg2 python3 xz zstd btrfs-progs cryptsetup util-linux cpio e2fsprogs
+            -e AURORA_REPOSITORY_URL="https://aurorasilicon.org/fedora-aurora/\$releasever/testing/aarch64" \
+            registry.fedoraproject.org/fedora:45 bash -euo pipefail -c '
+              dnf install -y --setopt=fastestmirror=1 --setopt=timeout=15 --setopt=minrate=100000 createrepo_c kiwi-cli kiwi-systemdeps distribution-gpg-keys git gnupg2 python3 xz zstd btrfs-progs cryptsetup util-linux cpio e2fsprogs
+              createrepo_c --quiet out/draft-packages
+              rpm -qp --qf "%{NAME} %{EVR}\n" out/draft-packages/*.rpm 2>/dev/null | sort > out/draft.list
               bash scripts/build-image "$1"
             ' image "$PROFILE" 2>&1 | tee image-build.log
-      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        if: success()
-        with:
-          subject-path: out/*-filesystems.tar.zst
-      - name: Attest Edge image proof
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        if: success() && inputs.channel == 'edge'
-        with:
-          subject-path: out/*-installer/edge-image-proof.json
+      - name: Check that the image has the draft's packages
+        run: |
+          set -euo pipefail
+          lists=(out/*-image/*.packages)
+          (( ${#lists[@]} == 1 ))
+          python3 -I - "${lists[0]}" out/draft.list <<'PY' | tee -a package-changes.txt
+          import sys
+          # KIWI writes name|epoch|version|release|architecture|...
+          installed = {}
+          for line in open(sys.argv[1]):
+              name, epoch, version, release = line.split('|')[:4]
+              prefix = '' if epoch in ('(none)', 'None', '0', '') else epoch + ':'
+              installed[name] = f'{prefix}{version}-{release}'
+          wrong = 0
+          for line in open(sys.argv[2]):
+              name, evr = line.split()
+              evr = evr.removeprefix('0:')
+              if name in installed:
+                  same = installed[name] == evr
+                  wrong += not same
+                  print('ok' if same else 'WRONG', name, installed[name], 'draft', evr)
+          if wrong or 'kernel-aurora-core' not in installed:
+              raise SystemExit('the image does not have the draft packages')
+          PY
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
-          # The payload workflow takes a candidate by this name, which doesn't
-          # say the Fedora release: only Fedora 45 may be built here.
-          name: ${{ inputs.profile }}-candidate
+          name: ${{ inputs.profile }}-TEST-not-for-release
           compression-level: 0
           path: |
             image-build.log
+            package-changes.txt
             out/*-filesystems.tar.zst*
             out/*-installer/image.json
-            out/*-installer/edge-image-proof.json
-            out/*-installer/initramfs-inventory.txt
-            out/*-image/*.xz
-            out/*-image/*.sha256
             out/*-image/*.packages
-            out/*-image/*.log
-            out/*-description/aurora-image.json
-          retention-days: 14
+          retention-days: 7

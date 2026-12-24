@@ -324,6 +324,17 @@ exit 0
     })
     origin = ET.SubElement(node, "source", {"path": kiwi_source})
     ET.SubElement(origin, "signing", {"key": (destination.resolve() / key_name).as_uri()})
+    # TEST BRANCH: the draft's own packages, build artifacts of this repository
+    # the workflow checked. Only the builder knows this folder; the installed
+    # system keeps the published repository. The newest version wins.
+    draft = Path(__file__).resolve().parents[1] / "out/draft-packages"
+    if not (draft / "repodata/repomd.xml").is_file():
+        raise ValueError("the test image needs out/draft-packages")
+    node = ET.SubElement(repository, "repository", {
+        "type": "rpm-md", "alias": "aurora-draft", "sourcetype": "baseurl", "priority": "1",
+        "package_gpgcheck": "false",
+    })
+    ET.SubElement(node, "source", {"path": draft.as_uri()})
     write_xml(ET.ElementTree(repository), destination / "repositories/aurora.xml")
     repo_text, baseurls = re.subn(r"(?m)^baseurl=.*$", lambda _: f"baseurl={repository_url.rstrip('/')}",
                                   REPOSITORY_FILE.read_text())
