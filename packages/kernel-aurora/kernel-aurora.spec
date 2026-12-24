@@ -1,4 +1,4 @@
-%global commit ecd83d78d58a70bf88fe002b3defbcd6675d9f55
+%global commit 6174e5a8f1a1667cd8ee130ab97d7eb633847cb3
 # APFS (aurora-silicon/apfs kmod/) is built with this kernel and installed
 # with its modules, so modules_install signs it with this build's key and
 # 'modprobe apfs' works on a stock install. Pinned in sources.json.
@@ -18,7 +18,7 @@
 %global ctxr_execmem 1
 Name: kernel-aurora
 Version: 7.3.0
-Release: 94%{?dist}.aurora
+Release: 95%{?dist}.aurora
 Summary: Aurora kernel for Apple Silicon Macs
 License: GPL-2.0-only
 URL: https://github.com/aurora-silicon/linux
@@ -59,6 +59,9 @@ Conflicts: aurora-fido < 0.2.0-2
 # The self-check of speakerguardd-v2 before 0.69 (without speakerguardd#269)
 # writes it that way and fails, and the speakers stay at the kernel's floor.
 Conflicts: speakerguardd-v2 < 1.0.0~alpha.2-0.69
+# From this kernel on, the driver offers HDR only where the panel has it. An
+# older KWin with a saved HDR setting then loses its brightness keys.
+Conflicts: kwin < 6.8.4-3%{?dist}.aurora7
 # SN012776 amp settings come from the DT that aura 1.0.0b5 fills in
 # (https://github.com/aurora-silicon/linux/pull/981,
 # https://github.com/aurora-silicon/aura/pull/75); under an older Stage 2
@@ -249,6 +252,14 @@ fi
 %{_docdir}/aurora-userpages/
 
 %changelog
+* Fri Dec 25 2026 Aurora Silicon <hey@djdev.me> - 7.3.0-95.aurora
+- Pin linux at 6174e5a8f1a1. More security fixes from Linux. Please
+  restart after this update. The built-in screen offers HDR only on Macs
+  where it was seen to work, and brightness changes fade evenly. Macs with
+  M1 to M3 finish waking the internal disk before they sleep again. A
+  laptop with a USB network adapter or dock no longer hangs on its way
+  into sleep.
+
 * Thu Dec 24 2026 Aurora Silicon <hey@djdev.me> - 7.3.0-94.aurora
 - Pin linux at ecd83d78d58a. The fans start earlier under load on many
   Macs that got very hot, among them the 14-inch MacBook Pro and the Mac
