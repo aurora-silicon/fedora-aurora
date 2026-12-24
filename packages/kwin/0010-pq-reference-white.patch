@@ -1,0 +1,163 @@
+From 5b774e7f3e3504297e380bed0c87d906061d5d83 Mon Sep 17 00:00:00 2001
+From: Ryan Murray <ryan@aurorasilicon.org>
+Date: Thu, 24 Dec 2026 15:04:19 +1100
+Subject: [PATCH] drm: use the PQ reference white of built-in panels
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Some built-in panels scale PQ with their backlight: one PQ level shows at the
+white the backlight sets, and brighter levels use the headroom above it. The
+driver reports that level with the connector property PQ_REFERENCE_LUMINANCE,
+in cd/m².
+
+KWin does not know about this. It sends SDR white at the average brightness
+from the EDID, up to 500 cd/m², and holds the backlight at 100 %. On a panel
+with its white at PQ 100 cd/m² that is five times too bright, and everything
+above mid grey is cut off to white.
+
+When the property is there, put the reference white at that level and keep the
+backlight as the brightness control in HDR mode. Without it nothing changes.
+
+Signed-off-by: Ryan Murray <ryan@aurorasilicon.org>
+---
+ src/backends/drm/drm_connector.cpp |  2 ++
+ src/backends/drm/drm_connector.h   |  1 +
+ src/backends/drm/drm_output.cpp    | 33 ++++++++++++++++++++++++------
+ src/backends/drm/drm_output.h      |  9 ++++++++
+ 4 files changed, 39 insertions(+), 6 deletions(-)
+
+diff --git a/src/backends/drm/drm_connector.cpp b/src/backends/drm/drm_connector.cpp
+index 8cddae4..4541c95 100644
+--- a/src/backends/drm/drm_connector.cpp
++++ b/src/backends/drm/drm_connector.cpp
+@@ -159,6 +159,7 @@ DrmConnector::DrmConnector(DrmGpu *gpu, uint32_t connectorId)
+                                                                          QByteArrayLiteral("Right Side Up"),
+                                                                      })
+     , hdrMetadata(this, QByteArrayLiteral("HDR_OUTPUT_METADATA"))
++    , pqReferenceLuminance(this, QByteArrayLiteral("PQ_REFERENCE_LUMINANCE"))
+     , scalingMode(this, QByteArrayLiteral("scaling mode"), {
+                                                                QByteArrayLiteral("None"),
+                                                                QByteArrayLiteral("Full"),
+@@ -289,6 +290,7 @@ bool DrmConnector::updateProperties()
+     contentType.update(props);
+     panelOrientation.update(props);
+     hdrMetadata.update(props);
++    pqReferenceLuminance.update(props);
+     scalingMode.update(props);
+     colorspace.update(props);
+     path.update(props);
+diff --git a/src/backends/drm/drm_connector.h b/src/backends/drm/drm_connector.h
+index 3d1bda3..32aaa63 100644
+--- a/src/backends/drm/drm_connector.h
++++ b/src/backends/drm/drm_connector.h
+@@ -141,6 +141,7 @@ public:
+     DrmEnumProperty<DrmContentType> contentType;
+     DrmEnumProperty<PanelOrientation> panelOrientation;
+     DrmProperty hdrMetadata;
++    DrmProperty pqReferenceLuminance;
+     DrmEnumProperty<ScalingMode> scalingMode;
+     DrmEnumProperty<Colorspace> colorspace;
+     DrmProperty path;
+diff --git a/src/backends/drm/drm_output.cpp b/src/backends/drm/drm_output.cpp
+index 9254ca1..3cf430d 100644
+--- a/src/backends/drm/drm_output.cpp
++++ b/src/backends/drm/drm_output.cpp
+@@ -440,15 +440,30 @@ double DrmOutput::calculateMaxArtificialHdrHeadroom(const State &next) const
+     return std::min(maxPossibleHeadroom, maxHdrHeadroom);
+ }
+ 
++std::optional<double> DrmOutput::backlightPqReference(const State &next) const
++{
++    if (!isInternal() || !next.brightnessDevice || !m_connector->pqReferenceLuminance.isValid() || m_connector->pqReferenceLuminance.value() == 0) {
++        return std::nullopt;
++    }
++    return m_connector->pqReferenceLuminance.value();
++}
++
++bool DrmOutput::hdrBrightnessInSoftware(const State &next) const
++{
++    const bool hdr = next.highDynamicRange && (capabilities() & Capability::HighDynamicRange);
++    return hdr && !backlightPqReference(next);
++}
++
+ std::shared_ptr<ColorDescription> DrmOutput::createColorDescription(const State &next) const
+ {
+     const bool effectiveHdr = next.highDynamicRange && (capabilities() & Capability::HighDynamicRange);
+     const bool effectiveWcg = next.wideColorGamut && (capabilities() & Capability::WideColorGamut);
++    const bool softwareHdr = hdrBrightnessInSoftware(next);
+     double brightnessFactor = 1.0;
+-    if ((!next.brightnessDevice && next.allowSdrSoftwareBrightness) || effectiveHdr) {
++    if ((!next.brightnessDevice && next.allowSdrSoftwareBrightness) || softwareHdr) {
+         brightnessFactor = next.currentBrightness.value_or(next.brightnessSetting);
+     }
+-    if (!next.brightnessDevice || next.brightnessDevice->usesDdcCi() || effectiveHdr) {
++    if (!next.brightnessDevice || next.brightnessDevice->usesDdcCi() || softwareHdr) {
+         brightnessFactor *= next.currentDimming;
+     }
+ 
+@@ -525,6 +540,12 @@ std::shared_ptr<ColorDescription> DrmOutput::createColorDescription(const State
+         break;
+     }
+ 
++    if (const auto pqReference = backlightPqReference(next); effectiveHdr && pqReference) {
++        // The panel shows this PQ level at the white the backlight sets,
++        // so the backlight stays the brightness control
++        maxReferenceLuminance = *pqReference;
++    }
++
+     Colorimetry sdrColorimetry = Colorimetry::BT709.interpolateGamutTo(nativeColorimetry, next.sdrGamutWideness);
+     const double effectiveReferenceLuminance = 5 + (maxReferenceLuminance - 5) * brightnessFactor;
+     return std::make_shared<ColorDescription>(ColorDescription{
+@@ -572,8 +593,8 @@ bool DrmOutput::queueChanges(const std::shared_ptr<OutputChangeSet> &props)
+     m_nextState->dimming = props->dimming.value_or(m_state.dimming);
+     m_nextState->brightnessDevice = props->brightnessDevice.value_or(m_state.brightnessDevice);
+     const bool hdr = m_nextState->highDynamicRange && (capabilities() & Capability::HighDynamicRange);
+-    if (!hdr && m_nextState->brightnessDevice) {
+-        if (highDynamicRangeActive()) {
++    if (!hdrBrightnessInSoftware(*m_nextState) && m_nextState->brightnessDevice) {
++        if (hdrBrightnessInSoftware(m_state)) {
+             // HDR brightness is applied in software; the hardware must be
+             // updated even when the requested brightness has not changed.
+             m_nextState->currentBrightness.reset();
+@@ -686,7 +707,7 @@ void DrmOutput::applyQueuedChanges(const std::shared_ptr<OutputChangeSet> &props
+ 
+     m_renderLoop->setRefreshRate(refreshRate());
+ 
+-    if (m_state.brightnessDevice && highDynamicRangeActive() && isInternal()) {
++    if (m_state.brightnessDevice && hdrBrightnessInSoftware(m_state) && isInternal()) {
+         // This is usually not necessary with external monitors, as they default to 100% in HDR mode on their own,
+         // and is known to even cause problems with some buggy ones.
+         // This is however needed for laptop displays to have the desired luminance levels
+@@ -711,7 +732,7 @@ void DrmOutput::updateBrightness(double newBrightness, double newArtificialHdrHe
+         && m_state.currentDimming == newDimming) {
+         return;
+     }
+-    if (m_state.brightnessDevice && !highDynamicRangeActive()) {
++    if (m_state.brightnessDevice && !hdrBrightnessInSoftware(m_state)) {
+         double brightnessFactor = newBrightness;
+         // With DDC/CI, dimming should be applied in software only,
+         // to avoid unnecessary EEPROM writes on the display side
+diff --git a/src/backends/drm/drm_output.h b/src/backends/drm/drm_output.h
+index d687da0..552f805 100644
+--- a/src/backends/drm/drm_output.h
++++ b/src/backends/drm/drm_output.h
+@@ -82,6 +82,15 @@ public:
+ private:
+     void tryKmsColorOffloading(State &next);
+     double calculateMaxArtificialHdrHeadroom(const State &next) const;
++    /**
++     * The PQ level that a built-in panel shows at the white the backlight sets,
++     * or nullopt if the driver doesn't say so or there's no backlight to control
++     */
++    std::optional<double> backlightPqReference(const State &next) const;
++    /**
++     * Whether brightness is applied to the HDR signal, with the backlight at 100%
++     */
++    bool hdrBrightnessInSoftware(const State &next) const;
+     std::shared_ptr<ColorDescription> createColorDescription(const State &next) const;
+     Capabilities computeCapabilities() const;
+     void updateInformation();
+-- 
+2.98.0
+
