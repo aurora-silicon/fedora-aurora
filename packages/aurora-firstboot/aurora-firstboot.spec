@@ -2,11 +2,12 @@
 %global selinuxtype targeted
 Name: aurora-firstboot
 Version: 0.1.13
-Release: 24%{?dist}
+Release: 25%{?dist}
 Summary: Aurora per-install root encryption and Linux account setup
 License: MIT
 URL: https://github.com/aurora-silicon/aurora-platform
 Source0: aurora-firstboot-%{commit}.tar.gz
+Source1: 85-aurora-hide-apple-partitions.rules
 BuildArch: noarch
 BuildRequires: make systemd-rpm-macros
 Requires: bash cryptsetup >= 2.8 btrfs-progs util-linux coreutils systemd python3 shadow-utils sudo kbd procps-ng
@@ -94,6 +95,8 @@ install -Dm644 /dev/stdin %{buildroot}%{_unitdir}/plasmalogin.service.d/aurora-n
 # is a display commit, so a notch that is hidden already is left alone.
 ExecStartPre=-+/bin/sh -c 'if [ "$(cat /var/lib/aurora/control/notch 2>/dev/null)" = shown ]; then exit 0; fi; for f in /sys/class/drm/card*-eDP-*/notch; do if [ "$(cat "$f" 2>/dev/null)" = shown ]; then echo hidden > "$f"; fi; done'
 EOF
+# From aurora-platform#198; drop this once the pinned commit contains it.
+install -Dm644 %{SOURCE1} %{buildroot}%{_udevrulesdir}/85-aurora-hide-apple-partitions.rules
 install -Dm644 /dev/stdin %{buildroot}/usr/lib/systemd/system-preset/90-aurora-firstboot.preset <<'EOF'
 enable aurora-firstboot.service
 enable aurora-initrd-keymap.path
@@ -202,6 +205,7 @@ fi
 %{_unitdir}/systemd-growfs-root.service.d/aurora-growfs.conf
 %{_unitdir}/systemd-growfs@.service.d/aurora-growfs.conf
 /usr/lib/systemd/system-preset/90-aurora-firstboot.preset
+%{_udevrulesdir}/85-aurora-hide-apple-partitions.rules
 %{_datadir}/selinux/packages/%{selinuxtype}/aurora_firstboot.pp
 
 %files -n aurora-power-budget
@@ -237,6 +241,11 @@ fi
 %{_datadir}/selinux/packages/%{selinuxtype}/aurora_secboot.pp
 
 %changelog
+* Thu Dec 24 2026 Ryan Murray <ryan@aurorasilicon.org> - 0.1.13-25
+- Hide internal Apple Silicon system and APFS partitions from desktop docks and
+  file managers via UDISKS_IGNORE=1 (aurora-platform#198); external APFS drives
+  stay visible.
+
 * Tue Dec 22 2026 Ryan Murray <ryan@aurorasilicon.org> - 0.1.13-24
 - Do not hide the notch at login when 'aurora-control notch on' is saved, and
   leave a notch that is hidden already alone.
