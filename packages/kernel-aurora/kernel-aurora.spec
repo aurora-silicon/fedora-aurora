@@ -286,6 +286,14 @@ fi
 - Add kernel-aurora-devel, for modules built on the Mac.
 - Require aura 1.0.0b23.1, the Stage 2 this kernel is tested with.
 - Removing a kernel no longer leaves its empty module folders behind.
+
+* Thu Dec 24 2026 BL3IP <230514768+BL3IP@users.noreply.github.com> - 7.3.0-95.aurora
+- Enable KASLR, MGLRU, sched_ext, crash dumps, livepatch, fs-verity,
+  memory-failure handling, AF_XDP, I/O latency cgroups and hardened usercopy
+  in fedora.config, matching Fedora's kernel and aurora_defconfig.
+  validate-config.py now fails the build if Kconfig drops any of them, or
+  E0PD, which keeps KASLR from turning page table isolation on.
+
 * Thu Dec 24 2026 Aurora Silicon <hey@djdev.me> - 7.3.0-94.aurora
 - Pin linux at ecd83d78d58a. The fans start earlier under load on many
   Macs that got very hot, among them the 14-inch MacBook Pro and the Mac
