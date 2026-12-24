@@ -322,6 +322,7 @@ sed -i \
 * Thu Dec 24 2026 Ryan Murray <ryan@aurorasilicon.org> - 6.8.4-3.aurora6
 - Make the brightness slider and keys change built-in panels in steps that look
   even; the first key press no longer jumps from 1 to 25 nits
+- Tell clients which brightness scale built-in panels use
 
 * Thu Dec 24 2026 Ryan Murray <ryan@aurorasilicon.org> - 6.8.4-3.aurora5
 - Learn how early the display controller needs a frame: windows and scrolling
