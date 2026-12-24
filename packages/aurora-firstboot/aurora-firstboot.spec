@@ -1,8 +1,8 @@
-%global commit 3ef4cd0df1703c17966f24f92a19431f85c492e9
+%global commit b881c78738bfc86b70929f3ac7a5fef04665609d
 %global selinuxtype targeted
 Name: aurora-firstboot
 Version: 0.1.13
-Release: 24%{?dist}
+Release: 25%{?dist}
 Summary: Aurora per-install root encryption and Linux account setup
 License: MIT
 URL: https://github.com/aurora-silicon/aurora-platform
@@ -201,6 +201,7 @@ fi
 %{_unitdir}/plymouth-quit.service.d/aurora-firstboot.conf
 %{_unitdir}/systemd-growfs-root.service.d/aurora-growfs.conf
 %{_unitdir}/systemd-growfs@.service.d/aurora-growfs.conf
+%{_udevrulesdir}/85-aurora-hide-apple-partitions.rules
 /usr/lib/systemd/system-preset/90-aurora-firstboot.preset
 %{_datadir}/selinux/packages/%{selinuxtype}/aurora_firstboot.pp
 
@@ -237,6 +238,10 @@ fi
 %{_datadir}/selinux/packages/%{selinuxtype}/aurora_secboot.pp
 
 %changelog
+* Fri Dec 25 2026 Ryan Murray <ryan@aurorasilicon.org> - 0.1.13-25
+- Apple's own partitions on the built-in disk no longer show up as drives in
+  the file manager and the dock (aurora-platform#198).
+
 * Tue Dec 22 2026 Ryan Murray <ryan@aurorasilicon.org> - 0.1.13-24
 - Do not hide the notch at login when 'aurora-control notch on' is saved, and
   leave a notch that is hidden already alone.
