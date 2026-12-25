@@ -20,8 +20,11 @@ class HardwareMuxTests(unittest.TestCase):
             files = fedoralib.recipe_files(ROOT, 'ffmpeg', release)
             spec = files['ffmpeg.spec'].read_text()
             prep = spec.split('%autosetup -S git_am', 1)[1].split('%build', 1)[0]
-            for name in ('ffmpeg-first-packet-headers.patch', 'ffmpeg-v4l2-early-eof.patch',
-                         'ffmpeg-upstream-empty-flush.patch', 'ffmpeg-v4l2-output-color.patch'):
+            shared = ['ffmpeg-first-packet-headers.patch', 'ffmpeg-v4l2-early-eof.patch',
+                      'ffmpeg-v4l2-output-color.patch']
+            self.assertNotIn('ffmpeg-upstream-empty-flush.patch', spec)
+            self.assertFalse((ROOT / 'packages' / 'ffmpeg' / 'ffmpeg-upstream-empty-flush.patch').exists())
+            for name in shared:
                 with self.subTest(release=release, patch=name):
                     self.assertEqual(files[name], ROOT / 'packages' / 'ffmpeg' / name)
                     numbers = re.findall(rf'(?m)^Source(\d+):\s+{re.escape(name)}$', spec)

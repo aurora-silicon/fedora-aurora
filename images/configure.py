@@ -145,6 +145,14 @@ def write_xml(tree, path):
     tree.write(path, encoding="utf-8", xml_declaration=True)
 
 
+# KIWI writes its own dnf5 configuration and ignores the host's, so a mirror
+# that sends 1 kB/s would keep the build waiting. KIWI runs this script on the
+# file it writes for each Fedora repository; dnf5 then changes to another mirror.
+REPOSITORY_SPEED = "repository-speed.sh"
+REPOSITORY_SPEED_SCRIPT = """#!/bin/bash
+set -euo pipefail
+printf 'minrate=200k\\ntimeout=15\\n' >> "$1"
+"""
 EDGE_REPOSITORY_URL = "https://aurorasilicon.org/fedora-aurora/$releasever/edge/aarch64"
 
 
@@ -211,6 +219,19 @@ def prepare(source, destination, profile, repository_url, key, fingerprint, lock
     with fstab_script.open("a") as script:
         script.write(ESP_FSCK)
 
+    # KIWI runs this in the image root last, after every package is installed.
+    last = destination / "pre_disk_sync.sh"
+    text = last.read_text()
+    if text.count("\nexit 0\n") != 1:
+        raise ValueError("upstream final image script changed; review the integration")
+    last.write_text(text.replace("\nexit 0\n", """
+# aurora-install-keys makes the BrlAPI key on each Mac at its first boot.
+rm -f /etc/brlapi.key
+
+exit 0
+"""))
+
+    (destination / REPOSITORY_SPEED).write_text(REPOSITORY_SPEED_SCRIPT)
     # No Asahi kernel, bootloader or branding repository can replace Aurora RPMs.
     (destination / "repositories/asahi.xml").unlink()
     for path in destination.rglob("*.xml"):
@@ -232,6 +253,7 @@ def prepare(source, destination, profile, repository_url, key, fingerprint, lock
                     raise ValueError(f"upstream repository {parent.get('alias')} has no signing key; "
                                      "review the integration")
                 parent.set("package_gpgcheck", "true")
+                parent.set("customize", REPOSITORY_SPEED)
             for node in list(parent):
                 if node.tag == "package" and node.get("name") in REPLACED | set(STOCK_FIRMWARE):
                     parent.remove(node)
@@ -258,14 +280,9 @@ def prepare(source, destination, profile, repository_url, key, fingerprint, lock
             node.set("from", "this://./repositories/aurora.xml")
     write_xml(tree, destination / "config.xml")
 
-    packages_by_component = PACKAGES.copy()
-    if lock["fedora_release"] == "45":
-        component = "components/desktop-environments.xml"
-        desktop_profile, desktop_packages = packages_by_component[component]
-        packages_by_component[component] = (desktop_profile, [*desktop_packages, "aurora-mpv-defaults"])
     additions = [
         *((name, selected_profile, packages, "package", False)
-          for name, (selected_profile, packages) in packages_by_component.items()),
+          for name, (selected_profile, packages) in PACKAGES.items()),
         *((name, selected_profile, packages, "package", True)
           for name, groups in PROFILE_PACKAGES.items()
           for selected_profile, packages in groups),
@@ -369,6 +386,25 @@ if [[ -f /usr/lib/systemd/system/gdm.service &&
     echo 'GNOME images must create the owner with GNOME Initial Setup' >&2
     exit 1
 fi
+# GDM gives GNOME Initial Setup a temporary user and needs only its group, which
+# is all GNOME's own package adds. Fedora's adds a real user of the same name:
+# the first session then runs with the wrong user ID and fails, and the text
+# console shows until GDM has started a second one.
+if grep -Eqs '^u!? +gnome-initial-setup ' /usr/lib/sysusers.d/gnome-initial-setup.conf; then
+    mkdir -p /etc/sysusers.d /etc/tmpfiles.d
+    echo 'g gnome-initial-setup -' >/etc/sysusers.d/gnome-initial-setup.conf
+    echo 'd /var/lib/gnome-initial-setup 0755 root gnome-initial-setup -' \
+        >/etc/tmpfiles.d/gnome-initial-setup.conf
+    if grep -q '^gnome-initial-setup:' /etc/passwd; then
+        userdel gnome-initial-setup
+    fi
+    systemd-sysusers gnome-initial-setup.conf
+    if grep -q '^gnome-initial-setup:' /etc/passwd ||
+       ! grep -q '^gnome-initial-setup:' /etc/group; then
+        echo 'GNOME Initial Setup must have a group and no user of its own' >&2
+        exit 1
+    fi
+fi
 if [[ -f /usr/lib/systemd/system/gdm.service ]] && ! rpm -q gnome-extensions-app >/dev/null; then
     echo 'GNOME images must ship gnome-extensions-app' >&2
     exit 1
@@ -462,7 +498,7 @@ exit 0
                    "boot_manager": "grub2", "initramfs": "dracut"},
         "packages": {
             name: [*packages, *(pkg for _, extra in PROFILE_PACKAGES.get(name, []) for pkg in extra)]
-            for name, (_, packages) in packages_by_component.items()
+            for name, (_, packages) in PACKAGES.items()
         },
         "excluded_packages": {name: packages for name, (_, packages) in EXCLUDED.items()},
         "build_command": ["kiwi-ng", "--target-arch=aarch64", "--type=oem", f"--profile={PROFILES[profile]}",

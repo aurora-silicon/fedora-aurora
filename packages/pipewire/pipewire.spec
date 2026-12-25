@@ -151,6 +151,10 @@ Patch1015:      1015-filter-graph-let-a-volume-control-carry-the-mute-sof.patch
 # weak or displaced opening of a speaker stream that starts the graph
 # (speakerguardd#417). Sent upstream.
 Patch1016:      1016-impl-node-preserve-async-slot-parity-on-driver-change.patch
+# filter-graph: a stream without a buffer for one cycle left the plugins on the
+# previous one, which may be freed by then: PipeWire crashed in the speaker
+# graph (aurora-silicon/pipewire#5).
+Patch1017:      1017-filter-graph-connect-a-NULL-process-buffer-like-an-u.patch
 # Let screen recorders try the next pipeline on a caps mismatch (#935).
 Patch1018:      1018-gst-report-incompatible-source-caps.patch
 # module-rtp: upstream 593bfe23 and 7d6224c6 (master only). 1.6 stamps the
@@ -1031,21 +1035,24 @@ systemctl --no-reload preset --global pipewire.socket >/dev/null 2>&1 || :
 %{_datadir}/pipewire/pipewire.conf.d/50-raop.conf
 
 %changelog
-* Tue Dec 22 2026 Ryan Murray <ryan@aurorasilicon.org> - 1.6.12-1.aurora4
+* Thu Dec 24 2026 Ryan Murray <ryan@aurorasilicon.org> - 1.6.12-1.aurora4
 - Start every AirPlay session: a receiver that answered early, or a quick
   restart, left the speaker silent until the sink was suspended (Patch1022)
 - Look an AirPlay speaker up again when its network link went away or came back
   with another address (Patch1023)
 - Recover when a speaker misses the end of a session or hangs up, and back off
   from a wrong password (Patch1024)
-
-* Mon Dec 21 2026 Ryan Murray <ryan@aurorasilicon.org> - 1.6.12-1.aurora3
 - Stamp AirPlay packets with the start time the session announced, not minutes
   after it (Patch1019, upstream backport)
 - Keep an AirPlay speaker while any network interface still announces it
   (Patch1020)
 - Retry a receiver that refuses this computer every 10 minutes instead of every
   minute, and name the one that wants a password (Patch1021)
+
+* Thu Dec 24 2026 Ryan Murray <81541646+RyanTheTide@users.noreply.github.com> - 1.6.12-1.aurora3
+- filter-graph: play silence when a stream has no buffer for a cycle, instead
+  of reading the previous one, which may be freed (crash in the speaker graph)
+  (Patch1017)
 
 * Sat Dec 19 2026 DjDeveloperr <43033058+DjDeveloperr@users.noreply.github.com> - 1.6.12-1.aurora2
 - Fail incompatible GStreamer source caps promptly during screencast fallback.

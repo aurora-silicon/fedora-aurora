@@ -1,11 +1,11 @@
 # Aurora's Steam: the aurora-steam-native launcher for Valve's native ARM64
 # Linux client, plus `steam` so that `dnf install steam` installs it. Valve's
 # client is downloaded per user on the first start; nothing from Valve ships.
-%global commit 048670c2edc9e220a12d503079c1d89843ef4973
+%global commit 7bec4f582d95d266be343339aa74dc8735aa16d0
 %global lib %{_libexecdir}/aurora-steam-native
 Name: aurora-steam-native
 Version: 0
-Release: 16.git048670c%{?dist}
+Release: 18.git7bec4f5%{?dist}
 Summary: Valve's native ARM64 Steam client in a 4 KiB page process tree
 License: MIT
 URL: https://github.com/aurora-silicon/aurora-steam-native
@@ -63,6 +63,10 @@ Requires: %{name} = %{version}-%{release}
 # aurora-gamemode brings gamemoded and Aurora's settings.
 # AURORA_STEAM_GAMEMODE=0 turns it off.
 Recommends: aurora-gamemode
+# Valve's udev rules give the logged-in user /dev/uinput, where Steam Input makes
+# its virtual gamepads, and the hidraw nodes of the controllers Steam drives itself.
+Requires: steam-devices
+Requires(post): steam-devices kmod systemd systemd-udev
 
 %description -n steam
 `steam` for Aurora on Apple Silicon. The first start installs Valve's native
@@ -128,7 +132,7 @@ done
 bash -n %{buildroot}%{lib}/proton-env
 grep -q '^userpages=${AURORA_USERPAGES_LAUNCHER:-%{_bindir}/userpages}$' %{buildroot}%{_bindir}/steam
 grep -q '^lib=%{lib}$' %{buildroot}%{_bindir}/steam
-for t in tests/test-steam-native4k-launch-env.py tests/test-offline-installer.py tests/test-steam-helper-modes.py tests/test-aurora-play-settings.py tests/test-aurora-core-pinner.py tests/test-aurora-fex-vk.py; do
+for t in tests/test-steam-native4k-launch-env.py tests/test-offline-installer.py tests/test-steam-helper-modes.py tests/test-aurora-play-settings.py tests/test-aurora-core-pinner.py tests/test-aurora-fex-vk.py tests/test-steam-default-proton.py; do
   python3 -I "$t"
 done
 test -x %{buildroot}%{_bindir}/aurora-fex-vk
@@ -137,6 +141,16 @@ test -x %{buildroot}%{_bindir}/aurora-core-pin
 %{buildroot}%{_bindir}/aurora-core-pin --help >/dev/null
 python3 %{SOURCE5} bin/aurora-play
 python3 %{SOURCE6} install-steam-arm64.py
+
+%post -n steam
+# Until its module loads, /dev/uinput is a static node, whose permissions udev
+# sets only when it starts. Load it under the new rules, so that controllers
+# work before the next boot.
+if [ -S /run/udev/control ] && ! systemd-detect-virt -q --chroot; then
+  udevadm control --reload >/dev/null 2>&1 || :
+  modprobe -q uinput || :
+  udevadm trigger --sysname-match=uinput >/dev/null 2>&1 || :
+fi
 
 %files
 %license LICENSES/MIT.txt
@@ -153,6 +167,17 @@ python3 %{SOURCE6} install-steam-arm64.py
 %{_datadir}/applications/steam.desktop
 
 %changelog
+* Tue Dec 22 2026 DjDeveloperr <hey@djdev.me> - 0-18.git7bec4f5
+- Use Aurora Proton for Windows games unless another tool is chosen in Steam.
+- Link the x86 Steam SDK directories before each start, for native x86 games.
+- Start host programs such as xdg-open without the client's libraries.
+- Give Steam the caller's umask and cut its console log to 8 MiB at each start.
+
+* Mon Dec 21 2026 DjDeveloperr <hey@djdev.me> - 0-17.git048670c
+- steam: require steam-devices, so that Steam Input's virtual gamepads and the
+  controllers Steam drives itself (DualSense, Switch Pro, 8BitDo, Steam
+  Controller) work for the logged-in user, without a reboot after installing.
+
 * Sun Dec 20 2026 DjDeveloperr <hey@djdev.me> - 0-16.git048670c
 - Restore executable shader helpers on existing Steam installations.
 
