@@ -1,6 +1,6 @@
 Name:    kwin
 Version: 6.8.4
-Release: 3%{?dist}.aurora8
+Release: 3%{?dist}.aurora9
 Summary: KDE Window manager
 
 License: BSD-2-Clause AND BSD-3-Clause AND CC0-1.0 AND GPL-2.0-only AND GPL-2.0-or-later AND GPL-3.0-only AND GPL-3.0-or-later AND LGPL-2.0-only AND LGPL-2.0-or-later AND LGPL-2.1-only AND LGPL-2.1-or-later AND LGPL-3.0-only AND (GPL-2.0-only OR GPL-3.0-only) AND (LGPL-2.1-only OR LGPL-3.0-only) AND MIT
@@ -27,9 +27,9 @@ Patch1: 0001-nightlight-ambient-white-point.patch
 # Aurora: the Mission Control key (F3 on Apple keyboards, Qt::Key_LaunchA)
 # also toggles the overview, next to Meta+W
 Patch2: 0002-overview-mission-control-key.patch
-# Keep fractional-scale output sizes independent of the desktop origin
+# Keep fractional-scale output sizes and scanout targets exact
 Patch3: 0003-output-viewport.patch
-# Keep a snapped output edge free of windows confined to an adjacent display
+# Keep adjacent displays free of windows and boundary repaints confined to another display
 Patch4: 0004-output-boundary.patch
 Patch5: 0005-map-xf86info.patch
 # Bound DRM retries when layer configuration or a link recovery modeset fails
@@ -323,6 +323,12 @@ sed -i \
 
 
 %changelog
+* Thu Dec 24 2026 DjDeveloperr <43033058+DjDeveloperr@users.noreply.github.com> - 6.8.4-3.aurora9
+- Keep fullscreen direct-scanout target rectangles exact on fractional-scale
+  displays instead of rounding off by a pixel
+- Stop windows confined to one display from waking and repainting an adjacent
+  idle display across fractional-scale boundaries
+
 * Thu Dec 24 2026 DjDeveloperr <43033058+DjDeveloperr@users.noreply.github.com> - 6.8.4-3.aurora8
 - Show fullscreen windows without compositing on sRGB panels that use the
   built-in (EDID) color profile
