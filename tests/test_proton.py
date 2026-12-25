@@ -702,9 +702,12 @@ class ProtonSources(unittest.TestCase):
             'ge-proton11-9/wine-arm64-futex-queue-fast-wake.patch',
             'wine-ntdll-unwind-seqlock-cache.patch',
         ])
+        self.assertIn('https://codeload.github.com/aurora-silicon/dxvk/tar.gz/',
+                      pin['extra_sources']['dxvk']['source_url'])
         self.assertEqual(macros['dxvk_commit'], pin['extra_sources']['dxvk']['commit'])
-        self.assertEqual(macros['dxvk_patches'].split(), ['event-query-routing', 'storage-oom'])
-        self.assertEqual(len(macros['ge_dxvk_patches'].split()), 10)
+        self.assertNotIn('dxvk_patches', macros)
+        self.assertIn('DXVK_PATCHES=""', spec)
+        self.assertEqual(len(macros['ge_dxvk_patches'].split()), 7)
         verify_spec = importlib.util.spec_from_file_location('verify_proton', vendored.with_name('verify-proton.py'))
         verify = importlib.util.module_from_spec(verify_spec)
         verify_spec.loader.exec_module(verify)
