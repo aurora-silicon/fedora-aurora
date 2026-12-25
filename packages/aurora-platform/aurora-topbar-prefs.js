@@ -63,7 +63,7 @@ export default class AuroraTopBarPreferences extends ExtensionPreferences {
 
         const heightRow = new Adw.SwitchRow({
             title: 'Fit top bar around camera cutout',
-            subtitle: 'Make the top bar taller when needed. Turn off to let GNOME or another extension set its height.',
+            subtitle: 'Make the top bar taller when needed, and keep windows below the cutout when the built-in display is not the primary one. Turn off to let GNOME or another extension set its height.',
         });
 
         settings.bind(

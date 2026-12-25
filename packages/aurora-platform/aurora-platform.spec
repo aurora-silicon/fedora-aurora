@@ -3,7 +3,7 @@
 
 Name: aurora-platform
 Version: 44
-Release: 101%{?dist}
+Release: 102%{?dist}
 Summary: Aurora Apple Silicon hardware stack
 License: MIT
 URL: https://github.com/aurora-silicon/fedora-aurora
@@ -501,6 +501,10 @@ fi
 %{_unitdir}/user@.service.d/60-aurora-gdm-monitors-sync.conf
 
 %changelog
+* Fri Dec 25 2026 FormalSnake - 44-102
+- aurora-gnome-topbar: keep windows below the notch or camera cutout when the
+  built-in display is not the primary monitor and so has no top bar.
+
 * Thu Dec 24 2026 BL3IP <230514768+BL3IP@users.noreply.github.com> - 44-101
 - aurora-platform-kdump: keep the crash kernel at 512 MiB. kdump-utils wrote
   its own default over every boot entry when it was installed or updated, and

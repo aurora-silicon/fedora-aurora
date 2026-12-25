@@ -6,7 +6,9 @@
 // left of the cutout, time immediately right of it, staying clear of the
 // privacy indicator line and glow. Clicking either opens the normal date and
 // calendar menu. Notchless displays, notch-hidden (cropped) mode, and external
-// primary monitors keep GNOME's standard centred clock.
+// primary monitors keep GNOME's standard centred clock. A built-in display that
+// is not the primary one has no top bar, so a black strip as tall as the cutout
+// keeps windows below it.
 
 import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
@@ -240,6 +242,7 @@ export default class AuroraTopBar extends Extension {
         this._rightOrigAlignment = 0.5;
         this._syncing = false;
         this._appliedPanelHeight = null;
+        this._cutoutStrip = null;
         this._appliedCornerInsets = null;
         this._origCornerStyles = null;
         this._panelStyleChangedId = 0;
@@ -274,10 +277,16 @@ export default class AuroraTopBar extends Extension {
             this._syncHeightMonitoring();
             this._syncLayout();
         });
+        // Work area signals still fire once the shell has taken its actors down on exit.
+        this._connect(Main.layoutManager.uiGroup, 'destroy', () => {
+            this._enabled = false;
+        });
         this._connect(Main.sessionMode, 'updated',
             () => this._syncLayout());
         this._connect(Main.layoutManager, 'monitors-changed',
             () => this._syncLayout());
+        this._connect(global.display, 'in-fullscreen-changed',
+            () => this._syncCutoutStrip());
         this._connect(global.display, 'workareas-changed',
             () => this._syncLayout());
         this._connect(
@@ -349,17 +358,27 @@ export default class AuroraTopBar extends Extension {
         return ind;
     }
 
+    _getLogicalMonitors() {
+        return global.backend.get_monitor_manager()?.get_logical_monitors?.() ?? [];
+    }
+
     _findPrimaryBuiltIn() {
-        const monitor = Main.layoutManager.primaryMonitor;
-        if (!monitor)
-            return null;
-
-        const manager = global.backend.get_monitor_manager();
-        const logicalMonitors = manager?.get_logical_monitors?.() ?? [];
         const primaryIndex = Main.layoutManager.primaryIndex;
+        return this._describeBuiltIn(
+            this._getLogicalMonitors().find(l => l.get_number() === primaryIndex));
+    }
 
-        const logical = logicalMonitors.find(l => l.get_number() === primaryIndex);
-        if (!logical)
+    _findSecondaryBuiltIn() {
+        const primaryIndex = Main.layoutManager.primaryIndex;
+        return this._getLogicalMonitors()
+            .filter(l => l.get_number() !== primaryIndex)
+            .map(l => this._describeBuiltIn(l))
+            .find(builtin => builtin !== null) ?? null;
+    }
+
+    _describeBuiltIn(logical) {
+        const monitor = logical && Main.layoutManager.monitors[logical.get_number()];
+        if (!monitor)
             return null;
 
         const physicalMonitors = logical.get_monitors();
@@ -555,6 +574,38 @@ export default class AuroraTopBar extends Extension {
         }
     }
 
+    _syncCutoutStrip() {
+        if (!this._enabled)
+            return;
+
+        const builtin = this._matchCutoutHeight ? this._findSecondaryBuiltIn() : null;
+        const cutout = builtin
+            ? readCutouts(Gio, {savedGeometryReader: this._savedGeometryReader}).get(builtin.connector)
+            : null;
+        const projected = cutout
+            ? projectCutout(cutout, builtin.monitor.width, builtin.monitor.height, builtin.transform)
+            : null;
+        if (!projected) {
+            this._cutoutStrip?.destroy();
+            this._cutoutStrip = null;
+            return;
+        }
+
+        if (!this._cutoutStrip) {
+            this._cutoutStrip = new St.Widget({style_class: 'aurora-cutout-strip'});
+            Main.layoutManager.addChrome(this._cutoutStrip, {affectsStruts: true});
+            // Below other chrome, so a panel another extension puts here stays visible.
+            Main.layoutManager.uiGroup.set_child_above_sibling(
+                this._cutoutStrip, global.window_group);
+        }
+        const {x, y, width, inFullscreen} = builtin.monitor;
+        this._cutoutStrip.set_position(x, y);
+        this._cutoutStrip.set_size(width, projected.minPanelHeight);
+        // Not trackFullscreen: it finds the monitor by the actor's allocation, and a new
+        // actor has none, so a window that is already fullscreen would be missed.
+        this._cutoutStrip.visible = !inFullscreen;
+    }
+
     _getNaturalPanelHeight() {
         let natural = 0;
 
@@ -649,6 +700,7 @@ export default class AuroraTopBar extends Extension {
 
         this._syncing = true;
         try {
+            this._syncCutoutStrip();
             const builtin = this._findPrimaryBuiltIn();
             const active = this._findActiveCutout(builtin);
             if (!active) {
@@ -1023,6 +1075,8 @@ export default class AuroraTopBar extends Extension {
         this._udevSignalId = 0;
         this._udevClient = null;
         this._liveIndicators.clear();
+        this._cutoutStrip?.destroy();
+        this._cutoutStrip = null;
         this._resetCornerInsets();
         this._deactivateSplit();
         this._matchCutoutHeight = false;
