@@ -9,6 +9,7 @@ Stage 2 is written only to the file this boot shows Stage 1 loads, and never
 with an aura older than the running Stage 2 (fedora-aurora#452).
 """
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 import errno
 import functools
@@ -508,6 +509,22 @@ def stage2_uboot(image):
         return None
 
 
+@functools.lru_cache(maxsize=None)
+def root_compatible(blob):
+    """The root compatible strings of a device tree, or None when dtc rejects it.
+
+    The answer depends on the bytes alone. An update reads the same trees up to
+    four times (the configured set, the kernel's own, the composed file and its
+    read-back), and dtc takes about 20 ms for each of more than 100 trees, so
+    identical bytes are checked once per run. Every read still comes from disk.
+    """
+    if not blob or subprocess.run(['dtc', '-I', 'dtb', '-O', 'dtb', '-o', os.devnull],
+                                  input=blob, capture_output=True).returncode:
+        return None
+    return tuple(subprocess.run(['fdtget', '-t', 's', '-', '/', 'compatible'], input=blob, check=True,
+                                capture_output=True).stdout.decode().split())
+
+
 def dtb_nodes(blob):
     """Every node path in a validated FDT, spelled exactly.
 
@@ -681,7 +698,6 @@ class Update:
 
     def __init__(self, root=Path('/'), env=None, allow_downgrade=False):
         self.root = Path(root)
-        self.pin_notice_sent = False
         self.env = os.environ if env is None else env
         self.allow_downgrade = bool(allow_downgrade)
         self.action = self.env.get('AURORA_KERNEL_ACTION', 'refresh')
@@ -871,14 +887,12 @@ class Update:
         if not paths:
             raise Refused(f'no Apple DTBs in {expression}')
         result = Tree()
-        for path in paths:
-            data = path.read_bytes()
-            validation = subprocess.run(['dtc', '-I', 'dtb', '-O', 'dtb', '-o', os.devnull],
-                                        input=data, capture_output=True)
-            if validation.returncode or not data:
+        blobs = [path.read_bytes() for path in paths]
+        with ThreadPoolExecutor(min(8, os.cpu_count() or 1)) as pool:
+            checked = list(pool.map(root_compatible, blobs))
+        for path, data, compatible in zip(paths, blobs, checked):
+            if compatible is None:
                 raise Refused(f'invalid DTB: {path}')
-            compatible = subprocess.check_output(['fdtget', '-t', 's', str(path), '/', 'compatible'],
-                                                 stderr=subprocess.DEVNULL, text=True).split()
             boards = [v for v in compatible if re.fullmatch(r'apple,[jk][a-z0-9]+', v)]
             if not boards:
                 raise Refused(f'DTB has no Apple board compatible: {path}')
@@ -1510,12 +1524,8 @@ class Update:
                 or (aura_release(version, aura) or ()) < RECORDING_STAGE1
                 or self.stage1_loaded() != {loaded_digest(image)}):
             raise Refused('invalid CTXR pin capability or wrong Stage 1 measurement')
-        if capability is None:
-            if not self.pin_notice_sent:
-                print('update-aura: Stage 1 lacks CTXR pin support, skipping pin publication', file=sys.stderr)
-                self.pin_notice_sent = True
-            return False
-        return True
+        # No released Stage 1 has the pin yet, so its absence isn't worth a message.
+        return capability is not None
 
     @staticmethod
     def file_hash(path):
@@ -1797,26 +1807,20 @@ class Update:
             if size < 40 or offset + size > len(payload):
                 raise Refused('invalid Stage 2 DTB size')
             blob = payload[offset:offset + size]
-            check = subprocess.run(['dtc', '-I', 'dtb', '-O', 'dtb', '-o', os.devnull],
-                                   input=blob, capture_output=True)
-            if check.returncode:
+            compatible = root_compatible(blob)
+            if compatible is None:
                 raise Refused('invalid Stage 2 DTB structure')
-            with tempfile.NamedTemporaryFile(suffix='.dtb') as stream:
-                stream.write(blob)
-                stream.flush()
-                compatible = subprocess.check_output(
-                    ['fdtget', '-t', 's', stream.name, '/', 'compatible'], text=True).split()
-                if board in compatible:
-                    nodes = dtb_nodes(blob)
-                    for alias in required:
-                        found = subprocess.run(['fdtget', '-t', 's', stream.name, '/aliases', alias],
-                                               capture_output=True, text=True)
-                        node = found.stdout.strip()
-                        if found.returncode or not node.startswith('/'):
-                            raise Refused(f'{board} DTB lacks display alias {alias}')
-                        if node not in nodes:
-                            raise Refused(f'{board} DTB display alias {alias} has no node')
-                    matched = True
+            if board in compatible:
+                nodes = dtb_nodes(blob)
+                for alias in required:
+                    found = subprocess.run(['fdtget', '-t', 's', '-', '/aliases', alias],
+                                           input=blob, capture_output=True)
+                    node = found.stdout.decode().strip()
+                    if found.returncode or not node.startswith('/'):
+                        raise Refused(f'{board} DTB lacks display alias {alias}')
+                    if node not in nodes:
+                        raise Refused(f'{board} DTB display alias {alias} has no node')
+                matched = True
             offset += size
             count += 1
         if not matched or not count or payload[offset:offset + 2] != b'\x1f\x8b':
@@ -1844,7 +1848,8 @@ class Update:
         sync_dir(marker.parent)
         self.flush_esp()
         attempt, recorded = self.attempt(details['sha256'])
-        if recorded == details:
+        # A trial that was rearmed automatically has booted before: keep its record.
+        if recorded == details and not self.second_try(details['sha256']).exists():
             attempt.unlink()
             sync_dir(attempt.parent)
         receipt.unlink(missing_ok=True)
@@ -1915,6 +1920,13 @@ class Update:
             elif armed:
                 # Armed before these checks, or before a newer Stage 2 ran: it never booted.
                 stale = unloaded or self.downgrade_hold(candidate.read_bytes(), target)
+                if not stale and not hold and armed['sha256'] != digest:
+                    # A second update before the restart. Refusing it would lose it: nothing
+                    # composes Stage 2 again after the older trial commits. Check the newer
+                    # one first: if it is refused, the waiting one stays armed.
+                    self.verify_stage2(payload, len(self.aura_path().read_bytes()))
+                    self.verify_sep_identity_mirror(target)
+                    stale = 'a later update replaces it'
             if stale:
                 self.withdraw_trial(paths, armed, stale)
                 current = None
@@ -1979,6 +1991,7 @@ class Update:
         os.replace(temporary, marker)
         sync_dir(marker.parent)
         self.flush_esp()
+        self.path('/run/aurora-stage2-notice').unlink(missing_ok=True)
         print(f'Stage 2 trial armed for kernel {selected} at {relative}, sha256 {digest}; '
               f'live image kept; the next boot tries it once (unlock the disk in that boot '
               f'so it can commit)')
@@ -2050,9 +2063,59 @@ class Update:
         os.replace(temporary, marker)
         sync_dir(marker.parent)
         self.flush_esp()
+        self.path('/run/aurora-stage2-notice').unlink(missing_ok=True)
         print(f'Stage 2 trial rearmed for kernel {details["kernel"]} at {relative}, sha256 {digest}; '
               f'live image kept; the next boot tries it once (unlock the disk in that boot '
               f'so it can commit)')
+
+    def second_try(self, digest):
+        return self.path('/var/lib/aurora-stage2/second-tries') / digest
+
+    def close_second_try(self, digest):
+        """Record durably that this candidate is not rearmed automatically again."""
+        path = self.second_try(digest)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        sync_dir(path.parent.parent)
+        replace_file(path, b'')
+
+    def crash_recorded(self, since):
+        """True if the kernel left a crash record, still in pstore or archived by systemd-pstore."""
+        if any(path.is_file() for path in self.path('/sys/fs/pstore').glob('*')):
+            return True
+        return any(path.is_file() and path.stat().st_mtime >= since
+                   for path in self.path('/var/lib/systemd/pstore').rglob('*'))
+
+    def rearm_interrupted_trial(self, digest):
+        """Rearm a trial once if its boot ended before anything judged it.
+
+        Switching the Mac off at the disk password looks the same as a crash, so
+        the candidate gets one more boot. A trial whose checks failed, or that
+        the guard returned, is closed already: another boot would end the same.
+        So would one that left a crash record.
+        """
+        try:
+            if self.second_try(digest).exists():
+                return False
+            if self.crash_recorded(self.attempt(digest)[0].stat().st_mtime):
+                print('aurora-stage2-commit: a crash was recorded since the trial was armed; not trying it again')
+                self.close_second_try(digest)
+                return False
+            # Persist before arming: an interruption must never grant a third boot.
+            self.close_second_try(digest)
+            self.retry_trial()
+        except REFUSALS as error:
+            print(f'aurora-stage2-commit: not trying the Stage 2 trial again: {error}', file=sys.stderr)
+            return False
+        return True
+
+    def notice(self, text):
+        """Leave a message that a terminal login and the desktop show during this boot."""
+        path = self.path('/run/aurora-stage2-notice')
+        try:
+            path.parent.mkdir(exist_ok=True)
+            replace_file(path, text.encode())
+        except OSError as error:
+            print(f'aurora-stage2-commit: {error}', file=sys.stderr)
 
     def deferred_dt_devices(self):
         """DT-described devices on the kernel's deferred-probe pending list, with their reasons."""
@@ -2185,6 +2248,11 @@ class Update:
         if not receipt.exists() and not self.has_pending_attempt(candidate, relative):
             return
         print(f'aurora-stage2-guard: trial {relative} was not committed; rebooting to the configured Stage 2', flush=True)
+        try:
+            if digest := self.file_hash(candidate):
+                self.close_second_try(digest)
+        except (OSError, Refused) as error:  # The way back matters more than the record.
+            print(f'aurora-stage2-guard: {error}', file=sys.stderr, flush=True)
         subprocess.run(['systemctl', '--no-block', 'reboot'], check=True)
 
     def sep_diag_source(self):
@@ -2460,6 +2528,10 @@ class Update:
             if (current_hash == details['sha256'] or current_hash != details.get('previous_sha256')
                     or self.stage1_hold(target)):
                 raise Refused(f'cannot verify the previous Stage 2 for {relative}')
+            if self.rearm_interrupted_trial(details['sha256']):
+                return
+            self.notice('The last boot loader update did not finish. This Mac runs the previous version.\n'
+                        f'To try the update once more: {self.retry_command}, then restart.\n')
             print(f'aurora-stage2-commit: trial {relative} spent; previous Stage 2 verified on disk, '
                   f'candidate left for inspection (if the trial stopped before unlocking '
                   f'the disk, run {self.retry_command!r} to try it once more)')
@@ -2487,8 +2559,12 @@ class Update:
                  if self.generation(version) < details['generation']]
         if older:
             raise Refused('retained kernels now require an older DT ABI generation: ' + ', '.join(sorted(older)))
-        self.sanity()
-        self.verify_trial_measurement(payload, relative)
+        try:
+            self.sanity()
+            self.verify_trial_measurement(payload, relative)
+        except REFUSALS:
+            self.close_second_try(details['sha256'])
+            raise
         previous = target.read_bytes()
         backup, saved = self.backup_paths(target)
         ctxr = self.pin_target(target)
@@ -2589,6 +2665,7 @@ class Update:
         try:
             committed = self.attempts() / details['sha256']
             replace_file(committed, (json.dumps(dict(details, result='committed'), sort_keys=True) + '\n').encode())
+            self.second_try(details['sha256']).unlink(missing_ok=True)
             if attempt != committed:
                 attempt.unlink()
                 sync_dir(attempt.parent)
