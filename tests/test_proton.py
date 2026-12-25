@@ -700,7 +700,7 @@ class ProtonSources(unittest.TestCase):
             self.assertEqual(pin['extra_sources'][sub_name]['sha256'], sub_record['sha256'], sub_name)
             self.assertEqual(pin['extra_sources'][sub_name]['source_url'], sub_record['source_url'], sub_name)
         pinned = {record['archive_file'] for record in pin['extra_sources'].values()}
-        self.assertEqual(len(pinned), 31)
+        self.assertEqual(len(pinned), 30)
         self.assertLessEqual(pinned, set(sources.values()))
         for record in pin['extra_sources'].values():
             self.assertNotIn('redistribute_source', record)
@@ -710,13 +710,9 @@ class ProtonSources(unittest.TestCase):
         self.assertIn('https://codeload.github.com/aurora-silicon/vkd3d-proton/tar.gz/',
                       pin['extra_sources']['vkd3d-proton']['source_url'])
         macros = dict(re.findall(r'(?m)^%global (\w+) (.+)$', spec))
-        compat = pin['extra_sources']['steam-native-ge11-9']
-        self.assertEqual(macros['ge_ntdll_commit'], compat['commit'])
-        self.assertEqual(sources['15'], f'aurora-steam-native-{compat["commit"]}.tar.gz')
-        self.assertEqual(macros['ge_ntdll_patches'].split(), [
-            'wine-arm64-slim-syscall-dispatcher.patch',
-            'ge-proton11-9/wine-arm64-futex-queue-fast-wake.patch',
-        ])
+        self.assertNotIn('steam-native-ge11-9', pin['extra_sources'])
+        self.assertNotIn('ge_ntdll_commit', macros)
+        self.assertNotIn('ge_ntdll_patches', macros)
         self.assertEqual(macros['ntdll_patches'].split(), [
             'wine-arm64-yield-spin-backoff.patch',
             'wine-win32u-message-poll-yield.patch',
@@ -724,6 +720,7 @@ class ProtonSources(unittest.TestCase):
             'wine-arm64-alert-futex.patch',
             'wine-arm64-alert-adaptive-spin.patch',
             'wine-arm64-slim-syscall-dispatcher.patch',
+            'wine-arm64-fast-emulation-return.patch',
             'wine-ntdll-virtual-query-seqlock.patch',
             'wine-uninterrupted-section-abort.patch',
             'wine-arm64-el0-qpc.patch',
