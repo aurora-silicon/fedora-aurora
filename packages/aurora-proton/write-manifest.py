@@ -54,9 +54,10 @@ replacements = {
         'sha256': digest(destination / 'fex/aarch64-windows/libwow64fex.dll'),
     },
 }
-for dll in os.environ['DXVK_DLLS'].split():
-    rel = 'dxvk/aarch64-windows/' + dll
-    replacements['files/lib/wine/' + rel] = {'source': rel, 'sha256': digest(destination / rel)}
+for arch in os.environ.get('DXVK_ARCHES', 'aarch64-windows').split():
+    for dll in os.environ['DXVK_DLLS'].split():
+        rel = f'dxvk/{arch}/{dll}'
+        replacements['files/lib/wine/' + rel] = {'source': rel, 'sha256': digest(destination / rel)}
 for dll in ('d3d12.dll', 'd3d12core.dll'):
     replacements['files/lib/wine/vkd3d-proton/aarch64-windows/' + dll] = {
         'source': 'vkd3d-proton/aarch64-windows/' + dll,
@@ -73,6 +74,7 @@ manifest = {
     'fex_commit': fex_commit,
     'dxvk_repository': 'https://github.com/aurora-silicon/dxvk',
     'dxvk_commit': os.environ['DXVK_COMMIT'],
+    'dxvk_arches': os.environ.get('DXVK_ARCHES', 'aarch64-windows').split(),
     'dxvk_patches': {
         'repository': 'https://github.com/aurora-silicon/aurora-steam-native',
         'commit': os.environ['STEAM_NATIVE_COMMIT'],
@@ -131,6 +133,6 @@ inputs = [
     *fex_submodules,
 ]
 inputs += [name for name in os.environ['VKD3D_INPUTS'].split() if name not in inputs]
-inputs += os.environ['DXVK_INPUTS'].split()
+inputs += [name for name in os.environ['DXVK_INPUTS'].split() if name not in inputs]
 manifest['build_inputs'] = {name: digest(sources / name) for name in inputs}
 (destination / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
