@@ -4,7 +4,7 @@
 # fex-emu.spec (f44, FEX 2604); the sysroot, its macros and the toolchain files
 # are Fedora's. The fork's submodules are pinned as extra sources in
 # sources.json at the gitlinks of %%{commit}.
-%global commit 0b43167b5989f7d3c4fa72b9f5224153f280ce29
+%global commit 125e8f23711509a9f24ea348b34cbceaacf66ade
 %global shortcommit %(c=%{commit}; echo ${c:0:7})
 %global fex_describe FEX-%{version}-aurora-g%{shortcommit}
 %global steamtool %{_datadir}/steam/compatibilitytools.d/fex-aurora
@@ -419,8 +419,8 @@ fi
 
 %changelog
 * Fri Dec 25 2026 DjDeveloperr <hey@djdev.me> - 2610-29.aurora
-- Bump aurora-silicon/fex to 0b43167b5989 (+55 commits: #366, #371, #372,
-  #374, #375, #376, #377, #379, #381, #383, #386, #390, #391, #392, #393, #394, #395, #396, #398, #400, #403).
+- Bump aurora-silicon/fex to 125e8f237115 (+80 commits incl. #366, #371, #372,
+  #374, #375, #376, #377, #379, #381, #383, #386, #390, #391, #392, #393, #394, #395, #396, #397, #398, #400, #401, #402, #403, #404, #405, #407).
 
 * Fri Dec 25 2026 DjDeveloperr <hey@djdev.me> - 2610-28.aurora
 - Bump aurora-silicon/fex to 490e05937947: incremental CodeBuffer turnover (#359),

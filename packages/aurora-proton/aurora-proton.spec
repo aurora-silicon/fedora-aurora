@@ -8,7 +8,7 @@
 # Keep the checked library bytes: no strip or other rewriting.
 %global __os_install_post %{nil}
 %global upstream_version 11-9
-%global fex_commit 0b43167b5989f7d3c4fa72b9f5224153f280ce29
+%global fex_commit 125e8f23711509a9f24ea348b34cbceaacf66ade
 %global vkd3d_commit bdbbec853205ee8f2e0cef0eb6b0170104583460
 %global steam_native_commit 6ef14deeeb138eed85cc2fef336ddbdecd71f7dd
 %global ntdll_patches wine-arm64-yield-spin-backoff.patch wine-win32u-message-poll-yield.patch wine-share-unaligned-image-sections.patch wine-arm64-alert-futex.patch wine-arm64-alert-adaptive-spin.patch wine-arm64-slim-syscall-dispatcher.patch wine-arm64-fast-emulation-return.patch wine-ntdll-virtual-query-seqlock.patch wine-uninterrupted-section-abort.patch wine-arm64-el0-qpc.patch ge-proton11-9/wine-arm64-futex-queue-fast-wake.patch wine-ntdll-unwind-seqlock-cache.patch
@@ -50,7 +50,7 @@ NoSource: 12
 Source13: build-fex-wine.sh
 Source14: arm64x.py
 Source16: dxvk-win32.txt
-Source100: fex-emu-0b43167b5989f7d3c4fa72b9f5224153f280ce29.tar.gz
+Source100: fex-emu-125e8f23711509a9f24ea348b34cbceaacf66ade.tar.gz
 Source101: cpp-optparse-9f94388a339fcbb0bc95c17768eb786c85988f6e.tar.gz
 Source102: drm-headers-3e49836995c1dcb3df709440ad2f270b569c6a5f.tar.gz
 Source103: jemalloc-8436195ad5e1bc347d9b39743af3d29abee59f06.tar.gz
@@ -328,7 +328,7 @@ test -x proton
 
 %changelog
 * Fri Dec 25 2026 DjDeveloperr <hey@djdev.me> - 11.9-25
-- Bump fex-emu to 0b43167b5989 (+55 commits incl. #366, #371, #376, #377, #393)
+- Bump fex-emu to 125e8f237115 (+80 commits incl. #397, #398, #400, #401, #402, #403, #404, #405, #407)
   and vkd3d-proton to bdbbec853205 (#19 draw-recording dedupe & CBV refresh, #20 stub FIXME storm fix).
 
 * Fri Dec 25 2026 DjDeveloperr <hey@djdev.me> - 11.9-24
