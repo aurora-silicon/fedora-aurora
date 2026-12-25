@@ -3,7 +3,7 @@
 
 Name: aurora-platform
 Version: 44
-Release: 91%{?dist}
+Release: 99%{?dist}
 Summary: Aurora Apple Silicon hardware stack
 License: MIT
 URL: https://github.com/aurora-silicon/fedora-aurora
@@ -24,9 +24,6 @@ Requires: kernel-aurora aura uboot-aurora aurora-release aurora-logos aurora-fir
 # keeps them off.
 Recommends: (aurora-gamemode if (plasma-workspace or gnome-shell))
 Recommends: (aurora-avd-codecs if libva-v4l2-request-avd)
-%if 0%{?fedora} >= 45
-Recommends: (aurora-mpv-defaults = %{version}-%{release} if (plasma-workspace or gnome-shell))
-%endif
 
 Source100: README
 Source101: aurora-platform-core.conf
@@ -91,6 +88,8 @@ Source164: 90-aurora-user-shutdown-timeouts.conf
 Source165: 63-aurora-wake-usb-hid.rules
 Source166: 90-aurora-egpu-initrd.conf
 Source167: 04-iscsi
+Source168: aurora-install-keys
+Source169: aurora-install-keys.service
 
 %description
 Aurora Apple Silicon hardware stack.
@@ -154,6 +153,8 @@ Requires: bolt
 Requires: tuned
 Requires: aurora-power-budget
 Requires: aurora-cec
+# Settings of this Mac from a terminal, such as "aurora-control notch off".
+Requires: aurora-control
 # Wake for network access (magic packet) follows the power adapter.
 Requires: ethtool iw
 Requires: python3
@@ -215,10 +216,12 @@ Wi-Fi and Bluetooth use firmware provisioned for the target Mac by Aurora.
 %if 0%{?fedora} >= 45
 %package -n aurora-mpv-defaults
 Summary: mpv hardware decoding defaults for Aurora desktops
-Requires: mpv
+# These settings follow mpv, not the other way round: dnf adds them when the
+# owner installs mpv.
+Supplements: mpv
 
 %description -n aurora-mpv-defaults
-Install mpv with automatic selection of a safe hardware decoder.
+Make mpv select a safe hardware decoder automatically.
 System and user configuration can override the default.
 %endif
 
@@ -311,6 +314,10 @@ install -Dm644 %{SOURCE127} %{buildroot}%{_unitdir}/aurora-power-defaults.servic
 # are not Apple silicon Macs.
 install -d %{buildroot}%{_unitdir}/sysinit.target.wants
 ln -s ../aurora-power-defaults.service %{buildroot}%{_unitdir}/sysinit.target.wants/aurora-power-defaults.service
+# The BrlAPI key is made on each Mac, once, before anything uses it.
+install -Dm755 %{SOURCE168} %{buildroot}%{_libexecdir}/aurora/aurora-install-keys
+install -Dm644 %{SOURCE169} %{buildroot}%{_unitdir}/aurora-install-keys.service
+ln -s ../aurora-install-keys.service %{buildroot}%{_unitdir}/sysinit.target.wants/aurora-install-keys.service
 install -Dm644 %{SOURCE118} %{buildroot}%{_prefix}/lib/systemd/system.conf.d/90-aurora-reboot-watchdog.conf
 install -Dm644 %{SOURCE161} %{buildroot}%{_prefix}/lib/systemd/system.conf.d/90-aurora-mount-ratelimit.conf
 install -Dm644 %{SOURCE163} %{buildroot}%{_prefix}/lib/systemd/system.conf.d/90-aurora-shutdown-timeouts.conf
@@ -410,6 +417,8 @@ fi
 %{_libexecdir}/aurora/aurora-irq-steerable
 %{_unitdir}/aurora-power-defaults.service
 %{_unitdir}/sysinit.target.wants/aurora-power-defaults.service
+%{_unitdir}/aurora-install-keys.service
+%{_unitdir}/sysinit.target.wants/aurora-install-keys.service
 %{_unitdir}/aurora-wifi-regdom.service
 %{_unitdir}/aurora-wifi-regdom.timer
 %{_unitdir}/multi-user.target.wants/aurora-wifi-regdom.service
@@ -444,6 +453,7 @@ fi
 %{_libexecdir}/aurora/aurora-grub-console
 %{_libexecdir}/aurora/aurora-grub-uuid
 %{_libexecdir}/aurora/aurora-ppd-config
+%{_libexecdir}/aurora/aurora-install-keys
 %{_libexecdir}/aurora/aurora-wake-for-network
 %{_libexecdir}/aurora/aurora-wifi-regdom
 %dir %{_prefix}/lib/tuned/profiles/aurora-performance
@@ -491,6 +501,35 @@ fi
 %{_unitdir}/user@.service.d/60-aurora-gdm-monitors-sync.conf
 
 %changelog
+* Wed Dec 23 2026 Ryan Murray <ryan@aurorasilicon.org> - 44-99
+- aurora-wifi-regdom: don't set the Wi-Fi country while Wi-Fi is connected or
+  joining. On the MacBook Neo that ended the connection, for example after
+  choosing the time zone in the setup assistant. The country now follows once
+  Wi-Fi is disconnected, or at the next start before NetworkManager.
+
+* Tue Dec 22 2026 Ryan Murray <ryan@aurorasilicon.org> - 44-98
+- aurora-platform-core: make the BrlAPI key on each Mac, once, before the
+  services that use it (aurora-install-keys.service). A key the owner made or
+  replaced stays.
+
+* Tue Dec 22 2026 Ryan Murray <ryan@aurorasilicon.org> - 44-95
+- aurora-gnome-topbar: run aurora-gdm-monitors-sync with Python's isolated
+  mode, so it uses only the system's Python modules.
+
+* Tue Dec 22 2026 Ryan Murray <ryan@aurorasilicon.org> - 44-94
+- Require aurora-control from aurora-platform-core: "aurora-control notch on"
+  and "off" show or hide the notch area of the built-in screen.
+
+* Tue Dec 22 2026 Ryan Murray <ryan@aurorasilicon.org> - 44-93
+- aurora-mpv-defaults: stop installing mpv on GNOME and Plasma, where it became
+  the default video player. The settings now arrive with mpv when the owner
+  installs it. An update keeps mpv on installed systems.
+
+* Tue Dec 22 2026 Ryan Murray <ryan@aurorasilicon.org> - 44-92
+- aurora-gnome-topbar: load the extension in GNOME Initial Setup (session
+  mode initial-setup) too. It is the first screen of a new install and its
+  top bar ran without the notch split and corner inset.
+
 * Tue Dec 22 2026 DjDeveloperr <hey@djdev.me> - 44-91
 - Stop arming wake-on-anything WoWLAN in aurora-wake-for-network for Wi-Fi
   drivers without magic-packet support (fixes immediate s2idle wakeups on AC

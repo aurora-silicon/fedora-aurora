@@ -4,7 +4,7 @@
 # fex-emu.spec (f44, FEX 2604); the sysroot, its macros and the toolchain files
 # are Fedora's. The fork's submodules are pinned as extra sources in
 # sources.json at the gitlinks of %%{commit}.
-%global commit 735512b558700b2b540aee4d0adbd33cbad421be
+%global commit 7f2380347e364e917024f9427f2a742335cde9e4
 %global shortcommit %(c=%{commit}; echo ${c:0:7})
 %global fex_describe FEX-%{version}-aurora-g%{shortcommit}
 %global steamtool %{_datadir}/steam/compatibilitytools.d/fex-aurora
@@ -19,7 +19,7 @@
 
 Name:       fex-emu
 Version:    2610
-Release: 19%{?dist}.aurora
+Release: 26%{?dist}.aurora
 Summary:    Fast usermode x86 and x86-64 emulator for ARM64
 
 # FEX itself is MIT, see below for the bundled libraries
@@ -153,9 +153,9 @@ Obsoletes:      fex-emu-gdb < 2409-4
 Provides:       fex-emu-gdb = %{version}-%{release}
 
 # Do not check guest thunks for requires, since these are x86-64 binaries that link against libs in the FEX RootFS.
-%global __requires_exclude_from ^(%{_datadir}/fex-emu/GuestThunks.*|%{steamtool}/usr/share/fex-emu/GuestThunks.*)$
+%global __requires_exclude_from ^(%{_datadir}/fex-emu/GuestThunks.*|%{_datadir}/fex-emu/GuestCompat/.*|%{steamtool}/usr/share/fex-emu/GuestCompat/.*|%{steamtool}/usr/share/fex-emu/GuestThunks.*)$
 # Do not check guest and host thunks for provides, since these are not general system libraries on the host.
-%global __provides_exclude_from ^(%{_datadir}/fex-emu/GuestThunks.*|%{_libdir}/fex-emu/HostThunks.*|%{steamtool}/usr/share/fex-emu/GuestThunks.*|%{steamtool}/usr/lib/aarch64-linux-gnu/fex-emu/HostThunks.*)$
+%global __provides_exclude_from ^(%{_datadir}/fex-emu/GuestThunks.*|%{_datadir}/fex-emu/GuestCompat/.*|%{steamtool}/usr/share/fex-emu/GuestCompat/.*|%{_libdir}/fex-emu/HostThunks.*|%{steamtool}/usr/share/fex-emu/GuestThunks.*|%{steamtool}/usr/lib/aarch64-linux-gnu/fex-emu/HostThunks.*)$
 
 %description
 FEX runs x86 and x86-64 Linux programs on an AArch64 host. This build comes
@@ -323,6 +323,10 @@ for p in (host / 'libvulkan-host.so', guest / 'libvulkan-guest.so'):
     assert p.is_file() and not p.is_symlink(), p
 PY
 %endif
+# FEX's x86 Xwayland keyboard shims, for the system FEX and the Steam tool.
+for d in %{buildroot}%{_datadir}/fex-emu %{buildroot}%{steamtool}/usr/share/fex-emu; do
+  for a in x86_64 i386; do test -f $d/GuestCompat/$a/libfex_xkb_compat.so; done
+done
 # The installed tools report the fork's identity.
 LD_LIBRARY_PATH=%{buildroot}%{_libdir} %{buildroot}%{_bindir}/FEXGetConfig --version | tee version.txt
 grep -qx '%{fex_describe}' version.txt
@@ -370,6 +374,8 @@ fi
 %{_binfmtdir}/FEX-x86.conf
 %{_binfmtdir}/FEX-x86_64.conf
 %{_datadir}/fex-emu/AppConfig/
+# x86 guest libraries that FEX loads into Xwayland clients (fex#134).
+%{_datadir}/fex-emu/GuestCompat/
 %config(noreplace) %{_datadir}/fex-emu/Config.json
 %{_mandir}/man1/FEX.1*
 %{_libexecdir}/fex-emu/
@@ -412,6 +418,42 @@ fi
 %endif
 
 %changelog
+* Thu Dec 24 2026 DjDeveloperr <hey@djdev.me> - 2610-26.aurora
+- Update to FEX 7f2380347e: isolate FEX WinAPI last-error state from guest
+  TEB->LastErrorValue (#365), plus unaligned atomic fault, DiskCache, L1 cache,
+  x87, FPCR and stale code address fixes.
+
+* Thu Dec 24 2026 Aurora Silicon <hey@djdev.me> - 2610-25.aurora
+- Update to FEX aa9bc3c500: x86 programs built on Chromium (Electron,
+  Chrome) no longer crash when a page starts web workers.
+
+* Wed Dec 23 2026 DjDeveloperr <hey@djdev.me> - 2610-24.aurora
+- Update to FEX 3ad7fcdbd2 (includes #301 upper-half clear / Wine DLL fix,
+  #296 register allocation, #295/#306/#307, plus self-selected 4 KiB pages).
+
+* Thu Dec 24 2026 Ryan Murray <ryan@aurorasilicon.org> - 2610-23.aurora
+- Return to FEX c6eaff90bd: the updates in 2610-21 and 2610-22 abort x86-64
+  programs such as Blender and Spotify while translating their code.
+
+* Wed Dec 23 2026 DjDeveloperr <hey@djdev.me> - 2610-22.aurora
+- Update to FEX cf17d0d9a7: FEX starts in 4 KiB pages by itself on 16K kernels,
+  programs that clone processes or end threads after a fork no longer crash or
+  hang, and programs with a current libuv (Node.js 20) no longer abort.
+- README.aurora: FEX no longer needs `userpages 4k` in front of it.
+
+* Tue Dec 22 2026 Isaac Duarte <isaac.duarte@live.com> - 2610-21.aurora
+- Update to FEX 9406b79bad (2-way L1 + NoFP L3 lookup, scalar FP/x87 and
+  instruction-decoding speedups, fork/fault/signal fixes, and x86-64 retpoline
+  lowering).
+- Refresh Patch0 (0001-FEXInterpreter-name-the-distribution-RootFS-package.patch)
+  context for CMakeLists.txt Catch2 discovery changes.
+
+* Tue Dec 22 2026 Ryan Murray <ryan@aurorasilicon.org> - 2610-20.aurora
+- Update to FEX c6eaff90bd (DiskCache, JIT/IR, Linux emulation and FEXServer fixes,
+  host page alignment for 16K pages).
+- Package FEX's new x86 Xwayland keyboard shims (GuestCompat); RPM does not
+  scan them for dependencies, like the guest thunks.
+
 * Sun Dec 20 2026 DjDeveloperr <hey@djdev.me> - 2610-19.aurora
 - Update to FEX 735512b558 for code buffer turnover, JIT and IR improvements.
 

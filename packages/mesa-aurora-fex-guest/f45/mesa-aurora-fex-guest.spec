@@ -11,9 +11,9 @@
 #            --define 'host_release 0.12.aurora.borealis.<12-hex>%%{?dist}' ...
 # Both lines provide mesa-dri-drivers and mesa-vulkan-drivers at their own
 # version-release, which is what this package requires.
-%{!?commit:%global commit 5670561c7f709cf58e34a267923aead85db3c018}
+%{!?commit:%global commit 6e98bc6c8765cdc25fcf0a51d140827123203449}
 %{!?host_version:%global host_version 27.0.0}
-%{!?host_release:%global host_release 15%{?dist}.aurora}
+%{!?host_release:%global host_release 21%{?dist}.aurora}
 %{!?host_epoch:%global host_epoch 1}
 %global debug_package %{nil}
 # Fedora's x86_64 build flags carry -m64 and would turn the i686 build into a
@@ -70,7 +70,7 @@ BuildRequires: libxshmfence-devel(x86-64) libxshmfence-devel(x86-32)
 BuildRequires: libXdamage-devel(x86-64) libXdamage-devel(x86-32)
 BuildRequires: zlib-ng-compat-devel(x86-64) zlib-ng-compat-devel(x86-32)
 BuildRequires: libzstd-devel(x86-64) libzstd-devel(x86-32)
-BuildRequires: expat-devel(x86-64) expat-devel(x86-32)
+BuildRequires: expat-devel(x86-64) expat-devel(x86-32) expat(x86-64) expat(x86-32) binutils
 BuildRequires: elfutils-libelf-devel(x86-64) elfutils-libelf-devel(x86-32)
 BuildRequires: libglvnd-devel(x86-64) libglvnd-devel(x86-32)
 BuildRequires: libdisplay-info-devel(x86-64) libdisplay-info-devel(x86-32)
@@ -153,6 +153,15 @@ DESTDIR=$L meson install -C b64 --no-rebuild
 DESTDIR=$L meson install -C b32 --no-rebuild
 rm -rf $L/usr/include $L/usr/lib64/pkgconfig $L/usr/lib/pkgconfig
 echo %{commit} > $L/.aurora-mesa-commit
+# The drivers link the builder's expat, which can be newer than the one in
+# the stock x86 image (Fedora 45's drivers need LIBEXPAT_2.9.0, its FEX image
+# from 2026-09-20 has 2.8.0). The loader then refuses libgallium and x86 OpenGL
+# finds no driver. Ship the builder's expat in the layer: same soname, and
+# expat keeps old symbol versions, so programs built against the image's copy
+# still load.
+for d in lib64 lib; do
+  cp -P /usr/$d/libexpat.so.1 /usr/$d/libexpat.so.1.* $L/usr/$d/
+done
 mkdir -p %{buildroot}/usr/share/guestos/aurora-fex-mesa
 install -Dm644 %{SOURCE1} %{buildroot}%{_unitdir}/aurora-fex-mesa.service
 install -Dm644 %{SOURCE2} %{buildroot}%{_presetdir}/80-aurora-fex-mesa.preset
@@ -169,6 +178,14 @@ vk32=%{buildroot}%{layer}/usr/lib/libvulkan_aurora.so
 [ -e "$vk32" ] || vk32=%{buildroot}%{layer}/usr/lib/libvulkan_asahi.so
 for f in %{buildroot}%{layer}/usr/lib/libgallium-*.so "$vk32"; do
   file -L "$f" | grep -q 'ELF 32-bit LSB shared object, Intel'
+done
+# Every expat symbol version the drivers need must come from the shipped expat.
+for d in lib64 lib; do
+  have=$(readelf -VW %{buildroot}%{layer}/usr/$d/libexpat.so.1 | sed -n 's/.*Name: \(LIBEXPAT_[0-9.]*\).*/\1/p' | sort -u)
+  for v in $(find %{buildroot}%{layer}/usr/$d -name '*.so*' -type f ! -name 'libexpat*' -exec readelf -VW {} + |
+             sed -n 's/.*Name: \(LIBEXPAT_[0-9.]*\).*/\1/p' | sort -u); do
+    grep -qx "$v" <<<"$have" || { echo "$d: the layer's expat lacks $v" >&2; exit 1; }
+  done
 done
 # Nothing in the layer may need a runtime whose soname follows the guest's release.
 if find %{buildroot}%{layer} -name '*.so*' -type f -exec readelf -d {} + |
@@ -223,6 +240,34 @@ fi
 %{_presetdir}/80-aurora-fex-mesa.preset
 
 %changelog
+* Thu Dec 24 2026 Erik Bourget <erik@ebourget.net> - 1:27.0.0-21
+- Pin Mesa at 6e98bc6c8765. 64-bit x86 programs get OpenGL in Steam's
+  container again; Cyberpunk 2077's launcher stopped with "Failed to create
+  OpenGL context".
+
+* Thu Dec 24 2026 Ryan Murray <ryan@aurorasilicon.org> - 1:27.0.0-20
+- Pin Mesa at 31cd8f72b079. On Macs with M3 and M4, a program that
+  computes on the graphics chip could now and then read old data, without
+  any message; on Macs with M1 and M2 only with two queues. This should no
+  longer happen.
+
+* Thu Dec 24 2026 Ryan Murray <ryan@aurorasilicon.org> - 1:27.0.0-19
+- Pin Mesa at 11abc4b30460. On the MacBook Pro with M6, the desktop no longer
+  stays black except for the mouse pointer.
+
+* Wed Dec 23 2026 Ryan Murray <ryan@aurorasilicon.org> - 1:27.0.0-18
+- Pin Mesa at 2ab6c2b1292d. KDE Plasma uses about 400 MB less memory, and
+  desktops set to draw through zink no longer lose memory with every new
+  screen buffer.
+
+* Tue Dec 22 2026 Ryan Murray <ryan@aurorasilicon.org> - 1:27.0.0-17
+- Pin Mesa at ede6b1ff5d1e. 3D games: cut-out textures such as leaves
+  and fences no longer show wrong colours in the gaps.
+
+* Tue Dec 22 2026 Ryan Murray <ryan@aurorasilicon.org> - 1:27.0.0-16
+- Ship the builder's x86 expat in the FEX guest layer: x86 OpenGL failed
+  to load on images with an older expat (LIBEXPAT_2.9.0 missing).
+
 * Mon Dec 21 2026 Aurora Silicon <hey@djdev.me> - 1:27.0.0-15
 - Follow host Mesa at 5670561c7f70 (includes mesa#3276 Apple vendor ID 0x106b replacing 0x10005 and mesa#3396 32-bit allocation size_t fix).
 

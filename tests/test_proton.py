@@ -380,6 +380,19 @@ class ProtonPreparation(unittest.TestCase):
         self.assertRegex(spec, r'(?m)^Recommends: aurora-proton$')
         self.assertNotRegex(spec, r'(?m)^Requires:.*aurora-proton')
 
+    def test_steam_brings_the_controller_rules(self):
+        spec = (ROOT / 'packages/aurora-steam-native/aurora-steam-native.spec').read_text()
+        steam = spec.split('%package -n steam\n', 1)[1].split('%description -n steam\n', 1)[0]
+        self.assertRegex(steam, r'(?m)^Requires: steam-devices$')
+        # The rule for /dev/uinput takes effect at install, not at the next boot,
+        # and never on the host of an image build.
+        self.assertRegex(steam, r'(?m)^Requires\(post\): steam-devices kmod ')
+        post = spec.split('%post -n steam\n', 1)[1].split('\n%files', 1)[0]
+        guard = 'if [ -S /run/udev/control ] && ! systemd-detect-virt -q --chroot; then'
+        steps = [post.index(step) for step in (guard, 'udevadm control --reload', 'modprobe -q uinput',
+                                               'udevadm trigger --sysname-match=uinput')]
+        self.assertEqual(steps, sorted(steps))
+
     def test_empty_custom_paths_prepare_the_default(self):
         result = self.run_environment(STEAM_EXTRA_COMPAT_TOOLS_PATHS='')
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -666,8 +679,8 @@ class ProtonSources(unittest.TestCase):
         patch = pin['extra_sources']['restore-configure']
         vendored = ROOT / 'packages/aurora-proton' / patch['archive_file']
         self.assertEqual(hashlib.sha256(vendored.read_bytes()).hexdigest(), patch['sha256'])
-        vkd3d_patches = re.search(r'(?m)^%global vkd3d_patches (.+)$', spec).group(1).split()
-        self.assertEqual(len(vkd3d_patches), 18)
+        self.assertIn('https://codeload.github.com/aurora-silicon/vkd3d-proton/tar.gz/',
+                      pin['extra_sources']['vkd3d-proton']['source_url'])
         macros = dict(re.findall(r'(?m)^%global (\w+) (.+)$', spec))
         compat = pin['extra_sources']['steam-native-ge11-9']
         self.assertEqual(macros['ge_ntdll_commit'], compat['commit'])
@@ -678,6 +691,8 @@ class ProtonSources(unittest.TestCase):
         ])
         self.assertEqual(macros['ntdll_patches'].split(), [
             'wine-arm64-yield-spin-backoff.patch',
+            'wine-win32u-message-poll-yield.patch',
+            'wine-share-unaligned-image-sections.patch',
             'wine-arm64-alert-futex.patch',
             'wine-arm64-alert-adaptive-spin.patch',
             'wine-arm64-slim-syscall-dispatcher.patch',

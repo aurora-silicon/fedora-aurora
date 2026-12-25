@@ -3,9 +3,9 @@ on:
   workflow_dispatch:
     inputs:
       fedora-release:
-        description: Fedora release. Fedora 44 is frozen and can't be published any more
+        description: Fedora release. Fedora 44 is frozen; select it only for a single ordered fix, with build-run and base-release
         type: choice
-        options: ['45']
+        options: ['45', '44']
         default: '45'
       build-run:
         description: Optional native RPM run IDs (recipes must match merged main). Empty resolves the newest build of every package
@@ -45,23 +45,29 @@ defaults:
 concurrency:
   group: >-
     ${{ (github.event_name != 'workflow_run' ||
-         github.event.workflow_run.conclusion == 'success' ||
-         (github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'failure')) &&
+         (github.event.workflow_run.head_repository.full_name == github.repository &&
+          github.event.workflow_run.event != 'pull_request' &&
+          (github.event.workflow_run.conclusion == 'success' ||
+           (github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'failure')))) &&
         format('repository-publication-{0}', inputs.fedora-release || '45') ||
         format('repository-publication-skipped-{0}', github.run_id) }}
   cancel-in-progress: false
 env:
   FEDORA_RELEASE: ${{ inputs.fedora-release || '45' }}
-  FEDORA_IMAGE: registry.fedoraproject.org/fedora:45
+  FEDORA_IMAGE: ${{ inputs.fedora-release == '44' && 'registry.fedoraproject.org/fedora:44@sha256:b96f024cecbe9515eb049107d2856e7ad923f7aac09a3c90e7a0d52a46fa3454' || 'registry.fedoraproject.org/fedora:45@sha256:6cda55b92dd85975f68361e6be124ba5e2ff87264ddfebd778ef0bf07931db2b' }}
 jobs:
   plan:
     # A failed main push may leave current recipes without a successful
     # build. Resolve them now, but never retry a failed recovery dispatch.
+    # The repository and the event of the finished run count, not only its branch.
     if: >-
       github.event_name == 'workflow_dispatch' ||
       (vars.AUTO_PUBLISH_TESTING == 'true' &&
-       (github.event_name == 'schedule' || github.event.workflow_run.conclusion == 'success' ||
-        (github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'failure')))
+       (github.event_name == 'schedule' ||
+        (github.event.workflow_run.head_repository.full_name == github.repository &&
+         github.event.workflow_run.event != 'pull_request' &&
+         (github.event.workflow_run.conclusion == 'success' ||
+          (github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'failure')))))
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -114,11 +120,14 @@ jobs:
             python3 -c 'import os,sys; sys.path.insert(0,"scripts"); import fedoralib; fedoralib.snapshot(os.environ["BASE_RELEASE"], int(os.environ["FEDORA_RELEASE"]))'
             options+=(--base-release "$BASE_RELEASE")
           fi
-          if [[ -n $BUILD_RUN ]]; then
+          if [[ -n $BUILD_RUN && ( $FEDORA_RELEASE != 44 || -n $BASE_RELEASE ) ]]; then
             read -r -a runs <<< "$BUILD_RUN"
             for run in "${runs[@]}"; do [[ $run =~ ^[0-9]+$ ]]; done
             printf 'action=publish\nrebuild=\nbase_release=%s\n' "$BASE_RELEASE" >> "$GITHUB_OUTPUT"
             jq -n --arg runs "$BUILD_RUN" '{explicit_runs: $runs}' > build-plan.json
+          elif [[ $FEDORA_RELEASE == 44 ]]; then
+            echo 'Fedora 44 is frozen: name the build run and the base release of the one fix to publish.' >&2
+            exit 1
           else
             python3 scripts/resolve-build-runs.py --fedora-release "$FEDORA_RELEASE" --repository "$GITHUB_REPOSITORY" "${options[@]}" \
               --output build-plan.json | tee -a "$GITHUB_STEP_SUMMARY"
@@ -183,6 +192,10 @@ jobs:
           chmod 755 "$RUNNER_TEMP/gh-retry-bin/gh"
           echo "GH_RETRY_GH=$real" >> "$GITHUB_ENV"
           echo "$RUNNER_TEMP/gh-retry-bin" >> "$GITHUB_PATH"
+      - name: Fetch the pinned Fedora image, from Fedora's mirror when its registry does not answer
+        run: |
+          image=$(scripts/pull-fedora-image "$FEDORA_IMAGE")
+          echo "FEDORA_IMAGE=$image" >> "$GITHUB_ENV"
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: build-plan
@@ -234,10 +247,12 @@ jobs:
           fi
           read -r -a pending <<< "$DEFERRED"
           for name in "${pending[@]}"; do options+=(--defer "$name"); done
+          # Fedora 44 is frozen: its base snapshot is behind main on purpose.
+          [[ $FEDORA_RELEASE != 44 ]] || options+=(--keep-base)
           check=(--old base-rpms --new complete-rpms)
           [[ $ALLOW_DOWNGRADE != true ]] || check+=(--allow-downgrade)
           if docker run --rm --env FEDORA_RELEASE -v "$PWD:/src" -w /src "$FEDORA_IMAGE" bash -euo pipefail -c '
-              dnf install -y --setopt=fastestmirror=1 --setopt=timeout=15 --setopt=minrate=100000 rpm-build python3 zstd >/dev/null
+              dnf install -y --setopt=fastestmirror=1 --setopt=timeout=15 --setopt=minrate=100000 rpm-build python3 zstd cpio ostree >/dev/null
               python3 scripts/assemble-repository.py --fedora-release "$FEDORA_RELEASE" "$@" --candidates input-build/rpms --output complete-rpms \
                 --srpms-output complete-srpms --missing-output missing-packages.txt
             ' assemble "${options[@]}"; then
@@ -307,7 +322,7 @@ jobs:
   request-builds:
     needs: [plan, collect]
     if: >-
-      always() && needs.plan.outputs.dry-run != 'true' &&
+      always() && needs.plan.outputs.dry-run != 'true' && inputs.fedora-release != '44' &&
       (needs.plan.outputs.rebuild != '' || needs.collect.outputs.status == 'missing')
     runs-on: ubuntu-24.04
     permissions:
@@ -371,6 +386,10 @@ jobs:
           chmod 755 "$RUNNER_TEMP/gh-retry-bin/gh"
           echo "GH_RETRY_GH=$real" >> "$GITHUB_ENV"
           echo "$RUNNER_TEMP/gh-retry-bin" >> "$GITHUB_PATH"
+      - name: Fetch the pinned Fedora image, from Fedora's mirror when its registry does not answer
+        run: |
+          image=$(scripts/pull-fedora-image "$FEDORA_IMAGE")
+          echo "FEDORA_IMAGE=$image" >> "$GITHUB_ENV"
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: unsigned-candidate
@@ -425,6 +444,10 @@ jobs:
           chmod 755 "$RUNNER_TEMP/gh-retry-bin/gh"
           echo "GH_RETRY_GH=$real" >> "$GITHUB_ENV"
           echo "$RUNNER_TEMP/gh-retry-bin" >> "$GITHUB_PATH"
+      - name: Fetch the pinned Fedora image, from Fedora's mirror when its registry does not answer
+        run: |
+          image=$(scripts/pull-fedora-image "$FEDORA_IMAGE")
+          echo "FEDORA_IMAGE=$image" >> "$GITHUB_ENV"
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: unsigned-candidate
@@ -487,6 +510,10 @@ jobs:
           chmod 755 "$RUNNER_TEMP/gh-retry-bin/gh"
           echo "GH_RETRY_GH=$real" >> "$GITHUB_ENV"
           echo "$RUNNER_TEMP/gh-retry-bin" >> "$GITHUB_PATH"
+      - name: Fetch the pinned Fedora image, from Fedora's mirror when its registry does not answer
+        run: |
+          image=$(scripts/pull-fedora-image "$FEDORA_IMAGE")
+          echo "FEDORA_IMAGE=$image" >> "$GITHUB_ENV"
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: signed-snapshot
