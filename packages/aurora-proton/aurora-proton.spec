@@ -17,6 +17,7 @@
 %global ge_vkd3d_patches 0001-vkd3d-bound-present-waits-during-swapchain-drain.patch
 %global dxvk_commit 33b1a491a3cb92a8b807963060e232511c04cd5f
 %global ge_dxvk_patches layered-overlay-dxvk.patch dxgi-defer-initial-fullscreen-for-probe-swapchains.patch dxgi-follow-d3d12-fullscreen-client-resizes.patch dxgi-keep-fullscreen-on-focus-loss.patch black-desert-keep-fullscreen-on-focus-loss.patch assassins-creed-keep-fullscreen-on-focus-loss.patch starcraft2-disable-constant-buffer-streaming.patch
+%global dxvk_arches aarch64-windows i386-windows
 %global dxvk_dlls d3d8.dll d3d9.dll d3d10core.dll d3d11.dll dxgi.dll
 %global llvm_mingw_ver 20261117
 %global llvm_mingw_archive llvm-mingw-%{llvm_mingw_ver}-ucrt-ubuntu-22.04-aarch64.tar.xz
@@ -24,7 +25,7 @@
 %global proton_dir %{_datadir}/aurora-proton/%{revision}
 Name: aurora-proton
 Version: 11.9
-Release: 22%{?dist}
+Release: 23%{?dist}
 Summary: Native ARM64 Proton Wine modules, FEX Wine pair, DXVK and Borealis vkd3d-proton with verified first-launch GE preparation
 # Shipped: Wine's ntdll.so, ntdll.dll, winepulse.so, win32u.so and patches (LGPL-2.1-or-later), Aurora FEX
 # Wine DLLs and Unix libraries (MIT/Apache-2.0/BSL-1.0/BSD-3-Clause/GPL-2.0-only),
@@ -52,6 +53,7 @@ Source13: build-fex-wine.sh
 Source14: arm64x.py
 # GE-Proton11-9 dispatcher, fast wake and ARM64X verifier absent from Source201.
 Source15: aurora-steam-native-44e93652cd067c9ba32f9c7c5479eaf88146ebf5.tar.gz
+Source16: dxvk-win32.txt
 Source100: fex-emu-22fc93e530a5b4c20f91c6f161d86f03a0d909d3.tar.gz
 Source101: cpp-optparse-9f94388a339fcbb0bc95c17768eb786c85988f6e.tar.gz
 Source102: drm-headers-3e49836995c1dcb3df709440ad2f270b569c6a5f.tar.gz
@@ -115,7 +117,7 @@ extension parsers against NULL getenv results), matching Aurora FEX Wine
 libraries (libarm64ecfex.{dll,so} and libwow64fex.{dll,so}) built purely from
 the pinned FEX fork sources aligned with the host fex-emu package, and ARM64X
 vkd3d-proton DLLs (d3d12.dll and d3d12core.dll) built with Aurora's Borealis
-patch stack. ARM64X DXVK is built from aurora-silicon/dxvk (Borealis direct
+patch stack. ARM64X and 32-bit x86 (i386-windows) DXVK are built from aurora-silicon/dxvk (Borealis direct
 swapchain present, D3D11 event-query flush/routing, TBDR render-pass load/store
 elision and explicit WAR barriers, storage allocation fixes, and Wine-Wayland
 swapchain/HDR fixes) plus the remaining GE patches. Every replacement is verified against
@@ -234,6 +236,14 @@ PATH="$PWD/aurora-llvm-mingw/bin:$PATH" meson install -C aurora-dxvk-build
 PATH="$PWD/aurora-llvm-mingw/bin:$PATH" python3 %{SOURCE8} \
   --dxvk files/lib/wine/aarch64-windows files/lib/wine/dxvk/aarch64-windows aurora-dxvk-out
 
+rm -rf aurora-dxvk-build-x86 aurora-dxvk-out-x86
+PATH="$PWD/aurora-llvm-mingw/bin:$PATH" env -u CFLAGS -u CXXFLAGS -u LDFLAGS meson setup aurora-dxvk-build-x86 aurora-dxvk-src \
+  --cross-file %{SOURCE16} --buildtype release \
+  --wrap-mode=nodownload -Db_ndebug=true --strip --prefix="$PWD/aurora-dxvk-out-x86" --bindir=.
+PATH="$PWD/aurora-llvm-mingw/bin:$PATH" meson install -C aurora-dxvk-build-x86
+PATH="$PWD/aurora-llvm-mingw/bin:$PATH" python3 %{SOURCE8} \
+  --dxvk files/lib/wine/i386-windows files/lib/wine/dxvk/i386-windows aurora-dxvk-out-x86
+
 %install
 install -dm755 %{buildroot}%{proton_dir} %{buildroot}%{proton_dir}/fex/aarch64-unix %{buildroot}%{proton_dir}/fex/aarch64-windows %{buildroot}%{proton_dir}/vkd3d-proton/aarch64-windows
 install -m755 aurora-wine-build/ge/wine/build/dlls/ntdll/ntdll.so %{buildroot}%{proton_dir}/ntdll.so
@@ -249,15 +259,16 @@ install -m755 aurora-vkd3d-out/d3d12.dll %{buildroot}%{proton_dir}/vkd3d-proton/
 install -m755 aurora-vkd3d-out/d3d12core.dll %{buildroot}%{proton_dir}/vkd3d-proton/aarch64-windows/d3d12core.dll
 for dll in %{dxvk_dlls}; do
   install -Dm755 "aurora-dxvk-out/$dll" "%{buildroot}%{proton_dir}/dxvk/aarch64-windows/$dll"
+  install -Dm755 "aurora-dxvk-out-x86/$dll" "%{buildroot}%{proton_dir}/dxvk/i386-windows/$dll"
 done
 install -m755 %{SOURCE9} %{buildroot}%{proton_dir}/prepare-proton.py
 install -m644 %{SOURCE14} %{buildroot}%{proton_dir}/arm64x.py
 python3 %{SOURCE8} --arm64x --ntdll %{buildroot}%{proton_dir}/ntdll.dll files/lib/wine/aarch64-windows arm64x.json
 GE_NTDLL_COMMIT="%{ge_ntdll_commit}" GE_NTDLL_PATCHES="%{ge_ntdll_patches}" \
 NTDLL_PATCHES="%{ntdll_patches}" \
-DXVK_COMMIT="%{dxvk_commit}" DXVK_DLLS="%{dxvk_dlls}" \
+DXVK_COMMIT="%{dxvk_commit}" DXVK_ARCHES="%{dxvk_arches}" DXVK_DLLS="%{dxvk_dlls}" \
 DXVK_PATCHES="" GE_DXVK_PATCHES="%{ge_dxvk_patches}" \
-DXVK_INPUTS="%{basename:%{SOURCE300}} %{basename:%{SOURCE301}} %{basename:%{SOURCE302}} %{basename:%{SOURCE303}} %{basename:%{SOURCE304}}" \
+DXVK_INPUTS="%{basename:%{SOURCE300}} %{basename:%{SOURCE301}} %{basename:%{SOURCE302}} %{basename:%{SOURCE303}} %{basename:%{SOURCE304}} %{basename:%{SOURCE16}}" \
 VKD3D_COMMIT="%{vkd3d_commit}" \
 STEAM_NATIVE_COMMIT="%{steam_native_commit}" \
 VKD3D_PATCHES="" \
@@ -314,6 +325,10 @@ PATH="$PWD/aurora-llvm-mingw/bin:$PATH" python3 %{SOURCE8} \
   --dxvk files/lib/wine/aarch64-windows files/lib/wine/dxvk/aarch64-windows \
   %{buildroot}%{proton_dir}/dxvk/aarch64-windows
 grep -aFq 'Failed to allocate buffer storage' %{buildroot}%{proton_dir}/dxvk/aarch64-windows/d3d11.dll
+PATH="$PWD/aurora-llvm-mingw/bin:$PATH" python3 %{SOURCE8} \
+  --dxvk files/lib/wine/i386-windows files/lib/wine/dxvk/i386-windows \
+  %{buildroot}%{proton_dir}/dxvk/i386-windows
+grep -aFq 'Failed to allocate buffer storage' %{buildroot}%{proton_dir}/dxvk/i386-windows/d3d11.dll
 test -x proton
 
 %files
@@ -322,6 +337,11 @@ test -x proton
 %{_docdir}/%{name}/
 
 %changelog
+* Fri Dec 25 2026 DjDeveloperr <hey@djdev.me> - 11.9-23
+- Build, ABI-verify, and ship 32-bit x86 (i386-windows) DXVK DLLs alongside
+  ARM64X (aarch64-windows) using dxvk-win32.txt (-mstackrealign) so 32-bit
+  Windows games use Aurora's DXVK instead of stock GE binaries.
+
 * Fri Dec 25 2026 DjDeveloperr <hey@djdev.me> - 11.9-22
 - Switch DXVK to aurora-silicon/dxvk 33b1a491a3cb (includes #1 event-query
   routing and storage OOM, #2/#4 Borealis direct swapchain present, #5 D3D11
