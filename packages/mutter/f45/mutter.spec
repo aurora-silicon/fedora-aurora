@@ -20,7 +20,7 @@
 
 Name:          mutter
 Version:       51.2
-Release:       7%{?dist}.aurora
+Release:       8%{?dist}.aurora
 Summary:       Window and compositing manager based on Clutter
 
 # Automatically converted from old format: GPLv2+ - review is highly recommended.
@@ -371,6 +371,9 @@ xvfb-run -a meson test -C %{_vpath_builddir} --no-rebuild --print-errorlogs --nu
 %{_libexecdir}/mutter-devkit
 
 %changelog
+* Fri Dec 25 2026 Ryan Murray <ryan@aurorasilicon.org> - 51.2-8.aurora
+- Apply touchpad scroll speed in the seat's input context.
+
 * Tue Dec 22 2026 Ryan Murray <ryan@aurorasilicon.org> - 51.2-7.aurora
 - Don't redraw without a pause while an external VRR display is off and an
   animation runs.
