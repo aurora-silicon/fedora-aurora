@@ -1,0 +1,441 @@
+Subject: [PATCH] drm: respect linear FP16 input on panels with PQ output
+
+A built-in display may take reference-relative linear RGB samples for
+ABGR16161616F even when the output uses PQ. Keep the output transfer
+function and metadata intact. Change only the final composition target
+if the driver advertises FP16_LINEAR_IN_PQ and PQ_REFERENCE_LUMINANCE.
+
+The optional headroom feedback describes the requested gain on the
+standing frame. It can lag rendering. On a matching 2.2 display, use it
+to account for the difference between sRGB encoding and a power 2.2
+response near black. Keep linear input if feedback is unavailable.
+
+diff --git a/src/backends/drm/drm_connector.h b/src/backends/drm/drm_connector.h
+--- a/src/backends/drm/drm_connector.h
++++ b/src/backends/drm/drm_connector.h
+@@ -142,6 +142,7 @@
+     DrmEnumProperty<PanelOrientation> panelOrientation;
+     DrmProperty hdrMetadata;
+     DrmProperty pqReferenceLuminance;
++    DrmProperty linearFp16InPq;
+     DrmEnumProperty<ScalingMode> scalingMode;
+     DrmEnumProperty<Colorspace> colorspace;
+     DrmProperty path;
+diff --git a/src/backends/drm/drm_connector.cpp b/src/backends/drm/drm_connector.cpp
+--- a/src/backends/drm/drm_connector.cpp
++++ b/src/backends/drm/drm_connector.cpp
+@@ -160,6 +160,7 @@
+                                                                      })
+     , hdrMetadata(this, QByteArrayLiteral("HDR_OUTPUT_METADATA"))
+     , pqReferenceLuminance(this, QByteArrayLiteral("PQ_REFERENCE_LUMINANCE"))
++    , linearFp16InPq(this, QByteArrayLiteral("FP16_LINEAR_IN_PQ"))
+     , scalingMode(this, QByteArrayLiteral("scaling mode"), {
+                                                                QByteArrayLiteral("None"),
+                                                                QByteArrayLiteral("Full"),
+@@ -291,6 +292,7 @@
+     panelOrientation.update(props);
+     hdrMetadata.update(props);
+     pqReferenceLuminance.update(props);
++    linearFp16InPq.update(props);
+     scalingMode.update(props);
+     colorspace.update(props);
+     path.update(props);
+diff --git a/src/backends/drm/drm_output.h b/src/backends/drm/drm_output.h
+--- a/src/backends/drm/drm_output.h
++++ b/src/backends/drm/drm_output.h
+@@ -18,6 +18,7 @@
+ #include <QPoint>
+ #include <QPointer>
+ #include <QSize>
++#include <QSocketNotifier>
+ #include <QTimer>
+ #include <chrono>
+ #include <xf86drmMode.h>
+@@ -78,8 +79,12 @@
+     const State &nextState() const;
+     Colorimetry wireColor(const State &next) const;
+     TransferFunction::Type wireTransfer(const State &next) const;
++    std::optional<double> linearFp16Reference() const;
++    std::optional<double> fp16Headroom() const;
+ 
+ private:
++    void initFp16Headroom();
++    void updateFp16Headroom();
+     void tryKmsColorOffloading(State &next);
+     double calculateMaxArtificialHdrHeadroom(const State &next) const;
+     /**
+@@ -122,6 +127,9 @@
+     bool m_autoRotateAvailable = false;
+     bool m_autoBrightnessAvailable = false;
+ 
++    FileDescriptor m_headroomFd;
++    std::unique_ptr<QSocketNotifier> m_headroomNotifier;
++    std::optional<double> m_fp16Headroom;
+     std::optional<State> m_nextState;
+ };
+ 
+diff --git a/src/backends/drm/drm_output.cpp b/src/backends/drm/drm_output.cpp
+--- a/src/backends/drm/drm_output.cpp
++++ b/src/backends/drm/drm_output.cpp
+@@ -10,11 +10,13 @@
+ #include "drm_backend.h"
+ #include "drm_connector.h"
+ #include "drm_crtc.h"
++#include "drm_fp16.h"
+ #include "drm_gpu.h"
+ #include "drm_pipeline.h"
+ 
+ #include "core/brightnessdevice.h"
+ #include "core/colortransformation.h"
++#include "core/drmdevice.h"
+ #include "core/iccprofile.h"
+ #include "core/outputconfiguration.h"
+ #include "core/renderbackend.h"
+@@ -27,9 +29,12 @@
+ #include "utils/kernel.h"
+ // Qt
+ #include <QCryptographicHash>
++#include <QFile>
++#include <QFileInfo>
+ #include <QMatrix4x4>
+ // c++
+ #include <cerrno>
++#include <fcntl.h>
+ // drm
+ #include <drm_fourcc.h>
+ #include <libdrm/drm_mode.h>
+@@ -76,6 +81,7 @@
+         .minVrrRefreshRateHz = edid->minVrrRefreshRateHz(),
+     });
+     updateConnectorProperties();
++    initFp16Headroom();
+ }
+ 
+ bool DrmOutput::addLeaseObjects(QList<uint32_t> &objectList)
+@@ -446,6 +452,65 @@
+         return std::nullopt;
+     }
+     return m_connector->pqReferenceLuminance.value();
++}
++
++std::optional<double> DrmOutput::linearFp16Reference() const
++{
++    const State &next = nextState();
++    if (wireTransfer(next) != TransferFunction::PerceptualQuantizer
++        || (next.hdrColorProfileSource == ColorProfileSource::ICC && next.hdrIccProfile)) {
++        return std::nullopt;
++    }
++    if (!m_connector->linearFp16InPq.isValid() || m_connector->linearFp16InPq.value() != 1) {
++        return std::nullopt;
++    }
++    return pqReferenceLuminance();
++}
++
++void DrmOutput::initFp16Headroom()
++{
++    if (!m_connector->isInternal() || !m_connector->linearFp16InPq.isValid()
++        || m_connector->linearFp16InPq.value() != 1 || !pqReferenceLuminance()) {
++        return;
++    }
++    const auto edid = m_connector->edid();
++    if (!edid || !edid->isValid() || !matchesFp16PanelResponse(edid->raw())) {
++        return;
++    }
++    const QString card = QFileInfo(QFileInfo(m_gpu->drmDevice()->path()).canonicalFilePath()).fileName();
++    const QString path = QStringLiteral("/sys/class/drm/%1-%2/fp16_headroom_milli").arg(card, m_connector->connectorName());
++    m_headroomFd = FileDescriptor(::open(QFile::encodeName(path).constData(), O_RDONLY | O_CLOEXEC | O_NONBLOCK));
++    if (!m_headroomFd.isValid()) {
++        return;
++    }
++
++    // sysfs_notify raises POLLPRI. Ordinary files are always readable.
++    m_headroomNotifier = std::make_unique<QSocketNotifier>(m_headroomFd.get(), QSocketNotifier::Exception);
++    connect(m_headroomNotifier.get(), &QSocketNotifier::activated, this, &DrmOutput::updateFp16Headroom);
++    updateFp16Headroom();
++}
++
++void DrmOutput::updateFp16Headroom()
++{
++    const auto value = readFp16Headroom(m_headroomFd.get(), pqReferenceLuminance());
++    if (!value) {
++        m_headroomNotifier->setEnabled(false);
++    }
++    if (m_fp16Headroom == value) {
++        return;
++    }
++    m_fp16Headroom = value;
++    if (m_pipeline && m_state.enabled && m_state.dpmsMode == DpmsMode::On && linearFp16Reference()) {
++        const auto layers = m_pipeline->layers();
++        for (const auto &layer : layers) {
++            layer->addDeviceRepaint(Region::infinite());
++        }
++    }
++}
++
++std::optional<double> DrmOutput::fp16Headroom() const
++{
++    return m_fp16Headroom;
+ }
+ 
+ bool DrmOutput::hdrBrightnessInSoftware(const State &next) const
+diff --git a/src/backends/drm/drm_egl_layer.cpp b/src/backends/drm/drm_egl_layer.cpp
+--- a/src/backends/drm/drm_egl_layer.cpp
++++ b/src/backends/drm/drm_egl_layer.cpp
+@@ -8,6 +8,7 @@
+ */
+ #include "drm_egl_layer.h"
+ #include "core/colorpipeline.h"
++#include "core/graphicsbuffer.h"
+ #include "core/iccprofile.h"
+ #include "core/renderdevice.h"
+ #include "drm_backend.h"
+@@ -63,6 +64,8 @@
+                                     drmOutput()->needsShadowBuffer() ? pipeline()->iccProfile() : nullptr,
+                                     drmOutput()->wireColor(drmOutput()->nextState()),
+                                     drmOutput()->wireTransfer(drmOutput()->nextState()),
++                                    drmOutput()->linearFp16Reference(),
++                                    drmOutput()->fp16Headroom(),
+                                     drmOutput()->scale(),
+                                     drmOutput()->colorPowerTradeoff(),
+                                     drmOutput()->needsShadowBuffer(),
+@@ -137,6 +140,11 @@
+ 
+ bool EglGbmLayer::importScanoutBuffer(GraphicsBuffer *buffer, FileDescriptor &&syncFd, const std::shared_ptr<OutputFrame> &frame)
+ {
++    // A client buffer has not been converted to the panel's reference-relative format.
++    if (buffer->format() == DRM_FORMAT_ABGR16161616F && drmOutput()->linearFp16Reference()) {
++        m_scanoutBuffer.reset();
++        return false;
++    }
+     m_scanoutBuffer = gpu()->importBuffer(buffer, std::move(syncFd));
+     if (m_scanoutBuffer) {
+         m_surface.forgetDamage(); // TODO: Use absolute frame sequence numbers for indexing the DamageJournal. It's more flexible and less error-prone
+diff --git a/src/backends/drm/drm_egl_layer_surface.h b/src/backends/drm/drm_egl_layer_surface.h
+--- a/src/backends/drm/drm_egl_layer_surface.h
++++ b/src/backends/drm/drm_egl_layer_surface.h
+@@ -57,6 +57,8 @@
+                                                             const std::shared_ptr<ColorDescription> &layerBlendingColor,
+                                                             const std::shared_ptr<IccProfile> &iccProfile,
+                                                             const Colorimetry &wireColor, const TransferFunction::Type &wireTransfer,
++                                                            std::optional<double> linearFp16Reference,
++                                                            std::optional<double> fp16Headroom,
+                                                             double scale, BackendOutput::ColorPowerTradeoff tradeoff,
+                                                             bool useShadowBuffer, uint32_t requiredAlphaBits);
+     bool endRendering(const Region &damagedDeviceRegion, OutputFrame *frame);
+@@ -96,6 +98,9 @@
+ 
+         // for color management
+         bool needsShadowBuffer = false;
++        std::optional<double> linearFp16Reference;
++        std::optional<double> fp16Headroom;
++        std::shared_ptr<ColorDescription> scanoutColor;
+         std::shared_ptr<EglSwapchain> shadowSwapchain;
+         std::shared_ptr<EglSwapchainSlot> currentShadowSlot;
+         std::shared_ptr<ColorDescription> layerBlendingColor = ColorDescription::sRGB;
+diff --git a/src/backends/drm/drm_egl_layer_surface.cpp b/src/backends/drm/drm_egl_layer_surface.cpp
+--- a/src/backends/drm/drm_egl_layer_surface.cpp
++++ b/src/backends/drm/drm_egl_layer_surface.cpp
+@@ -18,6 +18,7 @@
+ #include "drm_egl_backend.h"
+ #include "drm_gpu.h"
+ #include "drm_logging.h"
++#include "drm_fp16.h"
+ #include "multigpuswapchain.h"
+ #include "opengl/eglnativefence.h"
+ #include "opengl/eglswapchain.h"
+@@ -80,6 +81,8 @@
+                                                                             const std::shared_ptr<ColorDescription> &layerBlendingColor,
+                                                                             const std::shared_ptr<IccProfile> &iccProfile,
+                                                                             const Colorimetry &wireColor, const TransferFunction::Type &wireTransfer,
++                                                                            std::optional<double> linearFp16Reference,
++                                                                            std::optional<double> fp16Headroom,
+                                                                             double scale, BackendOutput::ColorPowerTradeoff tradeoff,
+                                                                             bool useShadowBuffer, uint32_t requiredAlphaBits)
+ {
+@@ -104,7 +107,16 @@
+     m_surface->currentSlot = slot;
+     m_surface->scale = scale;
+ 
++    const auto reference = fp16ScanoutReference(m_surface->gbmSwapchain->format(), wireTransfer,
++                                                layerBlendingColor->transferFunction().type,
++                                                bool(iccProfile), linearFp16Reference);
++    const auto headroom = reference ? fp16Headroom : std::nullopt;
++    useShadowBuffer |= reference.has_value();
++
+     if (m_surface->blendingColor != blendingColor
++        || m_surface->linearFp16Reference != reference
++        || m_surface->fp16Headroom != headroom
++        || m_surface->needsShadowBuffer != useShadowBuffer
+         || m_surface->layerBlendingColor != layerBlendingColor
+         || m_surface->iccProfile != iccProfile
+         || m_surface->wireColor != wireColor
+@@ -114,6 +126,9 @@
+         m_surface->needsShadowBuffer = useShadowBuffer;
+         m_surface->blendingColor = blendingColor;
+         m_surface->layerBlendingColor = layerBlendingColor;
++        m_surface->linearFp16Reference = reference;
++        m_surface->fp16Headroom = headroom;
++        m_surface->scanoutColor = fp16ScanoutColor(layerBlendingColor, reference);
+         m_surface->iccProfile = iccProfile;
+         m_surface->wireColor = wireColor;
+         m_surface->wireTransfer = wireTransfer;
+@@ -238,14 +253,21 @@
+ 
+         GLFramebuffer *fbo = m_surface->currentSlot->framebuffer();
+         GLFramebuffer::pushFramebuffer(fbo);
+-        ShaderBinder binder = m_surface->iccShader ? ShaderBinder(m_surface->iccShader->shader()) : ShaderBinder(ShaderTrait::MapTexture | ShaderTrait::TransformColorspace);
++        ShaderTraits traits = ShaderTrait::MapTexture | ShaderTrait::TransformColorspace;
++        if (m_surface->fp16Headroom) {
++            traits |= ShaderTrait::PanelFp16;
++        }
++        ShaderBinder binder = m_surface->iccShader ? ShaderBinder(m_surface->iccShader->shader()) : ShaderBinder(traits);
+         // this transform is absolute colorimetric, whitepoint adjustment is done in compositing already
+         if (m_surface->iccShader) {
+             m_surface->iccShader->setUniforms(m_surface->iccProfile, m_surface->blendingColor,
+                                               m_surface->wireColor, m_surface->wireTransfer,
+                                               RenderingIntent::AbsoluteColorimetricNoAdaptation);
+         } else {
+-            binder.shader()->setColorspaceUniforms(m_surface->blendingColor, m_surface->layerBlendingColor, RenderingIntent::AbsoluteColorimetricNoAdaptation);
++            binder.shader()->setColorspaceUniforms(m_surface->blendingColor, m_surface->scanoutColor, RenderingIntent::AbsoluteColorimetricNoAdaptation);
++            if (m_surface->fp16Headroom) {
++                binder.shader()->setUniform("fp16Headroom", float(*m_surface->fp16Headroom));
++            }
+         }
+         QMatrix4x4 mat;
+         mat.scale(1, -1);
+diff --git a/src/backends/drm/drm_fp16.h b/src/backends/drm/drm_fp16.h
+new file mode 100644
+--- /dev/null
++++ b/src/backends/drm/drm_fp16.h
+@@ -0,0 +1,68 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++#pragma once
++
++#include "core/colorspace.h"
++#include <QByteArrayView>
++#include <drm_fourcc.h>
++#include <optional>
++#include <cerrno>
++#include <unistd.h>
++
++namespace KWin
++{
++
++// EDID 1.x base block, byte 23: gamma in hundredths minus 100.
++// This residual correction is only characterized for nominal gamma 2.2.
++inline bool matchesFp16PanelResponse(QByteArrayView edid)
++{
++    return edid.size() >= 128 && edid[18] == 1 && edid[23] == 120;
++}
++
++// Re-read from the start to consume a sysfs notification. Missing or invalid
++// feedback leaves the reference-relative linear conversion in effect.
++inline std::optional<double> readFp16Headroom(int fd, std::optional<double> reference)
++{
++    char data[24];
++    ssize_t size;
++    do {
++        size = ::pread(fd, data, sizeof(data), 0);
++    } while (size < 0 && errno == EINTR);
++    if (size < 2 || size >= ssize_t(sizeof(data)) || data[size - 1] != '\n' || !reference || !(*reference > 0)) {
++        return std::nullopt;
++    }
++    uint32_t milli = 0;
++    for (ssize_t i = 0; i < size - 1; ++i) {
++        if (data[i] < '0' || data[i] > '9' || milli > 1000000) {
++            return std::nullopt;
++        }
++        milli = milli * 10 + data[i] - '0';
++    }
++    const double ratio = milli / 1000.0;
++    if (ratio < 1.0 || ratio * *reference > 10000.0) {
++        return std::nullopt;
++    }
++    return ratio;
++}
++
++inline std::optional<double> fp16ScanoutReference(uint32_t format, TransferFunction::Type wire, TransferFunction::Type destination,
++                                                  bool usingIcc, std::optional<double> white)
++{
++    if (format == DRM_FORMAT_ABGR16161616F && wire == TransferFunction::PerceptualQuantizer
++        && destination == TransferFunction::PerceptualQuantizer && !usingIcc
++        && white && *white > 0 && *white <= 10000) {
++        return white;
++    }
++    return std::nullopt;
++}
++
++// Change only the last render target. The connector remains BT.2020 PQ.
++// Float samples above 1.0 represent highlights above the panel's reference white.
++inline std::shared_ptr<ColorDescription> fp16ScanoutColor(const std::shared_ptr<ColorDescription> &encoding, std::optional<double> white)
++{
++    if (!white) {
++        return encoding;
++    }
++    return encoding->withTransferFunction(TransferFunction(TransferFunction::linear, 0, *white));
++}
++
++}
+diff --git a/src/opengl/glshadermanager.cpp b/src/opengl/glshadermanager.cpp
+--- a/src/opengl/glshadermanager.cpp
++++ b/src/opengl/glshadermanager.cpp
+@@ -49,6 +49,7 @@
+     ret += QByteArrayLiteral("#define TRAIT_MAP_MULTI_PLANE_TEXTURE ") + (traits & ShaderTrait::MapMultiPlaneTexture ? "1" : "0") + "\n";
+     ret += QByteArrayLiteral("#define TRAIT_ROUNDED_CORNERS ") + (traits & ShaderTrait::RoundedCorners ? "1" : "0") + "\n";
+     ret += QByteArrayLiteral("#define TRAIT_BORDER ") + (traits & ShaderTrait::Border ? "1" : "0") + "\n";
++    ret += QByteArrayLiteral("#define TRAIT_PANEL_FP16 ") + (traits & ShaderTrait::PanelFp16 ? "1" : "0") + "\n";
+     return ret;
+ }
+ 
+diff --git a/src/opengl/glshadermanager.h b/src/opengl/glshadermanager.h
+--- a/src/opengl/glshadermanager.h
++++ b/src/opengl/glshadermanager.h
+@@ -32,6 +32,7 @@
+     MapMultiPlaneTexture = (1 << 6),
+     RoundedCorners = (1 << 7),
+     Border = (1 << 8),
++    PanelFp16 = (1 << 9),
+ };
+ 
+ Q_DECLARE_FLAGS(ShaderTraits, ShaderTrait)
+diff --git a/src/opengl/base.frag b/src/opengl/base.frag
+--- a/src/opengl/base.frag
++++ b/src/opengl/base.frag
+@@ -40,6 +40,27 @@
+ 
+ #if TRAIT_TRANSFORM_COLORSPACE
+ #include "colormanagement.glsl"
++#endif
++
++#if TRAIT_PANEL_FP16
++uniform float fp16Headroom;
++
++// Model the observed encoding as sRGB relative to the current peak.
++// Invert that curve for the panel's nominal 2.2 response.
++// Preserve premultiplication, black, and values beyond the active peak.
++vec4 encodePanelFp16(vec4 color)
++{
++    float scale = fp16Headroom * color.a;
++    if (scale <= 0.0) {
++        return color;
++    }
++    vec3 relative = clamp(color.rgb / scale, 0.0, 1.0);
++    vec3 encoded = srgbToLinear(pow(relative, vec3(1.0 / 2.2))) * scale;
++    return vec4(color.r > 0.0 && color.r < scale ? encoded.r : color.r,
++                color.g > 0.0 && color.g < scale ? encoded.g : color.g,
++                color.b > 0.0 && color.b < scale ? encoded.b : color.b,
++                color.a);
++}
+ #endif
+ 
+ out vec4 fragColor;
+@@ -92,6 +113,9 @@
+ #if TRAIT_TRANSFORM_COLORSPACE
+     result.rgb = doTonemapping(result.rgb);
+     result = nitsToDestinationEncoding(result);
++#if TRAIT_PANEL_FP16
++    result = encodePanelFp16(result);
++#endif
+ #endif
+ 
+     fragColor = result;
