@@ -1,6 +1,6 @@
 Name: update-aura
 Version: 20261124
-Release: 42%{?dist}.aurora
+Release: 43%{?dist}.aurora
 Summary: Transactional Aurora Stage 2 updates with retained-kernel DTB checks
 License: MIT
 URL: https://github.com/aurora-silicon/fedora-aurora
@@ -258,9 +258,13 @@ AURORA_RPM_TRANSACTION_PID=$PPID %{_sbindir}/update-aura --transaction-begin || 
 %config(noreplace) %{_sysconfdir}/profile.d/aurora-upgrade-offer.sh
 
 %changelog
-* Fri Dec 25 2026 kaczordodgers <336236323+kaczordodgers@users.noreply.github.com> - 20261124-42
+* Fri Dec 25 2026 kaczordodgers <336236323+kaczordodgers@users.noreply.github.com> - 20261124-43
 - Compose Stage 2 from the kernel of GRUB's first entry when the GRUB default
   names an entry that is gone, even if that kernel is still installed.
+
+* Thu Dec 24 2026 Ryan Murray <ryan@aurorasilicon.org> - 20261124-41
+- aurora-stage2-commit.service: keep its EFI partition mount private, so another
+  program cannot unmount it while a Stage 2 trial is being committed.
 
 * Thu Dec 24 2026 DjDeveloperr <hey@djdev.me> - 20261124-40
 - bootchain: record CTXR kernel/selection mismatch refusals so subsequent boots
