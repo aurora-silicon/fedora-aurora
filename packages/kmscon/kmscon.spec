@@ -1,7 +1,7 @@
 # Fedora dist-git f45 2b09dd47b348, for both releases; only the notch patch is added.
 Name:           kmscon
 Version:        10.1.3
-Release:        3%{?dist}.aurora1
+Release:        3%{?dist}.aurora2
 Summary:        Linux KMS/DRM based virtual Console Emulator
 # MIT for the source code, and OFL-1.1 for the unifont font.
 License:        MIT and OFL-1.1
@@ -34,7 +34,7 @@ BuildRequires:  pkgconfig(zlib)
 Recommends:     (kmscon-freetype if freetype)
 
 Patch1: 0001-freetype-disable-fontconfig-home-cache.patch
-# Text consoles stay below the camera notch.
+# Text consoles stay below the camera notch and above rounded bottom corners.
 Patch2: 0002-video-keep-text-out-from-behind-the-notch.patch
 
 %description
@@ -120,5 +120,8 @@ mod-gltex.so
 %{_libdir}/kmscon/mod-gltex.so
 
 %changelog
+* Thu Dec 24 2026 Ryan Murray <ryan@aurorasilicon.org> - 10.1.3-3.aurora2
+- Keep text consoles above the rounded bottom corners of the MacBook Pro with PROLED XDR display too.
+
 * Wed Dec 23 2026 Ryan Murray <ryan@aurorasilicon.org> - 10.1.3-3.aurora1
 - Fedora's 10.1.3-3, with text consoles kept below the camera notch.
