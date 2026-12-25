@@ -4,7 +4,7 @@
 # fex-emu.spec (f44, FEX 2604); the sysroot, its macros and the toolchain files
 # are Fedora's. The fork's submodules are pinned as extra sources in
 # sources.json at the gitlinks of %%{commit}.
-%global commit 22fc93e530a5b4c20f91c6f161d86f03a0d909d3
+%global commit 490e05937947d6fc933edbbbb76d519e86f9c755
 %global shortcommit %(c=%{commit}; echo ${c:0:7})
 %global fex_describe FEX-%{version}-aurora-g%{shortcommit}
 %global steamtool %{_datadir}/steam/compatibilitytools.d/fex-aurora
@@ -19,7 +19,7 @@
 
 Name:       fex-emu
 Version:    2610
-Release: 27%{?dist}.aurora
+Release: 28%{?dist}.aurora
 Summary:    Fast usermode x86 and x86-64 emulator for ARM64
 
 # FEX itself is MIT, see below for the bundled libraries
@@ -418,6 +418,12 @@ fi
 %endif
 
 %changelog
+* Fri Dec 25 2026 DjDeveloperr <hey@djdev.me> - 2610-28.aurora
+- Bump aurora-silicon/fex to 490e05937947: incremental CodeBuffer turnover (#359),
+  inline ARM64 ClearICache (#380), rare x86 fixes (#361), ARM64EC fast exception
+  guard and direct dispatch (#382, #384), AVX high-loop promotion (#385), Windows
+  SMC host page size fix (#387), and inline SIMD leaf calls (#388).
+
 * Fri Dec 25 2026 DjDeveloperr <hey@djdev.me> - 2610-27.aurora
 - Bump aurora-silicon/fex to 22fc93e530a5: fast lock-free LookupCache invalidation
   (#368), ARM64EC wait-free LSE WritePriorityMutex / DispatcherLoopTop L1 probe /
