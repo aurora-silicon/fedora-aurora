@@ -1,4 +1,4 @@
-%global commit 1ce5def3908e21552866975449f133e45f7e7183
+%global commit ecd83d78d58a70bf88fe002b3defbcd6675d9f55
 # APFS (aurora-silicon/apfs kmod/) is built with this kernel and installed
 # with its modules, so modules_install signs it with this build's key and
 # 'modprobe apfs' works on a stock install. Pinned in sources.json.
@@ -18,7 +18,7 @@
 %global ctxr_execmem 1
 Name: kernel-aurora
 Version: 7.3.0
-Release: 96%{?dist}.aurora
+Release: 97%{?dist}.aurora
 Summary: Aurora kernel for Apple Silicon Macs
 License: GPL-2.0-only
 URL: https://github.com/aurora-silicon/linux
@@ -252,6 +252,10 @@ fi
 %{_docdir}/aurora-userpages/
 
 %changelog
+* Fri Dec 25 2026 Aurora Silicon <hey@djdev.me> - 7.3.0-97.aurora
+- Pin linux at ecd83d78d58a again, the kernel of 7.3.0-94. Please restart
+  after this update.
+
 * Fri Dec 25 2026 Aurora Silicon <hey@djdev.me> - 7.3.0-96.aurora
 - Pin linux at 1ce5def3908e. More security fixes from Linux. Please
   restart after this update. The built-in screen offers HDR only on Macs
