@@ -132,6 +132,17 @@ class SpecTests(unittest.TestCase):
         for spec in (d / 'aurora-release.spec', d / 'f45' / 'aurora-release.spec'):
             with self.subTest(spec=str(spec.relative_to(ROOT))):
                 self.assertRegex(spec.read_text(), r'(?m)^Conflicts: fedora-asahi-remix-release-identity$')
+    def test_release_protects_the_desktop_from_removal(self):
+        # Fedora's Workstation and KDE identities do this in their own
+        # /etc/dnf/protected.d files; aurora-release replaces both.
+        d = ROOT / 'packages' / 'aurora-release'
+        self.assertEqual((d / 'aurora-desktop-protected.conf').read_text(), 'gnome-shell\nplasma-desktop\n')
+        for spec in (d / 'aurora-release.spec', d / 'f45' / 'aurora-release.spec'):
+            with self.subTest(spec=str(spec.relative_to(ROOT))):
+                text = spec.read_text()
+                self.assertRegex(text, r'(?m)^Source118: aurora-desktop-protected\.conf$')
+                self.assertIn('install -Dm644 %{SOURCE118} %{buildroot}%{_sysconfdir}/dnf/protected.d/aurora-desktop.conf\n', text)
+                self.assertIn('\n%config(noreplace) %{_sysconfdir}/dnf/protected.d/aurora-desktop.conf\n', text.split('%files', 1)[1])
     def test_fedora44_tells_each_user_once_to_upgrade(self):
         d = ROOT / 'packages' / 'aurora-release'
         self.assertIn('fedora45-notice', (d / 'aurora-release.spec').read_text())
@@ -593,8 +604,13 @@ class SpecTests(unittest.TestCase):
                 (bindir / tool).write_text(f'#!/bin/sh\necho {tool} "$@" >> "{log}"\n')
                 (bindir / tool).chmod(0o755)
             cmdline, state = root / 'cmdline', root / 'state' / 'kdump-crashkernel-added'
+            conf = root / 'kdump.conf'
+            # As kdump-utils ships it: the comment names the option too.
+            stock = ('# auto_reset_crashkernel <yes|no>\n#           - whether to reset\n'
+                     'auto_reset_crashkernel yes\npath /var/crash\n')
+            conf.write_text(stock)
             env = dict(os.environ, PATH=f"{bindir}:{os.environ['PATH']}", AURORA_KDUMP_STATE=str(state),
-                       AURORA_KERNEL_CMDLINE=str(cmdline))
+                       AURORA_KERNEL_CMDLINE=str(cmdline), AURORA_KDUMP_CONF=str(conf))
             run = lambda *a: subprocess.run(['sh', str(script), *a], env=env, capture_output=True, text=True)
             # An owner's crashkernel= is kept on enable and on disable.
             cmdline.write_text('root=UUID=x ro crashkernel=512M\n')
@@ -605,6 +621,7 @@ class SpecTests(unittest.TestCase):
             run('disable')
             self.assertEqual(log.read_text(), 'systemctl disable --quiet kdump.service\n')
             self.assertEqual(cmdline.read_text(), 'root=UUID=x ro crashkernel=512M\n')
+            self.assertEqual(conf.read_text(), stock)
             # Without one, enable sets kdump-utils' default and disable removes it.
             log.write_text('')
             cmdline.write_text('root=UUID=x ro\n')
@@ -612,12 +629,33 @@ class SpecTests(unittest.TestCase):
             self.assertEqual(log.read_text(), 'systemctl enable --quiet kdump.service\ngrubby --update-kernel=ALL --args=crashkernel=512M\n')
             self.assertEqual(cmdline.read_text(), 'root=UUID=x ro crashkernel=512M\n')
             self.assertTrue(state.exists())
+            # kdump-utils must not write its 320 MiB default over the 512M.
+            self.assertEqual(conf.read_text(), stock.replace('crashkernel yes\n', 'crashkernel no\n'))
             cmdline.write_text('root=UUID=x ro crashkernel=512M quiet\n')
             log.write_text('')
             run('disable')
             self.assertEqual(log.read_text(), 'systemctl disable --quiet kdump.service\ngrubby --update-kernel=ALL --remove-args=crashkernel\n')
             self.assertEqual(cmdline.read_text(), 'root=UUID=x ro quiet\n')
             self.assertFalse(state.exists())
+            self.assertEqual(conf.read_text(), stock)
+            # An owner's "no" stays on disable. Without the line kdump-utils resets
+            # (as with yes), so enable adds "no" and disable turns it into "yes".
+            for before, after in (('path /var/crash\nauto_reset_crashkernel no\n',) * 2,
+                                  ('path /var/crash\n', 'path /var/crash\nauto_reset_crashkernel yes\n')):
+                conf.write_text(before)
+                cmdline.write_text('root=UUID=x ro\n')
+                run('enable')
+                self.assertIn('auto_reset_crashkernel no\n', conf.read_text())
+                run('disable')
+                self.assertEqual(conf.read_text(), after)
+            # Without kdump.conf the memory is still reserved, and the missing step is named.
+            conf.unlink()
+            cmdline.write_text('root=UUID=x ro\n')
+            result = run('enable')
+            self.assertEqual(result.returncode, 0)
+            self.assertIn("set 'auto_reset_crashkernel no' there", result.stderr)
+            self.assertEqual(cmdline.read_text(), 'root=UUID=x ro crashkernel=512M\n')
+            run('disable')
             self.assertEqual(run().returncode, 2)
             # A failed enable or disable is reported, not hidden; the rest still runs.
             for tool in ('systemctl', 'grubby'):
@@ -1296,7 +1334,7 @@ class SpecTests(unittest.TestCase):
         self.assertIn('%{_mandir}/man8/aurora-speaker-stack.8*', audio)
         self.assertIn('aurora-speaker-stack migrate --on-upgrade', audio)
         upgrade = (ROOT / 'packages/aurora-speaker-upgrade/aurora-speaker-upgrade.spec').read_text()
-        self.assertRegex(upgrade, r'(?m)^Requires: speakerguardd-v2 >= 1\.0\.0~alpha\.2-0\.90$')
+        self.assertRegex(upgrade, r'(?m)^Requires: speakerguardd-v2 >= 1\.0\.0~alpha\.2-0\.96$')
         self.assertIn('%{_presetdir}/50-aurora-speaker-upgrade.preset', upgrade)
         preset = (ROOT / 'packages/aurora-speaker-upgrade/50-aurora-speaker-upgrade.preset').read_text()
         self.assertRegex(preset, r'(?m)^enable aurora-speaker-upgrade\.service$')
@@ -1327,7 +1365,8 @@ class SpecTests(unittest.TestCase):
         for releasever in ('44', '45'):
             self.assertIn(f'baseurl=https://aurorasilicon.org/fedora-aurora/{releasever}/testing/aarch64\n',
                           repo.replace('$releasever', releasever))
-        for line in ['gpgcheck=1', 'gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-aurora', 'skip_if_unavailable=False']:
+        for line in ['gpgcheck=1', 'gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-aurora', 'skip_if_unavailable=False',
+                     'metadata_expire=6h']:
             self.assertIn('\n' + line + '\n', repo)
         self.assertNotIn('repo_gpgcheck', repo)
         # The metadata signature is checked too. auto_import_local_keys
@@ -1372,7 +1411,8 @@ class SpecTests(unittest.TestCase):
         names = lists[0]
         self.assertEqual(names, sorted(set(names)))
         self.assertFalse([n for n in names if set(n) & set('*?[],')])
-        for fork in ['NetworkManager', 'gnome-control-center', 'gnome-settings-daemon', 'libavcodec-free', 'abrt']:
+        for fork in ['NetworkManager', 'gnome-control-center', 'gnome-settings-daemon', 'libavcodec-free', 'abrt',
+                     'plasma-desktop', 'sddm-breeze', 'liblsp-audio-pipewire']:
             self.assertIn(fork, names)
         # Aurora's own packages and renamed forks never collide with Fedora's names.
         self.assertFalse([n for n in names if n.startswith(('aurora-', 'kernel', 'mesa'))])
