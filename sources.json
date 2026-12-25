@@ -463,10 +463,10 @@
   },
   "fex-emu": {
     "repository": "https://github.com/aurora-silicon/fex",
-    "commit": "7f2380347e364e917024f9427f2a742335cde9e4",
-    "source_url": "https://codeload.github.com/aurora-silicon/fex/tar.gz/7f2380347e364e917024f9427f2a742335cde9e4",
-    "archive_root": "fex-7f2380347e364e917024f9427f2a742335cde9e4",
-    "sha256": "adabed2a923d8a2d326d11288f5bb1c61ebf4865958322816d60b38e29274129",
+    "commit": "22fc93e530a5b4c20f91c6f161d86f03a0d909d3",
+    "source_url": "https://codeload.github.com/aurora-silicon/fex/tar.gz/22fc93e530a5b4c20f91c6f161d86f03a0d909d3",
+    "archive_root": "fex-22fc93e530a5b4c20f91c6f161d86f03a0d909d3",
+    "sha256": "061ca98a3ef8b7d9c4a3cc55943459d8792633130d2d09b1eaa05725494fe87c",
     "version": "2610",
     "extra_sources": {
       "cpp-optparse": {
@@ -558,10 +558,10 @@
   },
   "aurora-steam-native": {
     "repository": "https://github.com/aurora-silicon/aurora-steam-native",
-    "commit": "7bec4f582d95d266be343339aa74dc8735aa16d0",
-    "source_url": "https://codeload.github.com/aurora-silicon/aurora-steam-native/tar.gz/7bec4f582d95d266be343339aa74dc8735aa16d0",
-    "archive_root": "aurora-steam-native-7bec4f582d95d266be343339aa74dc8735aa16d0",
-    "sha256": "fcc7117e243e97549682829aabcdf16f6d44d3b029574510ea3fe5f00349a82a"
+    "commit": "eba36db5d8d1f7ed43a13aa0566f912fe7b5fd4a",
+    "source_url": "https://codeload.github.com/aurora-silicon/aurora-steam-native/tar.gz/eba36db5d8d1f7ed43a13aa0566f912fe7b5fd4a",
+    "archive_root": "aurora-steam-native-eba36db5d8d1f7ed43a13aa0566f912fe7b5fd4a",
+    "sha256": "dbde6c407536e8bb29f78ae3e37b407128083c2d7b64921770319e29af77638c"
   },
   "shairport-sync": {
     "repository": "https://github.com/mikebrady/shairport-sync",
@@ -770,9 +770,9 @@
   "aurora-proton": {
     "repository": "https://github.com/GloriousEggroll/proton-ge-custom",
     "commit": "01bfbf67b35418fdd705f2be09e0bfb43eece24b",
-    "fex_commit": "7f2380347e364e917024f9427f2a742335cde9e4",
-    "vkd3d_commit": "e5e9d0392d2154729e47f3cfbc88ad47f1239986",
-    "steam_native_commit": "b76ced0e1b3624fc2124f8a300a9a59f04b9bd9b",
+    "fex_commit": "22fc93e530a5b4c20f91c6f161d86f03a0d909d3",
+    "vkd3d_commit": "1c37226c5e398b26e186b6573ff8445b7e73bde5",
+    "steam_native_commit": "eba36db5d8d1f7ed43a13aa0566f912fe7b5fd4a",
     "source_url": "https://github.com/GloriousEggroll/proton-ge-custom/releases/download/GE-Proton11-9/GE-Proton11-9-aarch64.tar.gz",
     "archive_file": "GE-Proton11-9-aarch64.tar.gz",
     "sha256": "948957ea8929b8a1b444c8b9278f87b7cba0006ccfee51cd551ab69555c34265",
@@ -824,10 +824,10 @@
         "sha256": "6d9442ead9ace3b3e4c3389bfef69f93f873305e0705e6cc60978ac895320872"
       },
       "fex-emu": {
-        "commit": "7f2380347e364e917024f9427f2a742335cde9e4",
-        "source_url": "https://codeload.github.com/aurora-silicon/fex/tar.gz/7f2380347e364e917024f9427f2a742335cde9e4",
-        "archive_file": "fex-emu-7f2380347e364e917024f9427f2a742335cde9e4.tar.gz",
-        "sha256": "adabed2a923d8a2d326d11288f5bb1c61ebf4865958322816d60b38e29274129"
+        "commit": "22fc93e530a5b4c20f91c6f161d86f03a0d909d3",
+        "source_url": "https://codeload.github.com/aurora-silicon/fex/tar.gz/22fc93e530a5b4c20f91c6f161d86f03a0d909d3",
+        "archive_file": "fex-emu-22fc93e530a5b4c20f91c6f161d86f03a0d909d3.tar.gz",
+        "sha256": "061ca98a3ef8b7d9c4a3cc55943459d8792633130d2d09b1eaa05725494fe87c"
       },
       "cpp-optparse": {
         "commit": "9f94388a339fcbb0bc95c17768eb786c85988f6e",
@@ -890,16 +890,16 @@
         "sha256": "34e71c085636fbc1726482996d92719d0a16e6a6097970ecf2990a27b3821162"
       },
       "vkd3d-proton": {
-        "commit": "e5e9d0392d2154729e47f3cfbc88ad47f1239986",
-        "source_url": "https://codeload.github.com/aurora-silicon/vkd3d-proton/tar.gz/e5e9d0392d2154729e47f3cfbc88ad47f1239986",
-        "archive_file": "vkd3d-proton-e5e9d0392d2154729e47f3cfbc88ad47f1239986.tar.gz",
-        "sha256": "07d07285b5fd1cb89fd908d1c38588911318c63b29b76b82a851c20f83213628"
+        "commit": "1c37226c5e398b26e186b6573ff8445b7e73bde5",
+        "source_url": "https://codeload.github.com/aurora-silicon/vkd3d-proton/tar.gz/1c37226c5e398b26e186b6573ff8445b7e73bde5",
+        "archive_file": "vkd3d-proton-1c37226c5e398b26e186b6573ff8445b7e73bde5.tar.gz",
+        "sha256": "d4135692aa3cc3be9ed4cce9a898c600c5f451d2b875f4b6883b26fafb6307d8"
       },
       "aurora-steam-native": {
-        "commit": "b76ced0e1b3624fc2124f8a300a9a59f04b9bd9b",
-        "source_url": "https://codeload.github.com/aurora-silicon/aurora-steam-native/tar.gz/b76ced0e1b3624fc2124f8a300a9a59f04b9bd9b",
-        "archive_file": "aurora-steam-native-b76ced0e1b3624fc2124f8a300a9a59f04b9bd9b.tar.gz",
-        "sha256": "a41bced96072a7cacedd469a2113cff257a1c2d58cc93cc1c4532b3d9d8e0d35"
+        "commit": "eba36db5d8d1f7ed43a13aa0566f912fe7b5fd4a",
+        "source_url": "https://codeload.github.com/aurora-silicon/aurora-steam-native/tar.gz/eba36db5d8d1f7ed43a13aa0566f912fe7b5fd4a",
+        "archive_file": "aurora-steam-native-eba36db5d8d1f7ed43a13aa0566f912fe7b5fd4a.tar.gz",
+        "sha256": "dbde6c407536e8bb29f78ae3e37b407128083c2d7b64921770319e29af77638c"
       },
       "steam-native-ge11-9": {
         "commit": "44e93652cd067c9ba32f9c7c5479eaf88146ebf5",
