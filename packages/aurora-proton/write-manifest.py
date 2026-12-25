@@ -71,11 +71,12 @@ manifest = {
     'wine_commit': '981e2f0b9007fd70a6e0ed6119cb18f4164e26f9',
     'staging_commit': '6cc805ea57132eeaf44764e9213823c9b8d0d300',
     'fex_commit': fex_commit,
+    'dxvk_repository': 'https://github.com/aurora-silicon/dxvk',
     'dxvk_commit': os.environ['DXVK_COMMIT'],
     'dxvk_patches': {
         'repository': 'https://github.com/aurora-silicon/aurora-steam-native',
         'commit': os.environ['STEAM_NATIVE_COMMIT'],
-        'order': [f'proton/dxvk-{name}.patch' for name in os.environ['DXVK_PATCHES'].split()],
+        'order': [f'proton/dxvk-{name}.patch' for name in os.environ.get('DXVK_PATCHES', '').split()],
     },
     'ge_dxvk_patches': {
         'repository': 'https://github.com/GloriousEggroll/proton-ge-custom',
