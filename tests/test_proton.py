@@ -194,6 +194,22 @@ class ProtonPreparation(unittest.TestCase):
         self.assertEqual((wine / rel).read_bytes(), b'patched arm')
         self.assertEqual((wine / 'dxvk/i386-windows/d3d11.dll').read_bytes(), b'original x86')
 
+    def test_dxvk_replacement_updates_both_arm64x_and_i386_when_listed(self):
+        path = self.source / 'manifest.json'
+        manifest = json.loads(path.read_text())
+        for arch, payload in (('aarch64-windows', b'patched arm'), ('i386-windows', b'patched x86')):
+            rel = f'dxvk/{arch}/d3d11.dll'
+            dll = self.source / rel
+            dll.parent.mkdir(parents=True, exist_ok=True)
+            dll.write_bytes(payload)
+            manifest['replacements']['files/lib/wine/' + rel] = {'source': rel, 'sha256': bootstrap.digest(dll)}
+        path.write_text(json.dumps(manifest))
+        result = self.run_prepare()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        wine = Path(result.stdout.strip()) / 'files/lib/wine'
+        self.assertEqual((wine / 'dxvk/aarch64-windows/d3d11.dll').read_bytes(), b'patched arm')
+        self.assertEqual((wine / 'dxvk/i386-windows/d3d11.dll').read_bytes(), b'patched x86')
+
     def test_tampered_packaged_fex_dll_is_rejected_before_extraction(self):
         (self.source / 'fex/aarch64-windows/libarm64ecfex.dll').write_bytes(b'tampered dll')
         with mock.patch.object(bootstrap, 'extract') as extract:
@@ -599,6 +615,18 @@ class ProtonDXVK(unittest.TestCase):
         self.check(**{'--coff-exports': 'Ordinal: 1\n  Name: Function\n  RVA: 0x2100\n'
                                        'Ordinal: 3\n  Name: \n  RVA: 0x2104\n'})
 
+    def test_accepts_matching_i386_machine(self):
+        def readobj(tool, mode, path):
+            defaults = {
+                '--file-headers': 'Machine: IMAGE_FILE_MACHINE_I386 (0x14C)',
+                '--coff-exports': 'Ordinal: 1\n  Name: Function\n  RVA: 0x1200\n',
+                '--coff-imports': 'Import {\n  Name: kernel32.dll\n  Symbol: Function (1)\n}',
+            }
+            return defaults[mode]
+
+        with mock.patch.object(self.verify, 'output', side_effect=readobj), mock.patch('builtins.print'):
+            self.verify.verify_graphics('ge', 'built', self.wine, self.verify.DXVK_DLLS)
+
     def test_rejects_missing_ordinal_only_export(self):
         with self.assertRaisesRegex(ValueError, 'd3d9.dll PE exports differ'):
             self.check(**{'--coff-exports': 'Ordinal: 1\n  Name: Function\n  RVA: 0x2100\n'})
@@ -702,9 +730,14 @@ class ProtonSources(unittest.TestCase):
             'ge-proton11-9/wine-arm64-futex-queue-fast-wake.patch',
             'wine-ntdll-unwind-seqlock-cache.patch',
         ])
+        self.assertIn('https://codeload.github.com/aurora-silicon/dxvk/tar.gz/',
+                      pin['extra_sources']['dxvk']['source_url'])
         self.assertEqual(macros['dxvk_commit'], pin['extra_sources']['dxvk']['commit'])
-        self.assertEqual(macros['dxvk_patches'].split(), ['event-query-routing', 'storage-oom'])
-        self.assertEqual(len(macros['ge_dxvk_patches'].split()), 10)
+        self.assertEqual(macros['dxvk_arches'].split(), ['aarch64-windows', 'i386-windows'])
+        self.assertNotIn('dxvk_patches', macros)
+        self.assertIn('DXVK_PATCHES=""', spec)
+        self.assertEqual(len(macros['ge_dxvk_patches'].split()), 7)
+        self.assertEqual(sources['16'], 'dxvk-win32.txt')
         verify_spec = importlib.util.spec_from_file_location('verify_proton', vendored.with_name('verify-proton.py'))
         verify = importlib.util.module_from_spec(verify_spec)
         verify_spec.loader.exec_module(verify)

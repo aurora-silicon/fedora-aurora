@@ -1,6 +1,6 @@
 Name: update-aura
 Version: 20261124
-Release: 43%{?dist}.aurora
+Release: 45%{?dist}.aurora
 Summary: Transactional Aurora Stage 2 updates with retained-kernel DTB checks
 License: MIT
 URL: https://github.com/aurora-silicon/fedora-aurora
@@ -258,9 +258,16 @@ AURORA_RPM_TRANSACTION_PID=$PPID %{_sbindir}/update-aura --transaction-begin || 
 %config(noreplace) %{_sysconfdir}/profile.d/aurora-upgrade-offer.sh
 
 %changelog
-* Fri Dec 25 2026 kaczordodgers <336236323+kaczordodgers@users.noreply.github.com> - 20261124-43
+* Fri Dec 25 2026 kaczordodgers <336236323+kaczordodgers@users.noreply.github.com> - 20261124-45
 - Compose Stage 2 from the kernel of GRUB's first entry when the GRUB default
   names an entry that is gone, even if that kernel is still installed.
+
+* Fri Dec 25 2026 kaczordodgers <336236323+kaczordodgers@users.noreply.github.com> - 20261124-44
+- Keep the live Stage 2 when the attempt record of the selected one is JSON but
+  not an object, instead of stopping with an AttributeError.
+- update-aura --retry no longer arms a spent trial of another aura, U-Boot,
+  configuration or device tree set than the one selected now. It tries the
+  selected one again if that had its own trial, and refuses otherwise.
 
 * Fri Dec 25 2026 kaczordodgers <336236323+kaczordodgers@users.noreply.github.com> - 20261124-42
 - kernel-install-repair: keep the repair due when rpm cannot list the installed
