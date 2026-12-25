@@ -17,10 +17,14 @@ FFMPEG = ['0001-avcodec-v4l2_buffers-use-the-driver-s-strides-for-si.patch',
           '0003-avcodec-v4l2_m2m-add-ProRes-decoder-and-encoder.patch',
           '0004-avcodec-v4l2_m2m-pass-ProRes-encoder-colour-tags.patch']
 
+MJPEG = ['ffmpeg-v4l2-mjpeg-decoder.patch',
+         'ffmpeg-v4l2-mjpeg-encoder.patch',
+         'ffmpeg-v4l2-mjpeg-size-change.patch']
+
 
 class ProResV4l2Tests(unittest.TestCase):
     def test_ffmpeg_applies_the_patches_and_builds_the_codecs(self):
-        for fedora, release in ((44, '3'), (45, '1')):
+        for fedora in (44, 45):
             files = fedoralib.recipe_files(ROOT, 'ffmpeg', fedora)
             spec = files['ffmpeg.spec'].read_text()
             with self.subTest(fedora=fedora):
@@ -32,10 +36,19 @@ class ProResV4l2Tests(unittest.TestCase):
                 self.assertIn('%autosetup -S git_am', spec)
                 self.assertIn('    --enable-v4l2-m2m \\', spec)
                 self.assertIn('grep -q "#define CONFIG_PRORES_V4L2M2M_${i} 1" config_components.h', spec)
+                self.assertIn('grep -q "#define CONFIG_MJPEG_V4L2M2M_${i} 1" config_components.h', spec)
+                # The MJPEG patches build on the output colour patch, so they come after it.
+                order = re.findall(r'(?m)^Source2\d:\s+(ffmpeg-v4l2-\S+)$', spec)
+                self.assertEqual(order[-4:], ['ffmpeg-v4l2-output-color.patch', *MJPEG])
+                for number, patch in enumerate(MJPEG, 25):
+                    self.assertIn(patch, files)
+                    self.assertIn(f'< %{{SOURCE{number}}}', spec)
                 for kind in ('enable_decoders', 'enable_encoders'):
                     names = [line.split()[0] for line in files[kind].read_text().splitlines() if line.strip()]
                     self.assertIn('prores_v4l2m2m', names)
                     self.assertIn('prores', names)
+                    self.assertIn('mjpeg_v4l2m2m', names)
+                    self.assertIn('mjpeg', names)
                 pin = json.loads(files['distgit.json'].read_text())
                 self.assertEqual(pin['branch'], f'f{fedora}')
                 self.assertRegex(pin['commit'], r'^[0-9a-f]{40}$')
@@ -86,12 +99,30 @@ class ProResV4l2Tests(unittest.TestCase):
                     self.assertEqual(headers, [expected_header] * 6)
                     self.assertEqual(colours, expected_colours)
 
+    @unittest.skipUnless(os.environ.get('PRORES_TEST_GST'), 'requires an apple-prores codec')
+    def test_gst_prores_capture_size(self):
+        gst = Path(os.environ['PRORES_TEST_GST']).resolve(strict=True)
+        # Exercise coded buffers smaller and larger than the initial 1080p
+        # queue as well as the case where the size does not change.
+        for width, height in ((640, 480), (1920, 1080), (2560, 1440)):
+            with self.subTest(width=width, height=height):
+                size = f'width={width},height={height}'
+                result = subprocess.check_output([
+                    gst, '-q', 'videotestsrc', 'num-buffers=6', 'pattern=ball',
+                    '!', f'video/x-raw,format=NV16,{size},framerate=30/1',
+                    '!', 'v4l2proresenc', '!', 'v4l2proresdec',
+                    '!', f'video/x-raw,{size}', '!', 'checksumsink',
+                ], text=True, timeout=30)
+                frames = [line.split()[-1] for line in result.splitlines() if line.strip()]
+                self.assertEqual(len(frames), 6)
+                self.assertEqual(len(set(frames)), 6)
+
     def test_gst_plugins_good_applies_the_patch(self):
         for fedora in (44, 45):
             files = fedoralib.recipe_files(ROOT, 'gstreamer1-plugins-good', fedora)
             spec = files['gstreamer1-plugins-good.spec'].read_text()
             with self.subTest(fedora=fedora):
-                expected_release = r'2%\{\?dist\}\.aurora2' if fedora >= 45 else r'1%\{\?dist\}\.aurora2'
+                expected_release = r'2%\{\?dist\}\.aurora4' if fedora >= 45 else r'1%\{\?dist\}\.aurora4'
                 self.assertRegex(spec, rf'(?m)^Release:\s+{expected_release}$')
                 self.assertRegex(spec, r'(?m)^Patch900:\s+0001-v4l2-add-ProRes-decoder-and-encoder\.patch$')
                 self.assertRegex(spec, r'(?m)^Patch901:\s+0002-v4l2videodec-switch-to-a-supported-capture-format-be\.patch$')
@@ -101,11 +132,15 @@ class ProResV4l2Tests(unittest.TestCase):
                 self.assertRegex(spec, r'(?m)^Patch905:\s+0005-matroska-preserve-ProRes-profile-tags\.patch$')
                 self.assertRegex(spec, r'(?m)^Patch906:\s+0006-v4l2-decode-ProRes-alpha-planes\.patch$')
                 self.assertRegex(spec, r'(?m)^Patch907:\s+0007-v4l2-preserve-mplane-output-plane-offsets\.patch$')
+                self.assertRegex(spec, r'(?m)^Patch908:\s+0008-v4l2proresenc-refresh-capture-size-after-output\.patch$')
+                self.assertRegex(spec, r'(?m)^Patch909:\s+0009-v4l2-copy-ProRes-rows-out-of-the-capture-buffer-befo\.patch$')
                 self.assertIn('0004-v4l2videodec-register-JPEG-decoders-at-secondary-rank.patch', files)
                 self.assertIn('gst-plugins-good-p216-p416.patch', files)
                 self.assertIn('0005-matroska-preserve-ProRes-profile-tags.patch', files)
                 self.assertIn('0006-v4l2-decode-ProRes-alpha-planes.patch', files)
                 self.assertIn('0007-v4l2-preserve-mplane-output-plane-offsets.patch', files)
+                self.assertIn('0008-v4l2proresenc-refresh-capture-size-after-output.patch', files)
+                self.assertIn('0009-v4l2-copy-ProRes-rows-out-of-the-capture-buffer-befo.patch', files)
                 self.assertIn('%autosetup -p1 -n gst-plugins-good-%{version}', spec)
 
 
