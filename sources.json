@@ -1074,5 +1074,14 @@
         "sha256": "ce2818ef36ea4eed30d3ee8f8824b262f26d85f2dd95f7281577a9854ea5794d"
       }
     }
+  },
+  "btop": {
+    "repository": "https://github.com/aristocratos/btop",
+    "commit": "cf1da5900b1e9eaa1c20fd7148dd812b43340b8a",
+    "version": "1.4.8",
+    "source_url": "https://github.com/aristocratos/btop/archive/v1.4.8/btop-1.4.8.tar.gz",
+    "archive_root": "btop-1.4.8",
+    "archive_file": "btop-1.4.8.tar.gz",
+    "sha256": "67e07c21b770a6d884c5e50ba1d2cfc90732ea57459367d8732ec7ecbeb3be5f"
   }
 }
