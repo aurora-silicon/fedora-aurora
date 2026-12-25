@@ -530,6 +530,8 @@ class Recipes(unittest.TestCase):
         post = spec.split('%post\n', 1)[1].split('\n%preun', 1)[0]
         self.assertIn('\nfi\n%systemd_post aurora-kernel-install-repair.service', post)
         posttrans = spec.split('%posttrans\n', 1)[1].split('\n%transfiletriggerin', 1)[0]
+        # The repair compares and removes the marker under this lock.
+        self.assertIn('flock /var/lib/update-aura touch /var/lib/update-aura/repair-pending', posttrans)
         # Under systemd, reload first: systemd's own reload runs after every %posttrans.
         for booted, calls in ((True, ['systemctl daemon-reload',
                                       'systemctl --no-block start aurora-kernel-install-repair.service']),
@@ -541,8 +543,12 @@ class Recipes(unittest.TestCase):
                 if booted:
                     (root / 'run/systemd/system').mkdir(parents=True)
                 log = root / 'calls'
-                for tool in (root / 'bin/systemctl', root / 'libexec/aurora/kernel-install-repair'):
-                    tool.write_text(f'#!/bin/sh\necho "$(basename "$0") $*" >> {log}\n')
+                # A finished repair clears its marker. In an image build it is due again on the
+                # Mac's first boot, where the machine ID is a different one.
+                for tool, body in ((root / 'bin/systemctl', ''),
+                                   (root / 'libexec/aurora/kernel-install-repair',
+                                    f'rm {root / "state/repair-pending"}\n')):
+                    tool.write_text(f'#!/bin/sh\necho "$(basename "$0") $*" >> {log}\n{body}')
                     tool.chmod(0o755)
                 script = posttrans.replace('/run/systemd/system', str(root / 'run/systemd/system'))
                 script = script.replace('/run/update-aura', str(root / 'run-update-aura'))

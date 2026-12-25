@@ -1,6 +1,6 @@
 Name: update-aura
 Version: 20261124
-Release: 31%{?dist}.aurora
+Release: 44%{?dist}.aurora
 Summary: Transactional Aurora Stage 2 updates with retained-kernel DTB checks
 License: MIT
 URL: https://github.com/aurora-silicon/fedora-aurora
@@ -21,6 +21,8 @@ Source13: mount-system-esp.sh
 Source14: aurora-kernel-install-repair.service
 Source15: aurora-upgrade-offer.sh
 Source16: 94-aurora-trial.install
+Source17: stage2-notice
+Source18: aurora-stage2-notice.desktop
 Provides: aurora-stage2-ctxr-slot = 1
 Provides: update-m1n1 = %{version}-%{release}
 Obsoletes: update-m1n1 < %{version}
@@ -73,6 +75,8 @@ install -Dm644 %{SOURCE9} %{buildroot}%{_presetdir}/90-aurora-stage2.preset
 # looks for this marker before it builds a Stage 1 that refuses unsigned Stage 2s.
 install -Dm644 /dev/null %{buildroot}%{_datadir}/aurora/stage2-sign-hook
 install -Dm644 %{SOURCE15} %{buildroot}%{_sysconfdir}/profile.d/aurora-upgrade-offer.sh
+install -Dm755 %{SOURCE17} %{buildroot}%{_libexecdir}/aurora/stage2-notice
+install -Dm644 %{SOURCE18} %{buildroot}%{_sysconfdir}/xdg/autostart/aurora-stage2-notice.desktop
 
 %pre
 # The old RPM's removal disables its units and moves modified legacy sysconfig
@@ -146,7 +150,7 @@ fi
 # repair queries rpm, and this transaction holds the rpm lock until it ends, so
 # systemd runs it once dnf is done. Without a running systemd (an image build)
 # it runs here, as before. The marker keeps it due until a run succeeds, and
-# the unit runs at boot while it's there.
+# the unit runs at boot while it's there. The repair clears it under the same lock.
 %posttrans
 migrate_dir=/etc/sysconfig/.update-m1n1.aurora-migrate
 migrate_pending="$migrate_dir/sysconfig-pending"
@@ -196,7 +200,7 @@ fi
 if [ "$migrate_rc" -eq 0 ] && [ -d "$migrate_dir" ]; then
     rmdir "$migrate_dir" 2>/dev/null || :
 fi
-mkdir -p /var/lib/update-aura && touch /var/lib/update-aura/repair-pending || :
+mkdir -p /var/lib/update-aura && flock /var/lib/update-aura touch /var/lib/update-aura/repair-pending || :
 if [ -d /run/systemd/system ]; then
     # systemd reloads changed units only after every %%posttrans: start the
     # repair as this package ships it, not as the old one did.
@@ -204,6 +208,9 @@ if [ -d /run/systemd/system ]; then
     systemctl --no-block start aurora-kernel-install-repair.service || :
 else
     %{_libexecdir}/aurora/kernel-install-repair || :
+    # An image build. The Mac that boots it gets another machine ID, so the
+    # boot entries are due for a check there.
+    touch /var/lib/update-aura/repair-pending || :
 fi
 if [ -r %{_sysconfdir}/profile.d/aurora-upgrade-offer.sh ]; then
     (AURORA_OFFER_FORCE=1 . %{_sysconfdir}/profile.d/aurora-upgrade-offer.sh) || :
@@ -234,6 +241,8 @@ AURORA_RPM_TRANSACTION_PID=$PPID %{_sbindir}/update-aura --transaction-begin || 
 %{_libexecdir}/aurora/bootchain.py
 %{_libexecdir}/aurora/aurora-stage2-commit
 %{_libexecdir}/aurora/kernel-install-repair
+%{_libexecdir}/aurora/stage2-notice
+%{_sysconfdir}/xdg/autostart/aurora-stage2-notice.desktop
 %{_unitdir}/aurora-stage2-commit.service
 %{_unitdir}/aurora-stage2-guard.service
 %{_unitdir}/aurora-stage2-guard.timer
@@ -249,6 +258,67 @@ AURORA_RPM_TRANSACTION_PID=$PPID %{_sbindir}/update-aura --transaction-begin || 
 %config(noreplace) %{_sysconfdir}/profile.d/aurora-upgrade-offer.sh
 
 %changelog
+* Fri Dec 25 2026 kaczordodgers <336236323+kaczordodgers@users.noreply.github.com> - 20261124-44
+- Keep the live Stage 2 when the attempt record of the selected one is JSON but
+  not an object, instead of stopping with an AttributeError.
+- update-aura --retry no longer arms a spent trial of another aura, U-Boot,
+  configuration or device tree set than the one selected now. It tries the
+  selected one again if that had its own trial, and refuses otherwise.
+
+* Fri Dec 25 2026 kaczordodgers <336236323+kaczordodgers@users.noreply.github.com> - 20261124-42
+- kernel-install-repair: keep the repair due when rpm cannot list the installed
+  kernels, and when another update asks for a repair while one runs.
+
+* Thu Dec 24 2026 Ryan Murray <ryan@aurorasilicon.org> - 20261124-41
+- aurora-stage2-commit.service: keep its EFI partition mount private, so another
+  program cannot unmount it while a Stage 2 trial is being committed.
+
+* Thu Dec 24 2026 DjDeveloperr <hey@djdev.me> - 20261124-40
+- bootchain: record CTXR kernel/selection mismatch refusals so subsequent boots
+  report the actual reason once instead of repeating the LUKS --retry hint, and
+  retire leftover spent trial candidates when update-aura verifies the live
+  Stage 2 already matches. update-aura --retry stages a retired candidate again
+  once its kernel is selected; nothing rearms it automatically.
+- bootchain: never write a candidate whose trial did not commit directly over the
+  live Stage 2, and keep the attempt record of a withdrawn trial that was, or in a
+  receipt from before this version may have been, a retry.
+
+* Thu Dec 24 2026 Ryan Murray <81541646+RyanTheTide@users.noreply.github.com> - 20261124-39
+- Updates no longer print "Stage 1 lacks CTXR pin support": no released boot
+  loader has it, and nothing is wrong.
+
+* Thu Dec 24 2026 Ryan Murray <81541646+RyanTheTide@users.noreply.github.com> - 20261124-38
+- Check each distinct device tree once per run, eight at a time. An update
+  checked every tree in up to four passes, one after the other, which took
+  14 of the 20 seconds an Omarchy Mac spends before its first login.
+
+* Wed Dec 23 2026 Ryan Murray <81541646+RyanTheTide@users.noreply.github.com> - 20261124-37
+- kernel-install-repair: after an update, also finish a kernel that came in the
+  same update and has no boot entry
+- kernel-install-repair: wait for rpm's transaction lock itself; an rpm query
+  succeeds during a transaction, so the wait ended too early
+
+* Wed Dec 23 2026 Ryan Murray <81541646+RyanTheTide@users.noreply.github.com> - 20261124-36
+- 15-update-aura.install: on systems that came from Fedora Asahi Remix, let new
+  Aurora kernels become the GRUB default (DEFAULTKERNEL was kernel-16k-core)
+
+* Wed Dec 23 2026 Ryan Murray <ryan@aurorasilicon.org> - 20261124-35
+- Try a Stage 2 update once more by itself when its first start was cut short,
+  such as a Mac switched off at the disk password. Not after a recorded crash,
+  failed checks or the guard's restart.
+- Say so in the terminal and on the desktop when an update did not finish.
+- Let a second update before the restart replace the waiting one. It was
+  refused, and nothing staged it later.
+
+* Tue Dec 22 2026 Ryan Murray <81541646+RyanTheTide@users.noreply.github.com> - 20261124-34
+- Sync the new boot.bin before its directory, so a power cut right after a Stage 2
+  update leaves the old image or the new one.
+
+* Tue Dec 22 2026 BL3IP <230514768+BL3IP@users.noreply.github.com> - 20261124-33
+- kernel-install-repair: give the image kernel's boot entry this Mac's machine
+  ID on first boot and on existing installs, so GRUB lists kernels newest
+  first and a removed kernel takes its entry with it (#1049).
+
 * Mon Dec 21 2026 Ryan Murray <ryan@aurorasilicon.org> - 20261124-31
 - kernel-install-repair: take a kernel's name from its vmlinuz path instead of
   the package version, so it also finds the kernel that is built once for
