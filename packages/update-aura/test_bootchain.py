@@ -3382,6 +3382,44 @@ class Stage1PathTests(unittest.TestCase):
         self.put('/proc/device-tree/chosen/aurora,trial', b'm1n1/lab.bin\0')
         self.loaded(lab.read_bytes())
         self.assert_kept(self.esp(), 'this boot is an aura-try trial of m1n1/lab.bin')
+        self.assertFalse((self.root / 'var/lib/update-aura/direct-boot-due').exists())
+
+    def direct_start(self, image=b'DIRECT'):
+        """This start came from aurora-direct-boot, whose service has not removed the marker yet."""
+        self.marker.write_bytes(b'spent\nm1n1/boot-direct.bin\n')
+        self.put('/esp/m1n1/boot-direct.bin', image)
+        self.put('/proc/device-tree/chosen/aurora,trial', b'm1n1/boot-direct.bin\0')
+        self.loaded(image)
+        self.due = self.root / 'var/lib/update-aura/direct-boot-due'
+
+    def test_a_direct_start_asks_for_one_through_grub(self):
+        self.setup()
+        self.direct_start()
+        before = self.esp()
+        out, err = self.hook()
+        self.assertEqual(self.esp(), before)
+        self.assertIn('updated in the next one', err)
+        self.assertIn('Stage 2 left unchanged', out)
+        self.assertEqual(os.readlink(self.link), 'dtb-7.3')
+        self.assertTrue(self.due.exists())
+        # The next start goes through GRUB. The marker is there until aurora-direct-boot has run.
+        (self.root / 'proc/device-tree/chosen/aurora,trial').unlink()
+        self.loaded(self.target.read_bytes())
+        self.hook()
+        self.assert_armed()
+
+    def test_a_direct_start_with_a_current_stage2_asks_for_nothing(self):
+        self.setup()
+        self.target.write_bytes(bootchain.Update(self.root, self.env).plan()[3])
+        self.direct_start()
+        self.hook()
+        self.assertFalse(self.due.exists())
+
+    def test_a_direct_start_does_not_stop_a_refused_kernel(self):
+        # The image of a direct start has no device tree for finish_add() to compare.
+        self.setup()
+        self.direct_start()
+        self.assertEqual(bootchain.Update(self.root, self.env).next_boot_images(), [self.target])
 
     def test_an_older_stage1_running_another_stage2_changes_nothing(self):
         # nixos-aurora#282's J614s: Stage 1 1.0.0b5 kept loading boot.bin (b5) while b10 went to boot-ctxr.bin.

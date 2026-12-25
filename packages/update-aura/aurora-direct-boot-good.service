@@ -1,0 +1,6 @@
+[Unit]
+Description=Note that this start was good
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/aurora-direct-boot good

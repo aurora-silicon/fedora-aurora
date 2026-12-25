@@ -1,0 +1,15 @@
+[Unit]
+Description=Allow the next direct start of Linux at a clean shutdown
+RequiresMountsFor=/boot /boot/efi /var/lib/aurora-direct-boot
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+EnvironmentFile=-/etc/sysconfig/aurora-direct-boot
+ExecStart=/usr/sbin/aurora-direct-boot start
+ExecStop=/usr/sbin/aurora-direct-boot shutdown
+TimeoutStopSec=60
+
+[Install]
+WantedBy=multi-user.target
+Also=aurora-direct-boot-good.path

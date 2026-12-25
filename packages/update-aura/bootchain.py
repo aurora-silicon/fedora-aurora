@@ -51,6 +51,9 @@ PROBE_QUIET_SECONDS = 5
 AURA_TAG = re.compile(r'(?:aura[- v]?)?v?(\d+)\.(\d+)\.(\d+)(?:b(\d+))?(?:\.(\d+))?'
                       r'(?:-(?:([0-9]+)-)?(g[0-9a-f]+))?(?:-dirty)?')
 TRIAL_STAGE1 = (1, 0, 0, 0, 4, 0, 0)       # aura-try
+# aurora-direct-boot starts Linux from this image, which Stage 1 takes from aura-try like a trial.
+# It is no trial of a Stage 2: once spent, its marker must not stop an update.
+DIRECT_IMAGE = 'm1n1/boot-direct.bin'
 RECORDING_STAGE1 = (1, 0, 0, 0, 12, 0, 0)  # records the image it loads (aura secboot.c)
 
 SEP_IDENTITY_FILE = 'aurora/sep-os-identity'
@@ -1301,6 +1304,8 @@ class Update:
         if present and loaded_digest(target.read_bytes()) == digest:
             return None
         trial = self.chosen('aurora,trial')
+        if trial == DIRECT_IMAGE:
+            return 'this start went without U-Boot and GRUB, and Stage 2 is updated in the next one, which uses them'
         if trial:
             return f'this boot is an aura-try trial of {trial}, so it cannot show that Stage 1 otherwise loads {relative}'
         found = self.esp_images(digest)
@@ -2004,10 +2009,11 @@ class Update:
     def check_trial_owner(self, paths):
         target, _, _, marker, relative = paths
         current = self.marker(marker)
-        if self.trial_running(current):
-            raise Refused('a trial is running; preserve its candidate until the next boot')
-        if current and current[1] != relative:
-            raise Refused('another aura-try owns the ESP marker')
+        if current != ('spent', DIRECT_IMAGE):
+            if self.trial_running(current):
+                raise Refused('a trial is running; preserve its candidate until the next boot')
+            if current and current[1] != relative:
+                raise Refused('another aura-try owns the ESP marker')
         self.backup_paths(target)
         if (self.pin_target(target) and target.exists()
                 and (self.chosen('aurora,stage1-ctxr-pin') or not self.stage1_hold(target))):
@@ -2045,6 +2051,11 @@ class Update:
                 print(f'Stage 2 trial for kernel {selected} already armed at {relative}, sha256 {digest}')
                 return
         if hold:
+            if unloaded and self.chosen('aurora,trial') == DIRECT_IMAGE:
+                # aurora-direct-boot lets the next start go through GRUB and runs this updater there.
+                due = self.path('/var/lib/update-aura/direct-boot-due')
+                due.parent.mkdir(parents=True, exist_ok=True)
+                due.touch()
             self.keep(selected, target, hold)
             return
         attempt, recorded = self.attempt(digest)
@@ -3019,7 +3030,8 @@ class Update:
         images = [self.target()]
         esp = self.env.get('ESP_ROOT')
         current = self.marker(self.path(esp) / 'aura-try') if esp else None
-        if current:
+        # A direct start brings its own device tree, so its image has none to check.
+        if current and current[1] != DIRECT_IMAGE:
             state, relative = current
             if not re.fullmatch(r'[A-Za-z0-9_./-]+', relative) or any(
                     part in ('', '.', '..') for part in relative.split('/')):
