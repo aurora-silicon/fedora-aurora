@@ -157,6 +157,7 @@ Requires: aurora-cec
 Requires: aurora-control
 # Wake for network access (magic packet) follows the power adapter.
 Requires: ethtool iw
+Requires: aurora-extra-hardware-firmware = %{version}-%{release}
 Requires: python3
 Requires: (aurora-platform-selinux = %{version}-%{release} if selinux-policy-%{selinuxtype})
 # Split GNOME's top-bar date and time around the display notch or cutout on
@@ -204,10 +205,12 @@ before the policy is loaded, so it carries the kernel's label, and every
 boot logged a denial for it.
 
 %package -n aurora-extra-hardware-firmware
-Summary: Firmware for optional network adapters
-Requires: atheros-firmware brcmfmac-firmware iwlbluetooth-firmware
-Requires: iwlegacy-firmware iwlwifi-dvm-firmware iwlwifi-mld-firmware iwlwifi-mvm-firmware
-Requires: mt7xxx-firmware realtek-firmware
+Summary: Firmware for hot-pluggable peripheral adapters
+Requires: atheros-firmware brcmfmac-firmware cirrus-audio-firmware
+Requires: iwlbluetooth-firmware iwlegacy-firmware
+Requires: iwlwifi-dvm-firmware iwlwifi-mld-firmware iwlwifi-mvm-firmware
+Requires: libertas-firmware mt7xxx-firmware nxpwireless-firmware
+Requires: qcom-wwan-firmware realtek-firmware tiwilink-firmware
 
 %description -n aurora-extra-hardware-firmware
 Firmware for optional wireless network and Bluetooth adapters. Built-in Mac
