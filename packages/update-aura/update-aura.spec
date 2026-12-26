@@ -259,6 +259,7 @@ AURORA_RPM_TRANSACTION_PID=$PPID %{_sbindir}/update-aura --transaction-begin || 
 
 %changelog
 * Fri Dec 25 2026 David Tal <95068538+tuxpepe1893@users.noreply.github.com> - 20261124-45
+- Verify the inner payload record for enforcing Aura images.
 - Accept exactly the owner's UEFI seed in the composed U-Boot and verify
   signed Stage 2 candidates before publishing them. Require a signer when
   Stage 1 enforces signatures.

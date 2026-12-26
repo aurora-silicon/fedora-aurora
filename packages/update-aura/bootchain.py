@@ -262,6 +262,20 @@ def aura_tag(image):
     return tag.decode('ascii') if re.fullmatch(rb'[A-Za-z0-9._+-]+', tag) else None
 
 
+STAGE2_POLICY = b'AURORA-S2-ENF01\0'
+PAYLOAD_RECORD = 4096
+
+
+def enforcing_head(head):
+    if STAGE2_POLICY not in head:
+        return False
+    if (head.count(STAGE2_POLICY) != 1 or head.index(STAGE2_POLICY) + 52 > len(head) - 8
+            or head[0x808:0x810] != b'AURALOAD' or not head.endswith(b'STACKBOT')
+            or int.from_bytes(head[0x818:0x820], 'little') != len(head)):
+        raise Refused('invalid enforcing Stage 2 executable')
+    return True
+
+
 def loaded_body(image):
     """What a loading aura stage measures, without the image trailer, if any."""
     if len(image) >= 16 and image[-8:] == b'AURSIGT1':
@@ -1148,6 +1162,9 @@ class Update:
         if link.exists() and not link.is_symlink():
             raise Refused('/boot/dtb is not a symlink')
         m1n1 = self.aura_path().read_bytes()
+        self.require_payloads = enforcing_head(m1n1)
+        self.head_size = len(m1n1)
+        self.dtb_offset = self.head_size + (PAYLOAD_RECORD if self.require_payloads else 0)
         uboot = self.uboot_path().read_bytes()
         if not m1n1 or not uboot:
             raise Refused('empty aura or U-Boot input')
@@ -2072,7 +2089,7 @@ class Update:
                     # A second update before the restart. Refusing it would lose it: nothing
                     # composes Stage 2 again after the older trial commits. Check the newer
                     # one first: if it is refused, the waiting one stays armed.
-                    self.verify_stage2(payload, len(self.aura_path().read_bytes()))
+                    self.verify_stage2(payload, self.dtb_offset)
                     self.verify_sep_identity_mirror(target)
                     stale = 'a later update replaces it'
             if stale:
@@ -2128,7 +2145,7 @@ class Update:
         """
         target, candidate, receipt, marker, relative = paths
         digest = hashlib.sha256(payload).hexdigest()
-        offset = len(self.aura_path().read_bytes())
+        offset = self.dtb_offset
         self.verify_stage2(payload, offset)
         self.verify_sep_identity_mirror(target)
         if retry and current:
@@ -2919,10 +2936,10 @@ class Update:
         owner's Stage 2 key when Stage 2 signing is on and returns it unchanged otherwise. A Stage 1
         that enforces signatures refuses an unsigned Stage 2, so a failure keeps the last one."""
         signer = self.path(self.env.get('AURORA_STAGE2_SIGNER', '/usr/bin/aurora-secboot'))
-        enforce = self.stage1_enforces()
+        enforce = self.require_payloads or self.stage1_enforces()
         if not signer.is_file():
             if enforce:
-                raise Refused('Stage 1 enforces signatures but the Stage 2 signer is missing')
+                raise Refused('boot policy enforces signatures but the Stage 2 signer is missing')
             return payload
 
         def run(action, *args):
@@ -2935,17 +2952,26 @@ class Update:
         with tempfile.TemporaryDirectory(prefix='aurora-stage2-sign.') as work:
             source, signed = Path(work) / 'stage2', Path(work) / 'stage2.signed'
             source.write_bytes(payload)
-            result = run('signing', 'stage2', 'hook', source, signed)
+            options = ['--require-payloads'] if self.require_payloads else []
+            result = run('signing', 'stage2', 'hook', source, signed, *options)
             output = signed.read_bytes()
             if self.ctxr_board() and len(output) > 16 * 1024 * 1024:
                 raise Refused('signed CTXR Stage 2 exceeds the 16 MiB slot; keeping the working images')
             if output == payload:
                 if enforce:
-                    raise Refused('Stage 1 enforces signatures but the signer left Stage 2 unsigned')
+                    raise Refused('boot policy enforces signatures but the signer left Stage 2 unsigned')
             else:
                 body = loaded_body(output)
                 if body == output:
                     raise Refused('the Stage 2 signer changed the composed image without an image trailer')
+                if self.require_payloads:
+                    # Skip exactly one inner record at the original head boundary.
+                    # Its signature, owner and version are checked separately by
+                    # the verifier. Legacy tools must reject the extra option.
+                    start = self.head_size
+                    if body[start:start + 12] != b'aura_sig' + struct.pack('<I', PAYLOAD_RECORD):
+                        raise Refused('the enforcing Stage 2 lacks its signed payload record')
+                    body = body[:start] + body[start + PAYLOAD_RECORD:]
                 if body != payload or enforce:
                     # The hook fills the owner's public UEFI variables before
                     # signing. Require exactly the same seed and no other edits.
@@ -2955,7 +2981,7 @@ class Update:
                     member = gzip.compress(seeded_uboot(uboot, seed.read_bytes()), mtime=0)
                     if body != payload[:start] + member + payload[end:]:
                         raise Refused('the Stage 2 signer changed the composed image outside the expected owner seed')
-                run('verification', 'stage2', 'verify', '--path', signed)
+                run('verification', 'stage2', 'verify', '--path', signed, *options)
                 if signed.read_bytes() != output:
                     raise Refused('the signed Stage 2 changed during verification')
         for line in result.stdout.splitlines():

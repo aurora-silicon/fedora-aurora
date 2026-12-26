@@ -790,6 +790,8 @@ if sys.argv[1:4] == ["stage2", "verify", "--path"]:
     {verify}
     sys.exit(0)
 assert sys.argv[1:3] == ["stage2", "hook"]
+if b"AURORA-S2-ENF01" in Path(sys.argv[3]).read_bytes():
+    assert sys.argv[5:] == ["--require-payloads"]
 body = {body!r} or Path(sys.argv[3]).read_bytes()
 trailer = b"aura_sig" + bytes(108) + len(body).to_bytes(8, "little") + b"AURSIGT1"
 Path(sys.argv[4]).write_bytes(body + trailer)
@@ -1332,6 +1334,44 @@ class TrialTests(unittest.TestCase):
         self.assertEqual(self.candidate.read_bytes(), payload)
         self.assertFalse(pin.exists())
         self.assertEqual(bootchain.main(args, self.root, self.env), 1)
+
+    def strict_fixture(self):
+        self.trial_setup()
+        self.put('/proc/device-tree/chosen/aura,stage1-version', b'1.0.0b23\0')
+        SigningTests.enforcing(self)
+        prefix, uboot, seed, options = SigningTests.seeded_fixture(self)
+        old = self.root / 'usr/lib64/m1n1/m1n1.bin'
+        dtb = prefix[len(old.read_bytes()):]
+        aura = bytearray(0x3000)
+        struct.pack_into('<8sIIQ', aura, 0x808, b'AURALOAD', 1, 7, len(aura))
+        struct.pack_into('<16s32sI', aura, 0x1000, bootchain.STAGE2_POLICY, bytes(range(32)), 0)
+        aura[-8:] = b'STACKBOT'
+        old.write_bytes(aura)
+        record = b'aura_sig' + struct.pack('<I', 4096) + bytes(4084)
+        tail = dtb + gzip.compress(uboot, mtime=0) + options
+        return bytes(aura), record, tail, seed
+
+    def test_enforcing_trial_verifies_both_records_and_tracks_dtb_offset(self):
+        aura, record, tail, seed = self.strict_fixture()
+        body = aura + record + tail
+        self.signing_hook(body, seed, 'assert sys.argv[5:] == ["--require-payloads"]')
+        self.apply()
+        receipt = json.loads(self.candidate.with_name('boot.bin.next.json').read_text())
+        self.assertEqual(receipt['dtb_offset'], len(aura) + len(record))
+        self.assertEqual(bootchain.loaded_body(self.candidate.read_bytes()), body)
+        self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
+
+    def test_enforcing_refuses_missing_extra_or_unverified_record(self):
+        aura, record, tail, seed = self.strict_fixture()
+        for body in (aura + tail, aura + record * 2 + tail, aura + record + tail + b'X'):
+            self.signing_hook(body, seed)
+            with self.assertRaises(bootchain.Refused):
+                self.apply()
+        self.signing_hook(aura + record + tail, seed, 'sys.exit(2)')
+        with self.assertRaises(bootchain.Refused):
+            self.apply()
+        self.assertFalse(self.candidate.exists())
+        self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
 
     def test_ctxr_commit_needs_loaded_candidate(self):
         self.ctxr_setup()
