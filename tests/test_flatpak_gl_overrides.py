@@ -34,6 +34,7 @@ def vulkan_value(name):
     return (f'VK_DRIVER_FILES={GL}/vulkan/icd.d/{name}_icd.aarch64.json:{GL}/vulkan/icd.d/lvp_icd.aarch64.json:'
             f'{X86_GL}/vulkan/icd.d/aurora_icd.x86_64.json:{X86_GL}/vulkan/icd.d/asahi_icd.x86_64.json:'
             f'{X86_GL}/vulkan/icd.d/lvp_icd.x86_64.json')
+FEDORA = ':/usr/lib64/GL/vulkan/icd.d/lvp_icd.aarch64.json'
 CURRENT = (
     vulkan_value('aurora'),
     vulkan_value('asahi'),
@@ -276,10 +277,10 @@ class OverrideCleanupTests(unittest.TestCase):
         return calls[0].split(' --env=')[1]
 
     def test_enable_names_the_renamed_driver_the_extension_ships(self):
-        self.assertEqual(self.enable('aurora_icd.aarch64.json'), CURRENT[2])
+        self.assertEqual(self.enable('aurora_icd.aarch64.json'), CURRENT[2] + FEDORA)
 
     def test_enable_keeps_the_asahi_driver_name_for_older_mesa(self):
-        self.assertEqual(self.enable('asahi_icd.aarch64.json'), CURRENT[1])
+        self.assertEqual(self.enable('asahi_icd.aarch64.json'), CURRENT[1] + FEDORA)
 
     def test_enable_refuses_to_guess_without_a_deployment(self):
         refs = self.root / 'repo/refs/heads/runtime/org.freedesktop.Platform.GL.aurora/aarch64'
