@@ -28,6 +28,8 @@ Source4: fedora.config
 Source5: validate-config.py
 Source6: dtb-abi
 Source7: apfs-%{apfs_commit}.tar.gz
+Source8: hotplug.config
+Source9: check-hotplug-config.py
 ExclusiveArch: aarch64
 BuildRequires: make gcc gcc-c++ clang llvm lld rust rust-src rustfmt cargo bindgen-cli ccache
 BuildRequires: bc bison flex dtc kmod openssl openssl-devel elfutils-libelf-devel dwarves cpio perl python3 patch
@@ -116,7 +118,7 @@ user4k=off on the kernel command line turns them off.
 %autosetup -p1 -n linux-%{commit}
 tar -xzf %{SOURCE7}
 cp %{SOURCE1} .config
-scripts/kconfig/merge_config.sh -m .config arch/arm64/configs/asahi.config %{SOURCE4}
+scripts/kconfig/merge_config.sh -m .config arch/arm64/configs/asahi.config %{SOURCE4} %{SOURCE8}
 scripts/config --set-str LOCALVERSION '' --disable LOCALVERSION_AUTO --set-str SYSTEM_TRUSTED_KEYS '' --set-str SYSTEM_REVOCATION_KEYS ''
 # Keep the real source tree at commit-invariant linux-aurora so Kbuild's
 # realpath-based paths stay stable across kernel commit bumps for ccache,
@@ -150,6 +152,7 @@ if [ -n "${CCACHE_DIR:-}" ] && command -v ccache >/dev/null 2>&1; then
 fi
 make LLVM=1 "$@" LOCALVERSION=-%{release}.aarch64 BINDGEN="$BINDGEN" olddefconfig
 python3 %{SOURCE5} arch/arm64/configs/asahi.config %{SOURCE4} .config
+python3 %{SOURCE9} %{SOURCE8} .config
 ctxr=0
 if grep -qx 'CONFIG_ARM64_CTXR_EXECMEM=y' .config; then ctxr=1; fi
 if [ "$ctxr" != %{ctxr_execmem} ]; then

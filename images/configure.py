@@ -64,6 +64,12 @@ PACKAGES = {
         # USB4 and Thunderbolt devices get their PCIe tunnel once bolt
         # authorizes them; aurora-platform-core requires it too.
         "bolt",
+        # Hot-pluggable peripheral firmware, cellular/modem mode switching,
+        # foreign disk filesystems, and USB smart card readers.
+        "aurora-extra-hardware-firmware",
+        "usb_modeswitch", "ModemManager",
+        "exfatprogs", "ntfs-3g", "f2fs-tools", "xfsprogs", "udftools",
+        "pcsc-lite", "pcsc-lite-ccid",
     ]),
     # Desktop images boot to the Aurora splash: aura's logo, kept still, with a spinner.
     "components/desktop-environments.xml": ("DesktopCommon", [
@@ -86,16 +92,12 @@ INSTALLED = (
     {name for _, names in PACKAGES.values() for name in names}
     | {name for groups in PROFILE_PACKAGES.values() for _, names in groups for name in names}
 )
-# Keep split firmware packages for unrelated hardware out of the image.
-# The installer provisions the target Mac's wireless firmware separately.
+# Keep split firmware packages for unrelated host x86/SoC hardware out of the
+# image while allowing hot-pluggable USB/PCIe/Thunderbolt peripheral firmware.
 STOCK_FIRMWARE = [
     "amd-ucode-firmware",
-    "atheros-firmware", "brcmfmac-firmware", "cirrus-audio-firmware",
     "intel-audio-firmware", "intel-npu-firmware",
-    "iwlbluetooth-firmware", "iwlegacy-firmware", "iwlwifi-dvm-firmware",
-    "iwlwifi-mld-firmware", "iwlwifi-mvm-firmware", "libertas-firmware",
-    "mt7xxx-firmware", "nxpwireless-firmware",
-    "qcom-firmware", "qcom-wwan-firmware", "realtek-firmware", "tiwilink-firmware",
+    "qcom-firmware",
 ]
 EXCLUDED = {
     "components/base.xml": ("Common", STOCK_FIRMWARE),

@@ -59,6 +59,16 @@ class UniversalKernelConfig(unittest.TestCase):
         self.assertIn('CONFIG_DEFAULT_MMAP_MIN_ADDR=65536', (KERNEL / 'fedora.config').read_text().splitlines())
         self.assertIn('CONFIG_DEFAULT_MMAP_MIN_ADDR=65536', (KERNEL / 'config').read_text().splitlines())
 
+    def test_hotplug_peripheral_gate_is_wired_and_passes(self):
+        recipe = (KERNEL / 'kernel-aurora.spec').read_text()
+        self.assertIn('Source8: hotplug.config', recipe)
+        self.assertIn('Source9: check-hotplug-config.py', recipe)
+        self.assertIn('python3 %{SOURCE9} %{SOURCE8} .config', recipe)
+        result = subprocess.run([sys.executable, str(KERNEL / 'check-hotplug-config.py'),
+                                 str(KERNEL / 'hotplug.config'), str(KERNEL / 'config')],
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
 
 if __name__ == '__main__':
     unittest.main()
