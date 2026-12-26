@@ -280,7 +280,7 @@ fi
 %{_docdir}/aurora-userpages/
 
 %changelog
-* Thu Dec 24 2026 Aurora Silicon <hey@djdev.me> - 7.4.0-aurora22.1
+* Sat Dec 26 2026 Aurora Silicon <hey@djdev.me> - 7.4.0-aurora22.1
 - Linux 7.4, from aurora-silicon/linux at de3d42b.
 - Package the kernel that aurora-silicon/linux builds once for every
   distribution, instead of compiling it here. uname -r is now
