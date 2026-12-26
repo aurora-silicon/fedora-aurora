@@ -1,6 +1,6 @@
 Name:    kwin
 Version: 6.8.4
-Release: 3%{?dist}.aurora10
+Release: 3%{?dist}.aurora11
 Summary: KDE Window manager
 
 License: BSD-2-Clause AND BSD-3-Clause AND CC0-1.0 AND GPL-2.0-only AND GPL-2.0-or-later AND GPL-3.0-only AND GPL-3.0-or-later AND LGPL-2.0-only AND LGPL-2.0-or-later AND LGPL-2.1-only AND LGPL-2.1-or-later AND LGPL-3.0-only AND (GPL-2.0-only OR GPL-3.0-only) AND (LGPL-2.1-only OR LGPL-3.0-only) AND MIT
@@ -329,6 +329,9 @@ sed -i \
 
 
 %changelog
+* Sat Dec 26 2026 JamesLinYJ <110664404+JamesLinYJ@users.noreply.github.com> - 6.8.4-3.aurora11
+- Match the BT.2020 output state and remove the extra FP16 shadow correction
+
 * Fri Dec 25 2026 JamesLinYJ <110664404+JamesLinYJ@users.noreply.github.com> - 6.8.4-3.aurora10
 - Render reference-relative linear RGB for FP16 scanout on panels that request it
 
