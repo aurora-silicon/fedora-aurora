@@ -1,0 +1,9 @@
+[Unit]
+Description=Wait until this start is confirmed as good
+
+[Path]
+PathChanged=/boot/grub2/grubenv
+Unit=aurora-direct-boot-good.service
+
+[Install]
+WantedBy=multi-user.target

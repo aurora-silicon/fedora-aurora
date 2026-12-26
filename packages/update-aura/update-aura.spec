@@ -1,6 +1,6 @@
 Name: update-aura
 Version: 20261124
-Release: 44%{?dist}.aurora
+Release: 45%{?dist}.aurora
 Summary: Transactional Aurora Stage 2 updates with retained-kernel DTB checks
 License: MIT
 URL: https://github.com/aurora-silicon/fedora-aurora
@@ -23,6 +23,12 @@ Source15: aurora-upgrade-offer.sh
 Source16: 94-aurora-trial.install
 Source17: stage2-notice
 Source18: aurora-stage2-notice.desktop
+Source19: aurora-direct-boot
+Source20: aurora-direct-boot.service
+Source21: aurora-direct-boot-good.path
+Source22: aurora-direct-boot-good.service
+Source23: aurora-direct-boot.sysconfig
+Source24: test_direct_boot.py
 Provides: aurora-stage2-ctxr-slot = 1
 Provides: update-m1n1 = %{version}-%{release}
 Obsoletes: update-m1n1 < %{version}
@@ -43,6 +49,17 @@ an older DT ABI generation or has missing device trees. Stage a complete image, 
 a backup and replace it by rename on older Stage 1 installations. With aura-try,
 keep the live image until a successful trial boot. Stage 1 is never changed.
 
+%package -n aurora-direct-boot
+Summary: Start Linux from Stage 2, without U-Boot and GRUB
+Requires: update-aura = %{version}-%{release}
+Requires: grub2-tools-minimal python3 util-linux
+%{?systemd_requires}
+
+%description -n aurora-direct-boot
+Lets each good start allow one start in which Stage 2 loads Linux itself. The
+start after one that was not good, or that did not reach Linux, goes through
+U-Boot and GRUB. Off until aurora-direct-boot.service is enabled.
+
 %prep
 cp %{SOURCE5} .
 
@@ -51,6 +68,7 @@ python3 -m py_compile %{SOURCE1}
 
 %check
 python3 %{SOURCE6}
+DIRECT_BOOT_TOOL=%{SOURCE19} python3 %{SOURCE24}
 
 %install
 install -Dpm0755 %{SOURCE0} %{buildroot}%{_sbindir}/update-aura
@@ -77,6 +95,12 @@ install -Dm644 /dev/null %{buildroot}%{_datadir}/aurora/stage2-sign-hook
 install -Dm644 %{SOURCE15} %{buildroot}%{_sysconfdir}/profile.d/aurora-upgrade-offer.sh
 install -Dm755 %{SOURCE17} %{buildroot}%{_libexecdir}/aurora/stage2-notice
 install -Dm644 %{SOURCE18} %{buildroot}%{_sysconfdir}/xdg/autostart/aurora-stage2-notice.desktop
+install -Dpm0755 %{SOURCE19} %{buildroot}%{_sbindir}/aurora-direct-boot
+install -Dm644 %{SOURCE20} %{buildroot}%{_unitdir}/aurora-direct-boot.service
+install -Dm644 %{SOURCE21} %{buildroot}%{_unitdir}/aurora-direct-boot-good.path
+install -Dm644 %{SOURCE22} %{buildroot}%{_unitdir}/aurora-direct-boot-good.service
+install -Dm644 %{SOURCE23} %{buildroot}%{_sysconfdir}/sysconfig/aurora-direct-boot
+install -d %{buildroot}%{_sharedstatedir}/aurora-direct-boot
 
 %pre
 # The old RPM's removal disables its units and moves modified legacy sysconfig
@@ -141,6 +165,15 @@ fi
 
 %postun
 %systemd_postun aurora-stage2-commit.service aurora-stage2-guard.timer aurora-kernel-install-repair.service
+
+%post -n aurora-direct-boot
+%systemd_post aurora-direct-boot.service aurora-direct-boot-good.path
+
+%preun -n aurora-direct-boot
+%systemd_preun aurora-direct-boot.service aurora-direct-boot-good.path
+
+%postun -n aurora-direct-boot
+%systemd_postun aurora-direct-boot.service aurora-direct-boot-good.path
 
 # Preset on upgrades from before the repair service shipped.
 %triggerpostun -- update-aura < 20261124-3
@@ -249,6 +282,7 @@ AURORA_RPM_TRANSACTION_PID=$PPID %{_sbindir}/update-aura --transaction-begin || 
 %{_unitdir}/aurora-kernel-install-repair.service
 %dir %{_sharedstatedir}/update-aura
 %ghost %{_sharedstatedir}/update-aura/repair-pending
+%ghost %{_sharedstatedir}/update-aura/direct-boot-due
 %{_presetdir}/90-aurora-stage2.preset
 %{_datadir}/aurora/stage2-sign-hook
 %config(noreplace) %{_sysconfdir}/kernel/install.d/10-devicetree.install
@@ -257,7 +291,22 @@ AURORA_RPM_TRANSACTION_PID=$PPID %{_sbindir}/update-aura --transaction-begin || 
 %config(noreplace) %{_sysconfdir}/sysconfig/update-aura
 %config(noreplace) %{_sysconfdir}/profile.d/aurora-upgrade-offer.sh
 
+%files -n aurora-direct-boot
+%license LICENSE
+%{_sbindir}/aurora-direct-boot
+%{_unitdir}/aurora-direct-boot.service
+%{_unitdir}/aurora-direct-boot-good.path
+%{_unitdir}/aurora-direct-boot-good.service
+%config(noreplace) %{_sysconfdir}/sysconfig/aurora-direct-boot
+%dir %{_sharedstatedir}/aurora-direct-boot
+%ghost %{_sharedstatedir}/aurora-direct-boot/state.json
+
 %changelog
+* Fri Dec 25 2026 boogerlad <boogerlad@gmail.com> - 20261124-45
+- Add aurora-direct-boot: start Linux from Stage 2, without U-Boot and GRUB, and
+  through GRUB after any start that was not good. Off until it is enabled.
+- A Stage 2 update in such a start waits for the next one, which goes through GRUB.
+
 * Fri Dec 25 2026 kaczordodgers <336236323+kaczordodgers@users.noreply.github.com> - 20261124-44
 - Keep the live Stage 2 when the attempt record of the selected one is JSON but
   not an object, instead of stopping with an AttributeError.
