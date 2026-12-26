@@ -1,0 +1,70 @@
+Require encrypted swap even if the configuration is missing or unreadable.
+
+Keep the explicit auto option available to administrators.
+Test both the built-in refusal and an explicit override.
+
+diff --git a/memory/pager/pager.conf b/memory/pager/pager.conf
+index 44e7217..99ed743 100644
+--- a/memory/pager/pager.conf
++++ b/memory/pager/pager.conf
+@@ -70,7 +70,7 @@ swapoff_min_headroom_mib = 512
+ #             cryptsetup and loop devices are available; direct on encrypted fs
+ #   require - refuse to activate swapfiles on unencrypted fs without dm-crypt
+ #   never   - always activate swapfiles directly
+-encrypt_unencrypted = auto
++encrypt_unencrypted = require
+ 
+ # Kernel zswap & VM tuning:
+ #   zswap_mode: auto | enable | disable
+diff --git a/memory/pager/src/config.c b/memory/pager/src/config.c
+index e33ebb2..832dc40 100644
+--- a/memory/pager/src/config.c
++++ b/memory/pager/src/config.c
+@@ -139,7 +139,7 @@ void pager_config_defaults(struct pager_config *cfg)
+ 	cfg->swapoff_headroom_pct = 15;
+ 	cfg->swapoff_min_headroom_mib = 512;
+ 
+-	cfg->encrypt_unencrypted = ENCRYPT_MODE_AUTO;
++	cfg->encrypt_unencrypted = ENCRYPT_MODE_REQUIRE;
+ 	cfg->zswap_mode = ZSWAP_MODE_AUTO;
+ 	cfg->apply_vm_tuning = true;
+ 	cfg->zswap_max_pool_pct = 0; /* auto */
+diff --git a/memory/pager/tests/test_pager.c b/memory/pager/tests/test_pager.c
+index ff03c05..8875308 100644
+--- a/memory/pager/tests/test_pager.c
++++ b/memory/pager/tests/test_pager.c
+@@ -199,7 +199,7 @@ static void test_config_defaults_and_loading(void)
+ 	assert(cfg.min_free_percent == 10);
+ 	assert(cfg.shrink_hysteresis_sec == 180);
+ 	assert(cfg.grow_cooldown_sec == 1);
+-	assert(cfg.encrypt_unencrypted == ENCRYPT_MODE_AUTO);
++	assert(cfg.encrypt_unencrypted == ENCRYPT_MODE_REQUIRE);
+ 	assert(cfg.zswap_mode == ZSWAP_MODE_AUTO);
+ 	assert(cfg.vm_watermark_scale == 200);
+ 	assert(cfg.lru_gen_min_ttl_ms == 0);
+@@ -217,7 +217,7 @@ static void test_config_defaults_and_loading(void)
+ 		"min_free_percent = 15\n"
+ 		"shrink_hysteresis_sec = 240\n"
+ 		"grow_cooldown_sec = 4\n"
+-		"encrypt_unencrypted = require\n"
++		"encrypt_unencrypted = auto\n"
+ 		"zswap_mode = enable\n"
+ 		"vm_swappiness = 180\n"
+ 		"vm_watermark_scale_factor = 250\n"
+@@ -231,7 +231,7 @@ static void test_config_defaults_and_loading(void)
+ 	assert(cfg.min_free_percent == 15);
+ 	assert(cfg.shrink_hysteresis_sec == 240);
+ 	assert(cfg.grow_cooldown_sec == 4);
+-	assert(cfg.encrypt_unencrypted == ENCRYPT_MODE_REQUIRE);
++	assert(cfg.encrypt_unencrypted == ENCRYPT_MODE_AUTO);
+ 	assert(cfg.zswap_mode == ZSWAP_MODE_ENABLE);
+ 	assert(cfg.vm_swappiness == 180);
+ 	assert(cfg.vm_watermark_scale == 250);
+@@ -449,7 +449,6 @@ static void test_btrfs_and_ext4_swapfile_creation(void)
+ 	assert(stat(f2.backing_path, &st) < 0 && errno == ENOENT);
+ 
+ 	/* 5. ENCRYPT_MODE_REQUIRE fails cleanly if dm-crypt unavailable */
+-	cfg.encrypt_unencrypted = ENCRYPT_MODE_REQUIRE;
+ 	ctx.fail_wrap = 1;
+ 	struct pager_managed_file f3;
+ 	assert(pager_create_and_activate_swapfile(&ops, &cfg, &enc_no,

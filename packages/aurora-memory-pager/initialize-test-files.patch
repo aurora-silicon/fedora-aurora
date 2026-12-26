@@ -1,0 +1,15 @@
+GCC 16 diagnoses the first two policy evaluations with -flto and
+-Werror=maybe-uninitialized even though file_count is zero. Start
+with an empty array as in the other policy fixtures.
+
+--- a/memory/pager/tests/test_pager.c
++++ b/memory/pager/tests/test_pager.c
+@@ -598,7 +598,7 @@ static void test_policy_growth_and_psi_zswap(void)
+ 	m.disk.total_bytes = 53ULL * PAGER_GIB;
+ 	m.disk.avail_bytes = 30ULL * PAGER_GIB;
+ 
+-	struct pager_managed_file files[PAGER_MAX_SWAPFILES];
++	struct pager_managed_file files[PAGER_MAX_SWAPFILES] = { 0 };
+ 	size_t file_count = 0;
+ 	struct pager_action act;
+ 
