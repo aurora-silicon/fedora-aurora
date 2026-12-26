@@ -1,4 +1,4 @@
-%global commit 81396244021cd57abd1f8effec8a0a2091d23f22
+%global commit 62869432ce7f722823cbc60507869020da067a12
 
 Name: aurora-memory-pager
 Version: 0.1.0
