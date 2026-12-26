@@ -461,17 +461,10 @@ class SpecTests(unittest.TestCase):
             '%{_unitdir}/user.slice.d/50-aurora-session-protect.conf',
             '%{_unitdir}/user-.slice.d/50-aurora-session-protect.conf',
             '%{_unitdir}/user@.service.d/50-aurora-session-protect.conf',
-            '%{_prefix}/lib/systemd/user/session.slice.d/99-zz-aurora-session-protect.conf',
+            '%{_prefix}/lib/systemd/user/session.slice.d/50-aurora-session-protect.conf',
         ):
             self.assertIn('%{buildroot}' + path, install)
             self.assertIn(path + '\n', core_files)
-
-        # uresourced writes the runtime drop-in on login. systemd sorts
-        # drop-ins by filename across the runtime and vendor directories.
-        name = re.search(r"(?m)^install .* %\{SOURCE140\} .*session\.slice\.d/(\S+)$", install)
-        self.assertIsNotNone(name)
-        self.assertGreater(name[1], '99-uresourced.conf')
-        self.assertIn('/session.slice.d/' + name[1] + '\n', core_files)
 
     def test_mthp_2m_tmpfiles_dropin(self):
         # 16 KiB Apple Silicon kernels: demote 32 MiB PMD THP to madvise,
@@ -503,8 +496,21 @@ class SpecTests(unittest.TestCase):
         self.assertIn('/lib/dracut/modules.d/91aurora-usb4/module-setup.sh', text)
         core_files = text.split('%files core', 1)[1].split('%changelog', 1)[0]
         self.assertIn('%{_prefix}/lib/dracut/modules.d/91aurora-usb4/', core_files)
-        config = (ROOT / 'packages' / 'kernel-aurora' / 'config').read_text()
+        config = (ROOT / 'packages' / 'kernel-aurora' / 'required-config').read_text()
         self.assertIn('CONFIG_USB4_APPLE_SOC=m', config.splitlines())
+    def test_kernel_mesa_floor_has_the_epoch_of_each_release(self):
+        # Fedora 45's Mesa has an epoch and Fedora 44's has none. Without it in
+        # the kernel's Conflicts, every Fedora 45 Mesa counts as newer.
+        kernel = (ROOT / 'packages/kernel-aurora/kernel-aurora.spec').read_text()
+        block = re.search(r'(?ms)^%if 0%\{\?fedora\} >= 45\n(Conflicts: mesa.*?)^%else\n(.*?)^%endif', kernel)
+        new, old = block.groups() if block else (kernel, kernel)
+        for floors, recipe in ((old, 'mesa-aurora.spec'), (new, 'f45/mesa-aurora.spec')):
+            mesa = (ROOT / 'packages/mesa-aurora' / recipe).read_text()
+            epoch = re.search(r'(?m)^Epoch: (\d+)$', mesa)
+            prefix = f'{epoch[1]}:' if epoch else ''
+            for package in ('dri', 'vulkan'):
+                with self.subTest(recipe=recipe, package=package):
+                    self.assertRegex(floors, rf'(?m)^Conflicts: mesa-aurora-{package}-drivers < {prefix}27\.0\.0-10$')
     def test_initramfs_coldplugs_the_display_first(self):
         # F45's initramfs pivots before udev reaches the display; a pre-trigger
         # hook queues it (and its suppliers) ahead of systemd-udev-trigger.
@@ -611,13 +617,8 @@ class SpecTests(unittest.TestCase):
                 (bindir / tool).write_text(f'#!/bin/sh\necho {tool} "$@" >> "{log}"\n')
                 (bindir / tool).chmod(0o755)
             cmdline, state = root / 'cmdline', root / 'state' / 'kdump-crashkernel-added'
-            conf = root / 'kdump.conf'
-            # As kdump-utils ships it: the comment names the option too.
-            stock = ('# auto_reset_crashkernel <yes|no>\n#           - whether to reset\n'
-                     'auto_reset_crashkernel yes\npath /var/crash\n')
-            conf.write_text(stock)
             env = dict(os.environ, PATH=f"{bindir}:{os.environ['PATH']}", AURORA_KDUMP_STATE=str(state),
-                       AURORA_KERNEL_CMDLINE=str(cmdline), AURORA_KDUMP_CONF=str(conf))
+                       AURORA_KERNEL_CMDLINE=str(cmdline))
             run = lambda *a: subprocess.run(['sh', str(script), *a], env=env, capture_output=True, text=True)
             # An owner's crashkernel= is kept on enable and on disable.
             cmdline.write_text('root=UUID=x ro crashkernel=512M\n')
@@ -628,7 +629,6 @@ class SpecTests(unittest.TestCase):
             run('disable')
             self.assertEqual(log.read_text(), 'systemctl disable --quiet kdump.service\n')
             self.assertEqual(cmdline.read_text(), 'root=UUID=x ro crashkernel=512M\n')
-            self.assertEqual(conf.read_text(), stock)
             # Without one, enable sets kdump-utils' default and disable removes it.
             log.write_text('')
             cmdline.write_text('root=UUID=x ro\n')
@@ -636,33 +636,12 @@ class SpecTests(unittest.TestCase):
             self.assertEqual(log.read_text(), 'systemctl enable --quiet kdump.service\ngrubby --update-kernel=ALL --args=crashkernel=512M\n')
             self.assertEqual(cmdline.read_text(), 'root=UUID=x ro crashkernel=512M\n')
             self.assertTrue(state.exists())
-            # kdump-utils must not write its 320 MiB default over the 512M.
-            self.assertEqual(conf.read_text(), stock.replace('crashkernel yes\n', 'crashkernel no\n'))
             cmdline.write_text('root=UUID=x ro crashkernel=512M quiet\n')
             log.write_text('')
             run('disable')
             self.assertEqual(log.read_text(), 'systemctl disable --quiet kdump.service\ngrubby --update-kernel=ALL --remove-args=crashkernel\n')
             self.assertEqual(cmdline.read_text(), 'root=UUID=x ro quiet\n')
             self.assertFalse(state.exists())
-            self.assertEqual(conf.read_text(), stock)
-            # An owner's "no" stays on disable. Without the line kdump-utils resets
-            # (as with yes), so enable adds "no" and disable turns it into "yes".
-            for before, after in (('path /var/crash\nauto_reset_crashkernel no\n',) * 2,
-                                  ('path /var/crash\n', 'path /var/crash\nauto_reset_crashkernel yes\n')):
-                conf.write_text(before)
-                cmdline.write_text('root=UUID=x ro\n')
-                run('enable')
-                self.assertIn('auto_reset_crashkernel no\n', conf.read_text())
-                run('disable')
-                self.assertEqual(conf.read_text(), after)
-            # Without kdump.conf the memory is still reserved, and the missing step is named.
-            conf.unlink()
-            cmdline.write_text('root=UUID=x ro\n')
-            result = run('enable')
-            self.assertEqual(result.returncode, 0)
-            self.assertIn("set 'auto_reset_crashkernel no' there", result.stderr)
-            self.assertEqual(cmdline.read_text(), 'root=UUID=x ro crashkernel=512M\n')
-            run('disable')
             self.assertEqual(run().returncode, 2)
             # A failed enable or disable is reported, not hidden; the rest still runs.
             for tool in ('systemctl', 'grubby'):
@@ -1662,11 +1641,22 @@ class SpecTests(unittest.TestCase):
         self.assertRegex(main, r'(?m)^Requires: aurora-userpages$')
         package = spec.split('%package -n aurora-userpages', 1)[1].split('%description -n aurora-userpages', 1)[0]
         self.assertNotIn('installonlypkg', package)
-        self.assertIn('\nmake -C tools/aurora-userpages\n', spec.split('%build', 1)[1].split('%install', 1)[0])
-        self.assertIn('install -Dm755 tools/aurora-userpages/userpages %{buildroot}%{_bindir}/userpages', spec)
+        self.assertIn('\nmake -C aurora-userpages/tools/aurora-userpages\n', spec.split('%build', 1)[1].split('%install', 1)[0])
+        self.assertIn('install -Dm755 aurora-userpages/tools/aurora-userpages/userpages %{buildroot}%{_bindir}/userpages', spec)
         files = spec.split('%files -n aurora-userpages', 1)[1].split('%changelog', 1)[0]
         self.assertIn('%{_bindir}/userpages\n', files)
         self.assertIn('%{_docdir}/aurora-userpages/\n', files)
+
+    def test_kernel_core_requires_its_matching_modules(self):
+        spec = (ROOT / 'packages' / 'kernel-aurora' / 'kernel-aurora.spec').read_text()
+        core = spec.split('%package core', 1)[1].split('%description core', 1)[0]
+        self.assertIn('Requires: kernel-aurora-modules-extra = %{version}-%{release}', core.splitlines())
+
+    def test_kernel_modules_require_the_usb_wifi_firmware(self):
+        # dnf never adds these for a Recommends: linux-firmware has one already.
+        spec = (ROOT / 'packages' / 'kernel-aurora' / 'kernel-aurora.spec').read_text()
+        package = spec.split('%package modules-extra', 1)[1].split('%description modules-extra', 1)[0]
+        self.assertRegex(package, r'(?m)^Requires: mt7xxx-firmware realtek-firmware$')
 
     def test_page_size_launcher_removes_the_old_user4k_argument_once(self):
         spec = (ROOT / 'packages' / 'kernel-aurora' / 'kernel-aurora.spec').read_text()

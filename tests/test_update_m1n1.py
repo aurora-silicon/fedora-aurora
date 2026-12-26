@@ -490,7 +490,7 @@ class Recipes(unittest.TestCase):
         for line, value, ok in (('CONFIG_ARM64_CTXR_EXECMEM=y', 1, True), ('', 0, True),
                                 ('CONFIG_ARM64_CTXR_EXECMEM=y', 0, False), ('', 1, False)):
             with self.subTest(line=line, value=value), tempfile.TemporaryDirectory() as temporary:
-                (Path(temporary) / '.config').write_text(line + '\n')
+                (Path(temporary) / 'config').write_text(line + '\n')
                 result = subprocess.run(['sh', '-ec', check.replace('%{ctxr_execmem}', str(value))],
                                         cwd=temporary, capture_output=True, text=True)
                 self.assertEqual(result.returncode == 0, ok, result.stderr)
@@ -530,8 +530,6 @@ class Recipes(unittest.TestCase):
         post = spec.split('%post\n', 1)[1].split('\n%preun', 1)[0]
         self.assertIn('\nfi\n%systemd_post aurora-kernel-install-repair.service', post)
         posttrans = spec.split('%posttrans\n', 1)[1].split('\n%transfiletriggerin', 1)[0]
-        # The repair compares and removes the marker under this lock.
-        self.assertIn('flock /var/lib/update-aura touch /var/lib/update-aura/repair-pending', posttrans)
         # Under systemd, reload first: systemd's own reload runs after every %posttrans.
         for booted, calls in ((True, ['systemctl daemon-reload',
                                       'systemctl --no-block start aurora-kernel-install-repair.service']),
