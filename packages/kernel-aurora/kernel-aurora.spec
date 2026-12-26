@@ -294,6 +294,10 @@ fi
 - Removing a kernel no longer leaves its empty module folders behind.
 - Add drivers for more USB Wi-Fi adapters, and require their firmware.
 
+* Sat Dec 26 2026 DjDeveloperr <hey@djdev.me> - 7.3.0-97.aurora
+- Bump Release for CONFIG_DEFAULT_MMAP_MIN_ADDR=65536 (#1213) so the
+  signed testing repository publishes cleanly with a fresh EVR.
+
 * Fri Dec 25 2026 Aurora Silicon <hey@djdev.me> - 7.3.0-96.aurora
 - Pin linux at 1ce5def3908e. More security fixes from Linux. Please
   restart after this update. The built-in screen offers HDR only on Macs
