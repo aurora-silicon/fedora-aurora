@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -769,11 +770,57 @@ class SigningTests(unittest.TestCase):
     dtb = BootchainTests.dtb
     kernel = BootchainTests.kernel
     apply = BootchainTests.apply
+    unchanged = BootchainTests.unchanged
 
     def signer(self, body):
         path = self.put('/usr/bin/aurora-secboot', f'#!{sys.executable}\n{body}'.encode())
         path.chmod(0o755)
         return path
+
+    def signing_hook(self, body=None, seed=None, verify='sys.exit(0)'):
+        # Simulate the public CLI. The fixture trailer is only for framing.
+        self.signer(f'''import sys
+from pathlib import Path
+if sys.argv[1:3] == ["seed", "-o"]:
+    Path(sys.argv[3]).write_bytes({seed!r})
+    sys.exit(0)
+if sys.argv[1:4] == ["stage2", "verify", "--path"]:
+    signed = Path(sys.argv[4])
+    assert signed.read_bytes().endswith(b"AURSIGT1")
+    {verify}
+    sys.exit(0)
+assert sys.argv[1:3] == ["stage2", "hook"]
+if b"AURORA-S2-ENF01" in Path(sys.argv[3]).read_bytes():
+    assert sys.argv[5:] == ["--require-payloads"]
+body = {body!r} or Path(sys.argv[3]).read_bytes()
+trailer = b"aura_sig" + bytes(108) + len(body).to_bytes(8, "little") + b"AURSIGT1"
+Path(sys.argv[4]).write_bytes(body + trailer)
+''')
+
+    def enforcing(self):
+        node = '/proc/device-tree/chosen/aurora,boot-security/measurement@0'
+        self.put(node + '/stage', b'stage1\0')
+        self.put(node + '/component', b'next-stage\0')
+        self.put(node + '/policy', b'enforce\0')
+        self.put(node + '/sha256', hashlib.sha256(self.target.read_bytes()).digest())
+
+    def seeded_fixture(self):
+        dtb = self.kernel('7.3').read_bytes()
+        config = b'display=auto\n'
+        self.put('/etc/aura.conf', config)
+        # The member grows after seeding. Its location comes from the
+        # composition, even if another gzip member precedes it in aura.
+        aura = b'AURA' + gzip.compress(b'other', mtime=0)
+        self.put('/usr/lib64/m1n1/m1n1.bin', aura)
+        empty = struct.pack('<QQII', 0, 0x0161566966456255, 24, 0)
+        seed = struct.pack('<QQII', 0, 0x0161566966456255, 30, 0) + b'PUBLIC'
+        marker = b'AURORA-UEFI-SEED' + struct.pack('<IIQ', 16384, 1, 0)
+
+        def uboot(var):
+            return b'CODE' + var.ljust(16352, b'\0') + marker + b'END'
+
+        self.put('/usr/share/uboot/apple_m1/u-boot-nodtb.bin', uboot(empty))
+        return aura + dtb, uboot(seed), seed, config
 
     def test_without_aurora_secboot_the_stage2_is_unsigned(self):
         self.kernel('7.3')
@@ -783,15 +830,73 @@ class SigningTests(unittest.TestCase):
 
     def test_the_signer_output_is_written(self):
         self.kernel('7.3')
-        self.signer('import sys\n'
-                    'assert sys.argv[1:3] == ["stage2", "hook"]\n'
-                    'data = open(sys.argv[3], "rb").read()\n'
-                    'open(sys.argv[4], "wb").write(data + b"SIG" + b"AURSIGT1")\n'
-                    'print("aurora-secboot: Stage 2 signed")\n')
+        self.signing_hook()
         self.apply()
         data = self.target.read_bytes()
-        self.assertTrue(data.startswith(b'AURA') and data.endswith(b'SIGAURSIGT1'))
+        self.assertTrue(data.startswith(b'AURA') and data.endswith(b'AURSIGT1'))
         self.assertEqual(self.root.joinpath('esp/m1n1/boot.bin.old').read_bytes(), b'GOOD-STAGE2')
+
+    def test_verified_owner_seed_is_the_only_allowed_edit(self):
+        prefix, uboot, seed, options = self.seeded_fixture()
+        self.enforcing()
+        body = prefix + gzip.compress(uboot, mtime=0) + options
+        self.signing_hook(body, seed)
+        self.apply()
+        self.assertEqual(bootchain.loaded_body(self.target.read_bytes()), body)
+        self.assertEqual(self.backup.read_bytes(), b'GOOD-STAGE2')
+
+    def test_seeded_signer_must_preserve_every_other_byte(self):
+        prefix, uboot, seed, options = self.seeded_fixture()
+        member = gzip.compress(uboot, mtime=0)
+        edits = {
+            'aura': b'X' + prefix[1:] + member + options,
+            'dtb': prefix[:-1] + b'X' + member + options,
+            'code': prefix + gzip.compress(b'X' + uboot[1:], mtime=0) + options,
+            'seed': prefix + gzip.compress(uboot.replace(b'PUBLIC', b'OTHER!'), mtime=0) + options,
+            'padding': prefix + gzip.compress(uboot.replace(b'PUBLIC\0', b'PUBLICX'), mtime=0) + options,
+            'config': prefix + member + options + b'display=auto\n',
+        }
+        for name, body in edits.items():
+            with self.subTest(name=name):
+                self.signing_hook(body, seed)
+                with self.assertRaisesRegex(bootchain.Refused, 'changed the composed image'):
+                    self.apply()
+                self.unchanged()
+
+    def test_bad_or_ambiguous_seed_region_or_public_seed_is_refused(self):
+        _, uboot, seed, _ = self.seeded_fixture()
+        for data in (uboot + uboot, uboot[:-15], uboot[50:], uboot.replace(b'UbEfiVa', b'INVALID')):
+            with self.assertRaisesRegex(bootchain.Refused, 'seed region'):
+                bootchain.seeded_uboot(data, seed)
+        for data in (b'', seed[:-1], seed + bytes(16384), seed.replace(b'UbEfiVa', b'INVALID')):
+            with self.assertRaisesRegex(bootchain.Refused, 'invalid owner'):
+                bootchain.seeded_uboot(uboot, data)
+
+    def test_verification_failure_or_change_keeps_live_stage2(self):
+        self.kernel('7.3')
+        for verify in ('sys.exit(1)', 'signed.write_bytes(b"CHANGED")'):
+            self.signing_hook(verify=verify)
+            with self.assertRaisesRegex(bootchain.Refused, 'verification'):
+                self.apply()
+            self.unchanged()
+
+    def test_enforcement_needs_a_signer_and_a_signed_output(self):
+        self.kernel('7.3')
+        self.enforcing()
+        with self.assertRaisesRegex(bootchain.Refused, 'signer is missing'):
+            self.apply()
+        self.unchanged()
+        self.signer('import sys, shutil\nshutil.copyfile(sys.argv[3], sys.argv[4])\n')
+        with self.assertRaisesRegex(bootchain.Refused, 'left Stage 2 unsigned'):
+            self.apply()
+        self.unchanged()
+
+    def test_legacy_enforcement_record_requires_a_signer(self):
+        self.kernel('7.3')
+        self.put('/proc/device-tree/chosen/aurora,measure-0', b'stage1;enforce;next-stage;verified;0;1;0\0')
+        with self.assertRaisesRegex(bootchain.Refused, 'signer is missing'):
+            self.apply()
+        self.unchanged()
 
     def test_a_failed_signer_keeps_the_live_stage2(self):
         self.kernel('7.3')
@@ -823,6 +928,8 @@ class TrialTests(unittest.TestCase):
     kernel = BootchainTests.kernel
     apply = BootchainTests.apply
     unchanged = BootchainTests.unchanged
+    signer = SigningTests.signer
+    signing_hook = SigningTests.signing_hook
     def trial_setup(self):
         self.env.update(ESP_ROOT='/esp', ESP_DEVICE='/dev/test-esp', ESP_FSTYPE='vfat')
         self.put('/proc/device-tree/compatible', b'apple,j413\0apple,t8112\0')
@@ -841,6 +948,46 @@ class TrialTests(unittest.TestCase):
 
     def commit(self):
         bootchain.Update(self.root, self.env).commit()
+
+    def arm_seeded_trial(self):
+        _, uboot, seed, _ = SigningTests.seeded_fixture(self)
+        update = bootchain.Update(self.root, self.env)
+        _, _, _, composed = update.plan()
+        start, end, _ = update.uboot_member
+        self.signing_hook(composed[:start] + gzip.compress(uboot, mtime=0) + composed[end:], seed)
+        self.apply()
+        armed = f'armed\nm1n1/{self.candidate.name}\n'.encode()
+        self.assertEqual(self.marker.read_bytes(), armed)
+        self.marker.write_bytes(armed.replace(b'armed\n', b'spent\n'))
+        return armed
+
+    def test_interrupted_seeded_trial_rearms(self):
+        self.trial_setup()
+        armed = self.arm_seeded_trial()
+        payload = self.candidate.read_bytes()
+        self.commit()
+        self.assertEqual(self.marker.read_bytes(), armed)
+        self.assertEqual(self.candidate.read_bytes(), payload)
+        self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
+
+    def test_interrupted_seeded_ctxr_trial_rearms(self):
+        self.ctxr_setup()
+        armed = self.arm_seeded_trial()
+        payload = self.candidate.read_bytes()
+        self.commit()
+        self.assertEqual(self.marker.read_bytes(), armed)
+        self.assertEqual(self.candidate.read_bytes(), payload)
+        self.assertEqual(self.ctxr.read_bytes(), b'GOOD-CTXR')
+
+    def test_interrupted_seeded_trial_refuses_failed_hook(self):
+        self.trial_setup()
+        self.arm_seeded_trial()
+        self.signer('raise SystemExit(1)')
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            self.commit()
+        self.assertIn('Stage 2 signing failed', err.getvalue())
+        self.assertEqual(self.marker.read_bytes(), b'spent\nm1n1/boot.bin.next\n')
+        self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
 
     def interrupted_twice(self):
         """Stage 1 spent the first trial and the automatic second one; neither reached the commit."""
@@ -1228,6 +1375,44 @@ class TrialTests(unittest.TestCase):
         self.assertFalse(pin.exists())
         self.assertEqual(bootchain.main(args, self.root, self.env), 1)
 
+    def strict_fixture(self):
+        self.trial_setup()
+        self.put('/proc/device-tree/chosen/aura,stage1-version', b'1.0.0b23\0')
+        SigningTests.enforcing(self)
+        prefix, uboot, seed, options = SigningTests.seeded_fixture(self)
+        old = self.root / 'usr/lib64/m1n1/m1n1.bin'
+        dtb = prefix[len(old.read_bytes()):]
+        aura = bytearray(0x3000)
+        struct.pack_into('<8sIIQ', aura, 0x808, b'AURALOAD', 1, 7, len(aura))
+        struct.pack_into('<16s32sI', aura, 0x1000, bootchain.STAGE2_POLICY, bytes(range(32)), 0)
+        aura[-8:] = b'STACKBOT'
+        old.write_bytes(aura)
+        record = b'aura_sig' + struct.pack('<I', 4096) + bytes(4084)
+        tail = dtb + gzip.compress(uboot, mtime=0) + options
+        return bytes(aura), record, tail, seed
+
+    def test_enforcing_trial_verifies_both_records_and_tracks_dtb_offset(self):
+        aura, record, tail, seed = self.strict_fixture()
+        body = aura + record + tail
+        self.signing_hook(body, seed, 'assert sys.argv[5:] == ["--require-payloads"]')
+        self.apply()
+        receipt = json.loads(self.candidate.with_name('boot.bin.next.json').read_text())
+        self.assertEqual(receipt['dtb_offset'], len(aura) + len(record))
+        self.assertEqual(bootchain.loaded_body(self.candidate.read_bytes()), body)
+        self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
+
+    def test_enforcing_refuses_missing_extra_or_unverified_record(self):
+        aura, record, tail, seed = self.strict_fixture()
+        for body in (aura + tail, aura + record * 2 + tail, aura + record + tail + b'X'):
+            self.signing_hook(body, seed)
+            with self.assertRaises(bootchain.Refused):
+                self.apply()
+        self.signing_hook(aura + record + tail, seed, 'sys.exit(2)')
+        with self.assertRaises(bootchain.Refused):
+            self.apply()
+        self.assertFalse(self.candidate.exists())
+        self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
+
     def test_ctxr_commit_needs_loaded_candidate(self):
         self.ctxr_setup()
         self.apply()
@@ -1240,13 +1425,10 @@ class TrialTests(unittest.TestCase):
 
     def test_trial_candidate_is_the_signed_stage2(self):
         self.trial_setup()
-        signer = self.put('/usr/bin/aurora-secboot', f'#!{sys.executable}\nimport sys\n'
-                          'data = open(sys.argv[3], "rb").read()\n'
-                          'open(sys.argv[4], "wb").write(data + b"SIG" + b"AURSIGT1")\n'.encode())
-        signer.chmod(0o755)
+        self.signing_hook()
         self.apply()
         candidate = self.candidate.read_bytes()
-        self.assertTrue(candidate.endswith(b'SIGAURSIGT1'))
+        self.assertTrue(candidate.endswith(b'AURSIGT1'))
         self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
         receipt = json.loads(self.candidate.with_name('boot.bin.next.json').read_text())
         self.assertEqual(receipt['sha256'], hashlib.sha256(candidate).hexdigest())
@@ -1298,15 +1480,7 @@ class TrialTests(unittest.TestCase):
         self.put('/proc/device-tree/chosen/aura,stage1-version', b'1.0.0b23\0')
         self.put('/proc/device-tree/chosen/aurora,measure-0',
                  f'stage1;0;next-stage;0;0;0;{hashlib.sha256(b"GOOD-STAGE2").hexdigest()}\0'.encode())
-        signer = self.put(
-            '/usr/bin/aurora-secboot',
-            f'#!{sys.executable}\nimport struct, sys\n'
-            'data = open(sys.argv[3], "rb").read()\n'
-            'body_len = len(data)\n'
-            'trailer = b"aura_sigPAYLOAD" + struct.pack("<Q", body_len) + b"AURSIGT1"\n'
-            'open(sys.argv[4], "wb").write(data + trailer)\n'.encode(),
-        )
-        signer.chmod(0o755)
+        self.signing_hook()
         self.apply()
         signed_payload = self.candidate.read_bytes()
         body_digest = bootchain.loaded_digest(signed_payload)
@@ -2126,7 +2300,9 @@ class TrialTests(unittest.TestCase):
         self.assertIn('(kernel 7.4); not rearming', out)
         self.assertIn("run 'sudo update-aura --retry'", out)
         self.assertEqual(self.marker.read_bytes(), b'spent\nm1n1/boot-ctxr.bin.next\n')
-        status, out = self.update_aura('--retry')
+        with patch.object(bootchain.Update, 'sign', autospec=True, side_effect=bootchain.Update.sign) as sign:
+            status, out = self.update_aura('--retry')
+        sign.assert_called_once()
         self.assertEqual(status, 0)
         self.assertIn('rearmed for kernel 7.5', out)
         self.assertEqual(self.marker.read_bytes(), b'armed\nm1n1/boot-ctxr.bin.next\n')
