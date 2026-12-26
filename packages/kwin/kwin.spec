@@ -43,10 +43,12 @@ Patch8: 0008-perceived-brightness.patch
 Patch9: 0009-hdr-not-offered.patch
 # Fullscreen windows go straight to an sRGB or P3 panel with the EDID profile too
 Patch10: 0010-edid-standard-primaries.patch
-# HDR on built-in panels: white where the driver says it is, backlight as brightness control
-Patch11: 0011-pq-reference-white.patch
-# Honor the panel's FP16 scanout convention while keeping a PQ output
-Patch12: 0012-drm-linear-fp16-panel.patch
+# Survive shader compilation failure after a GPU reset instead of dereferencing null
+Patch11: 0011-opengl-guard-null-shader-after-reset.patch
+# Use the panel reference white and backlight for HDR (fedora-aurora#1172)
+Patch12: 0012-pq-reference-white.patch
+# Use a linear scanout target for FP16 on panels advertising that convention
+Patch13: 0013-drm-linear-fp16-panel.patch
 
 
 # Base
@@ -329,6 +331,10 @@ sed -i \
 %changelog
 * Fri Dec 25 2026 JamesLinYJ <110664404+JamesLinYJ@users.noreply.github.com> - 6.8.4-3.aurora10
 - Render reference-relative linear RGB for FP16 scanout on panels that request it
+
+* Fri Dec 25 2026 DjDeveloperr <43033058+DjDeveloperr@users.noreply.github.com> - 6.8.4-3.aurora9
+- Guard null ShaderBinder results after a GPU graphics reset so KWin recovers
+  instead of crashing on shadow-buffer and blit shader compilation failures
 
 * Thu Dec 24 2026 Ryan Murray <ryan@aurorasilicon.org> - 6.8.4-3.aurora9
 - HDR on built-in panels: put white where the driver says it is instead of up to

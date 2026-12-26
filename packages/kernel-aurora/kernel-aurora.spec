@@ -18,7 +18,7 @@
 %global ctxr_execmem 1
 Name: kernel-aurora
 Version: 7.3.0
-Release: 96%{?dist}.aurora
+Release: 97%{?dist}.aurora
 Summary: Aurora kernel for Apple Silicon Macs
 License: GPL-2.0-only
 URL: https://github.com/aurora-silicon/linux
@@ -252,6 +252,10 @@ fi
 %{_docdir}/aurora-userpages/
 
 %changelog
+* Sat Dec 26 2026 DjDeveloperr <hey@djdev.me> - 7.3.0-97.aurora
+- Bump Release for CONFIG_DEFAULT_MMAP_MIN_ADDR=65536 (#1213) so the
+  signed testing repository publishes cleanly with a fresh EVR.
+
 * Fri Dec 25 2026 Aurora Silicon <hey@djdev.me> - 7.3.0-96.aurora
 - Pin linux at 1ce5def3908e. More security fixes from Linux. Please
   restart after this update. The built-in screen offers HDR only on Macs

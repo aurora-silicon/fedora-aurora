@@ -11,9 +11,10 @@ to account for the difference between sRGB encoding and a power 2.2
 response near black. Keep linear input if feedback is unavailable.
 
 diff --git a/src/backends/drm/drm_connector.h b/src/backends/drm/drm_connector.h
+index 32aaa63..c3ca986 100644
 --- a/src/backends/drm/drm_connector.h
 +++ b/src/backends/drm/drm_connector.h
-@@ -142,6 +142,7 @@
+@@ -142,6 +142,7 @@ public:
      DrmEnumProperty<PanelOrientation> panelOrientation;
      DrmProperty hdrMetadata;
      DrmProperty pqReferenceLuminance;
@@ -22,9 +23,10 @@ diff --git a/src/backends/drm/drm_connector.h b/src/backends/drm/drm_connector.h
      DrmEnumProperty<Colorspace> colorspace;
      DrmProperty path;
 diff --git a/src/backends/drm/drm_connector.cpp b/src/backends/drm/drm_connector.cpp
+index 4541c95..0008b06 100644
 --- a/src/backends/drm/drm_connector.cpp
 +++ b/src/backends/drm/drm_connector.cpp
-@@ -160,6 +160,7 @@
+@@ -160,6 +160,7 @@ DrmConnector::DrmConnector(DrmGpu *gpu, uint32_t connectorId)
                                                                       })
      , hdrMetadata(this, QByteArrayLiteral("HDR_OUTPUT_METADATA"))
      , pqReferenceLuminance(this, QByteArrayLiteral("PQ_REFERENCE_LUMINANCE"))
@@ -32,7 +34,7 @@ diff --git a/src/backends/drm/drm_connector.cpp b/src/backends/drm/drm_connector
      , scalingMode(this, QByteArrayLiteral("scaling mode"), {
                                                                 QByteArrayLiteral("None"),
                                                                 QByteArrayLiteral("Full"),
-@@ -291,6 +292,7 @@
+@@ -291,6 +292,7 @@ bool DrmConnector::updateProperties()
      panelOrientation.update(props);
      hdrMetadata.update(props);
      pqReferenceLuminance.update(props);
@@ -41,6 +43,7 @@ diff --git a/src/backends/drm/drm_connector.cpp b/src/backends/drm/drm_connector
      colorspace.update(props);
      path.update(props);
 diff --git a/src/backends/drm/drm_output.h b/src/backends/drm/drm_output.h
+index b7b96af..a0d34c8 100644
 --- a/src/backends/drm/drm_output.h
 +++ b/src/backends/drm/drm_output.h
 @@ -18,6 +18,7 @@
@@ -51,7 +54,7 @@ diff --git a/src/backends/drm/drm_output.h b/src/backends/drm/drm_output.h
  #include <QTimer>
  #include <chrono>
  #include <xf86drmMode.h>
-@@ -78,8 +79,12 @@
+@@ -78,8 +79,12 @@ public:
      const State &nextState() const;
      Colorimetry wireColor(const State &next) const;
      TransferFunction::Type wireTransfer(const State &next) const;
@@ -64,7 +67,7 @@ diff --git a/src/backends/drm/drm_output.h b/src/backends/drm/drm_output.h
      void tryKmsColorOffloading(State &next);
      double calculateMaxArtificialHdrHeadroom(const State &next) const;
      /**
-@@ -122,6 +127,9 @@
+@@ -122,6 +127,9 @@ private:
      bool m_autoRotateAvailable = false;
      bool m_autoBrightnessAvailable = false;
  
@@ -75,6 +78,7 @@ diff --git a/src/backends/drm/drm_output.h b/src/backends/drm/drm_output.h
  };
  
 diff --git a/src/backends/drm/drm_output.cpp b/src/backends/drm/drm_output.cpp
+index fa8c53c..d95ccba 100644
 --- a/src/backends/drm/drm_output.cpp
 +++ b/src/backends/drm/drm_output.cpp
 @@ -10,11 +10,13 @@
@@ -104,7 +108,7 @@ diff --git a/src/backends/drm/drm_output.cpp b/src/backends/drm/drm_output.cpp
  // drm
  #include <drm_fourcc.h>
  #include <libdrm/drm_mode.h>
-@@ -76,6 +81,7 @@
+@@ -76,6 +81,7 @@ DrmOutput::DrmOutput(const std::shared_ptr<DrmConnector> &conn, DrmPipeline *pip
          .minVrrRefreshRateHz = edid->minVrrRefreshRateHz(),
      });
      updateConnectorProperties();
@@ -112,12 +116,10 @@ diff --git a/src/backends/drm/drm_output.cpp b/src/backends/drm/drm_output.cpp
  }
  
  bool DrmOutput::addLeaseObjects(QList<uint32_t> &objectList)
-@@ -446,6 +452,65 @@
-         return std::nullopt;
-     }
+@@ -448,6 +454,65 @@ std::optional<double> DrmOutput::pqReferenceLuminance() const
      return m_connector->pqReferenceLuminance.value();
-+}
-+
+ }
+ 
 +std::optional<double> DrmOutput::linearFp16Reference() const
 +{
 +    const State &next = nextState();
@@ -175,10 +177,13 @@ diff --git a/src/backends/drm/drm_output.cpp b/src/backends/drm/drm_output.cpp
 +std::optional<double> DrmOutput::fp16Headroom() const
 +{
 +    return m_fp16Headroom;
- }
- 
++}
++
  bool DrmOutput::hdrBrightnessInSoftware(const State &next) const
+ {
+     const bool hdr = next.highDynamicRange && (capabilities() & Capability::HighDynamicRange);
 diff --git a/src/backends/drm/drm_egl_layer.cpp b/src/backends/drm/drm_egl_layer.cpp
+index f7c02b7..a1a7c9e 100644
 --- a/src/backends/drm/drm_egl_layer.cpp
 +++ b/src/backends/drm/drm_egl_layer.cpp
 @@ -8,6 +8,7 @@
@@ -189,7 +194,7 @@ diff --git a/src/backends/drm/drm_egl_layer.cpp b/src/backends/drm/drm_egl_layer
  #include "core/iccprofile.h"
  #include "core/renderdevice.h"
  #include "drm_backend.h"
-@@ -63,6 +64,8 @@
+@@ -63,6 +64,8 @@ std::optional<OutputLayerBeginFrameInfo> EglGbmLayer::beginFrame(OutputFrame *fr
                                      drmOutput()->needsShadowBuffer() ? pipeline()->iccProfile() : nullptr,
                                      drmOutput()->wireColor(drmOutput()->nextState()),
                                      drmOutput()->wireTransfer(drmOutput()->nextState()),
@@ -198,7 +203,7 @@ diff --git a/src/backends/drm/drm_egl_layer.cpp b/src/backends/drm/drm_egl_layer
                                      drmOutput()->scale(),
                                      drmOutput()->colorPowerTradeoff(),
                                      drmOutput()->needsShadowBuffer(),
-@@ -137,6 +140,11 @@
+@@ -137,6 +140,11 @@ bool EglGbmLayer::earlyScanoutChecks()
  
  bool EglGbmLayer::importScanoutBuffer(GraphicsBuffer *buffer, FileDescriptor &&syncFd, const std::shared_ptr<OutputFrame> &frame)
  {
@@ -211,9 +216,10 @@ diff --git a/src/backends/drm/drm_egl_layer.cpp b/src/backends/drm/drm_egl_layer
      if (m_scanoutBuffer) {
          m_surface.forgetDamage(); // TODO: Use absolute frame sequence numbers for indexing the DamageJournal. It's more flexible and less error-prone
 diff --git a/src/backends/drm/drm_egl_layer_surface.h b/src/backends/drm/drm_egl_layer_surface.h
+index b091a2f..1959d24 100644
 --- a/src/backends/drm/drm_egl_layer_surface.h
 +++ b/src/backends/drm/drm_egl_layer_surface.h
-@@ -57,6 +57,8 @@
+@@ -57,6 +57,8 @@ public:
                                                              const std::shared_ptr<ColorDescription> &layerBlendingColor,
                                                              const std::shared_ptr<IccProfile> &iccProfile,
                                                              const Colorimetry &wireColor, const TransferFunction::Type &wireTransfer,
@@ -222,7 +228,7 @@ diff --git a/src/backends/drm/drm_egl_layer_surface.h b/src/backends/drm/drm_egl
                                                              double scale, BackendOutput::ColorPowerTradeoff tradeoff,
                                                              bool useShadowBuffer, uint32_t requiredAlphaBits);
      bool endRendering(const Region &damagedDeviceRegion, OutputFrame *frame);
-@@ -96,6 +98,9 @@
+@@ -96,6 +98,9 @@ private:
  
          // for color management
          bool needsShadowBuffer = false;
@@ -233,6 +239,7 @@ diff --git a/src/backends/drm/drm_egl_layer_surface.h b/src/backends/drm/drm_egl
          std::shared_ptr<EglSwapchainSlot> currentShadowSlot;
          std::shared_ptr<ColorDescription> layerBlendingColor = ColorDescription::sRGB;
 diff --git a/src/backends/drm/drm_egl_layer_surface.cpp b/src/backends/drm/drm_egl_layer_surface.cpp
+index a288275..b4235c2 100644
 --- a/src/backends/drm/drm_egl_layer_surface.cpp
 +++ b/src/backends/drm/drm_egl_layer_surface.cpp
 @@ -18,6 +18,7 @@
@@ -241,9 +248,9 @@ diff --git a/src/backends/drm/drm_egl_layer_surface.cpp b/src/backends/drm/drm_e
  #include "drm_logging.h"
 +#include "drm_fp16.h"
  #include "multigpuswapchain.h"
+ #include "opengl/eglcontext.h"
  #include "opengl/eglnativefence.h"
- #include "opengl/eglswapchain.h"
-@@ -80,6 +81,8 @@
+@@ -81,6 +82,8 @@ std::optional<OutputLayerBeginFrameInfo> EglGbmLayerSurface::startRendering(cons
                                                                              const std::shared_ptr<ColorDescription> &layerBlendingColor,
                                                                              const std::shared_ptr<IccProfile> &iccProfile,
                                                                              const Colorimetry &wireColor, const TransferFunction::Type &wireTransfer,
@@ -252,7 +259,7 @@ diff --git a/src/backends/drm/drm_egl_layer_surface.cpp b/src/backends/drm/drm_e
                                                                              double scale, BackendOutput::ColorPowerTradeoff tradeoff,
                                                                              bool useShadowBuffer, uint32_t requiredAlphaBits)
  {
-@@ -104,7 +107,16 @@
+@@ -105,7 +108,16 @@ std::optional<OutputLayerBeginFrameInfo> EglGbmLayerSurface::startRendering(cons
      m_surface->currentSlot = slot;
      m_surface->scale = scale;
  
@@ -269,7 +276,7 @@ diff --git a/src/backends/drm/drm_egl_layer_surface.cpp b/src/backends/drm/drm_e
          || m_surface->layerBlendingColor != layerBlendingColor
          || m_surface->iccProfile != iccProfile
          || m_surface->wireColor != wireColor
-@@ -114,6 +126,9 @@
+@@ -115,6 +127,9 @@ std::optional<OutputLayerBeginFrameInfo> EglGbmLayerSurface::startRendering(cons
          m_surface->needsShadowBuffer = useShadowBuffer;
          m_surface->blendingColor = blendingColor;
          m_surface->layerBlendingColor = layerBlendingColor;
@@ -279,7 +286,7 @@ diff --git a/src/backends/drm/drm_egl_layer_surface.cpp b/src/backends/drm/drm_e
          m_surface->iccProfile = iccProfile;
          m_surface->wireColor = wireColor;
          m_surface->wireTransfer = wireTransfer;
-@@ -238,14 +253,21 @@
+@@ -237,7 +252,11 @@ bool EglGbmLayerSurface::endRendering(const Region &damagedDeviceRegion, OutputF
  
          GLFramebuffer *fbo = m_surface->currentSlot->framebuffer();
          GLFramebuffer::pushFramebuffer(fbo);
@@ -289,9 +296,10 @@ diff --git a/src/backends/drm/drm_egl_layer_surface.cpp b/src/backends/drm/drm_e
 +            traits |= ShaderTrait::PanelFp16;
 +        }
 +        ShaderBinder binder = m_surface->iccShader ? ShaderBinder(m_surface->iccShader->shader()) : ShaderBinder(traits);
-         // this transform is absolute colorimetric, whitepoint adjustment is done in compositing already
-         if (m_surface->iccShader) {
-             m_surface->iccShader->setUniforms(m_surface->iccProfile, m_surface->blendingColor,
+         if (!binder.shader()) {
+             qCWarning(KWIN_DRM) << "Failed to bind shadow buffer shader";
+             EGLNativeFence fence(m_surface->context->displayObject());
+@@ -259,7 +278,10 @@ bool EglGbmLayerSurface::endRendering(const Region &damagedDeviceRegion, OutputF
                                                m_surface->wireColor, m_surface->wireTransfer,
                                                RenderingIntent::AbsoluteColorimetricNoAdaptation);
          } else {
@@ -305,6 +313,7 @@ diff --git a/src/backends/drm/drm_egl_layer_surface.cpp b/src/backends/drm/drm_e
          mat.scale(1, -1);
 diff --git a/src/backends/drm/drm_fp16.h b/src/backends/drm/drm_fp16.h
 new file mode 100644
+index 0000000..844a47b
 --- /dev/null
 +++ b/src/backends/drm/drm_fp16.h
 @@ -0,0 +1,68 @@
@@ -377,9 +386,10 @@ new file mode 100644
 +
 +}
 diff --git a/src/opengl/glshadermanager.cpp b/src/opengl/glshadermanager.cpp
+index 4883acd..cd0ab6a 100644
 --- a/src/opengl/glshadermanager.cpp
 +++ b/src/opengl/glshadermanager.cpp
-@@ -49,6 +49,7 @@
+@@ -49,6 +49,7 @@ static QByteArray listDefines(ShaderTraits traits)
      ret += QByteArrayLiteral("#define TRAIT_MAP_MULTI_PLANE_TEXTURE ") + (traits & ShaderTrait::MapMultiPlaneTexture ? "1" : "0") + "\n";
      ret += QByteArrayLiteral("#define TRAIT_ROUNDED_CORNERS ") + (traits & ShaderTrait::RoundedCorners ? "1" : "0") + "\n";
      ret += QByteArrayLiteral("#define TRAIT_BORDER ") + (traits & ShaderTrait::Border ? "1" : "0") + "\n";
@@ -388,9 +398,10 @@ diff --git a/src/opengl/glshadermanager.cpp b/src/opengl/glshadermanager.cpp
  }
  
 diff --git a/src/opengl/glshadermanager.h b/src/opengl/glshadermanager.h
+index 889406f..f6a44f6 100644
 --- a/src/opengl/glshadermanager.h
 +++ b/src/opengl/glshadermanager.h
-@@ -32,6 +32,7 @@
+@@ -32,6 +32,7 @@ enum class ShaderTrait {
      MapMultiPlaneTexture = (1 << 6),
      RoundedCorners = (1 << 7),
      Border = (1 << 8),
@@ -399,14 +410,13 @@ diff --git a/src/opengl/glshadermanager.h b/src/opengl/glshadermanager.h
  
  Q_DECLARE_FLAGS(ShaderTraits, ShaderTrait)
 diff --git a/src/opengl/base.frag b/src/opengl/base.frag
+index 746d3ab..6e107b5 100644
 --- a/src/opengl/base.frag
 +++ b/src/opengl/base.frag
-@@ -40,6 +40,27 @@
- 
- #if TRAIT_TRANSFORM_COLORSPACE
+@@ -42,6 +42,27 @@ uniform vec4 modulation;
  #include "colormanagement.glsl"
-+#endif
-+
+ #endif
+ 
 +#if TRAIT_PANEL_FP16
 +uniform float fp16Headroom;
 +
@@ -426,10 +436,12 @@ diff --git a/src/opengl/base.frag b/src/opengl/base.frag
 +                color.b > 0.0 && color.b < scale ? encoded.b : color.b,
 +                color.a);
 +}
- #endif
- 
++#endif
++
  out vec4 fragColor;
-@@ -92,6 +113,9 @@
+ 
+ void main(void)
+@@ -92,6 +113,9 @@ void main(void)
  #if TRAIT_TRANSFORM_COLORSPACE
      result.rgb = doTonemapping(result.rgb);
      result = nitsToDestinationEncoding(result);
