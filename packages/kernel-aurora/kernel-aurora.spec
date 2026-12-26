@@ -113,6 +113,8 @@ Aurora kernel image and device trees for Fedora's kernel-install boot pipeline.
 %package modules-extra
 Summary: Matching Aurora kernel modules
 Requires: kernel-aurora-core = %{version}-%{release}
+# USB Wi-Fi adapters with these chips do nothing without their firmware.
+Recommends: mt7xxx-firmware realtek-firmware
 %if %{one_hyphen}
 Provides: kernel-modules-uname-r = %{krel}
 %endif
@@ -286,6 +288,7 @@ fi
 - Add kernel-aurora-devel, for modules built on the Mac.
 - Require aura 1.0.0b23.1, the Stage 2 this kernel is tested with.
 - Removing a kernel no longer leaves its empty module folders behind.
+- Add drivers for more USB Wi-Fi adapters, and recommend their firmware.
 
 * Fri Dec 25 2026 Aurora Silicon <hey@djdev.me> - 7.3.0-96.aurora
 - Pin linux at 1ce5def3908e. More security fixes from Linux. Please
