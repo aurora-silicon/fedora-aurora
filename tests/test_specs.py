@@ -124,6 +124,9 @@ class SpecTests(unittest.TestCase):
         self.assertIn('%license breeze-COPYING-ICONS', files)
         self.assertIn('version 3 of the License, or (at your option) any later version', (d / 'breeze-COPYING-ICONS').read_text())
         self.assertIn('AuroraLogo-256.png %{buildroot}%{_datadir}/pixmaps/system-logo-white.png', text)
+        # Fedora-packaged desktop entries (such as kaccounts-fedora-settings) request fedora-logo-icon.
+        self.assertIn('ln -s aurora-logo-icon.png %{buildroot}%{_datadir}/icons/hicolor/${size}x${size}/apps/fedora-logo-icon.png', text)
+        self.assertIn('%{_datadir}/icons/hicolor/*/apps/fedora-logo-icon.png', files)
     def test_release_replaces_fedora_asahi_remix_identity(self):
         # fedora-asahi-remix-release-identity-* own /usr/lib/os-release and
         # provide fedora-asahi-remix-release-identity, not Fedora's names, so

@@ -1,6 +1,6 @@
 Name: aurora-logos
 Version: 44
-Release: 4%{?dist}
+Release: 5%{?dist}
 Summary: Aurora Silicon desktop artwork
 # Aurora artwork is MIT; the Breeze start-here artwork is LGPL-3.0-or-later.
 License: MIT AND LGPL-3.0-or-later
@@ -42,6 +42,9 @@ cp -p %{SOURCE206} .
 for size in 16 22 24 32 48 64 96 128 256 512; do
   install -Dm644 %{_sourcedir}/AuroraLogo-$size.png \
     %{buildroot}%{_datadir}/icons/hicolor/${size}x${size}/apps/aurora-logo-icon.png
+  # Fedora-packaged desktop entries (such as kaccounts-fedora-settings) request
+  # fedora-logo-icon, which fedora-logos would supply; point it at Aurora's logo.
+  ln -s aurora-logo-icon.png %{buildroot}%{_datadir}/icons/hicolor/${size}x${size}/apps/fedora-logo-icon.png
 done
 install -Dm644 %{_sourcedir}/AuroraLogo-256.png %{buildroot}%{_datadir}/pixmaps/system-logo-white.png
 install -Dm644 %{_sourcedir}/AuroraLogo.png %{buildroot}%{_datadir}/backgrounds/aurora/logo.png
@@ -60,11 +63,16 @@ done
 %files
 %license breeze-COPYING-ICONS
 %{_datadir}/icons/hicolor/*/apps/aurora-logo-icon.png
+%{_datadir}/icons/hicolor/*/apps/fedora-logo-icon.png
 %{_datadir}/icons/hicolor/*/places/start-here.svg
 %{_datadir}/pixmaps/system-logo-white.png
 %{_datadir}/backgrounds/aurora/
 
 %changelog
+* Thu Dec 24 2026 Ryan Murray <ryan@aurorasilicon.org> - 44-5
+- Provide fedora-logo-icon symlinks to aurora-logo-icon so Fedora-packaged
+  desktop entries (such as kaccounts-fedora-settings) do not show missing icons.
+
 * Mon Nov 02 2026 Aurora Silicon <hey@djdev.me> - 44-4
 - Shorten the spec comments; the installed files are unchanged.
 
