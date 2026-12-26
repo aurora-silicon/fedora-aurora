@@ -1647,6 +1647,12 @@ class SpecTests(unittest.TestCase):
         self.assertIn('%{_bindir}/userpages\n', files)
         self.assertIn('%{_docdir}/aurora-userpages/\n', files)
 
+    def test_kernel_modules_require_the_usb_wifi_firmware(self):
+        # dnf never adds these for a Recommends: linux-firmware has one already.
+        spec = (ROOT / 'packages' / 'kernel-aurora' / 'kernel-aurora.spec').read_text()
+        package = spec.split('%package modules-extra', 1)[1].split('%description modules-extra', 1)[0]
+        self.assertRegex(package, r'(?m)^Requires: mt7xxx-firmware realtek-firmware$')
+
     def test_page_size_launcher_removes_the_old_user4k_argument_once(self):
         spec = (ROOT / 'packages' / 'kernel-aurora' / 'kernel-aurora.spec').read_text()
         scriptlet = spec.split('%posttrans -n aurora-userpages\n', 1)[1].split('\n%', 1)[0]
