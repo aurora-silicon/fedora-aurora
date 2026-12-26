@@ -89,10 +89,7 @@ cargo build --locked --release %{cargo_pkgs}
 bzip2 -9 %{modulename}.pp
 
 %check
-# The tests use the release profile without LTO: LTO took most of the test build.
-# Its own profile name keeps them out of target/release, which this package ships.
-CARGO_PROFILE_PKGTEST_INHERITS=release CARGO_PROFILE_PKGTEST_LTO=off \
-  cargo test --locked --profile pkgtest %{cargo_pkgs}
+cargo test --locked --release %{cargo_pkgs}
 python3 -I packaging/session/test_provision.py
 python3 -I packaging/session/test_wiring.py
 python3 -I packaging/session/test_session.py
