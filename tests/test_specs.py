@@ -1647,6 +1647,11 @@ class SpecTests(unittest.TestCase):
         self.assertIn('%{_bindir}/userpages\n', files)
         self.assertIn('%{_docdir}/aurora-userpages/\n', files)
 
+    def test_kernel_core_requires_its_matching_modules(self):
+        spec = (ROOT / 'packages' / 'kernel-aurora' / 'kernel-aurora.spec').read_text()
+        core = spec.split('%package core', 1)[1].split('%description core', 1)[0]
+        self.assertIn('Requires: kernel-aurora-modules-extra = %{version}-%{release}', core.splitlines())
+
     def test_kernel_modules_require_the_usb_wifi_firmware(self):
         # dnf never adds these for a Recommends: linux-firmware has one already.
         spec = (ROOT / 'packages' / 'kernel-aurora' / 'kernel-aurora.spec').read_text()

@@ -49,6 +49,8 @@ for every distribution.
 %package core
 Summary: Aurora kernel image and device trees
 Requires: coreutils kmod dracut grubby
+# Core runs kernel-install even if dnf skips the metapackage.
+Requires: kernel-aurora-modules-extra = %{version}-%{release}
 # A kernel-only upgrade must also restore the legacy speaker graphs.
 Requires: aurora-audio >= 4.1-12
 Requires: (aurora-platform-core >= 44-23 if aurora-platform-core)
