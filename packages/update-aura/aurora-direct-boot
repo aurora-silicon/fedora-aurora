@@ -18,6 +18,7 @@ import glob
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -129,12 +130,30 @@ def esp_uuid():
     return uuid
 
 
+def rank(tree):
+    """How well a device tree fits the firmware of this Mac's stub, by the rules of Stage 2
+    (payload_profile_rank_fw() and firmware_os_components() in aura)."""
+    if b'apple,t8112-mtp\0' in tree and b'apple,rtkit-keep-running\0' in tree:
+        major = re.match(r'\d+', text(f'{CHOSEN}/aurora,os-fw-version'))
+        return 2 if major and int(major[0]) >= 27 else 0
+    if b'apple,j613-25g83-profile\0' in tree:
+        # 26.6.2, and 26.7 with the same coprocessor firmware
+        iboot = text(f'{CHOSEN}/aurora,iboot2-version') + '.'
+        return 2 if iboot.startswith('mBoot-18000.161.10.') else 0
+    return 1
+
+
 def board_dtb(version):
+    """This Mac's device tree. Some have another one for one firmware, <soc>-<board>-<firmware>.dtb."""
     board = text(P('proc/device-tree/compatible')).split('\0')[0].partition(',')[2]
-    found = glob.glob(P('usr/lib/modules', glob.escape(version), 'dtb/apple', f'*-{glob.escape(board)}.dtb'))
-    if not board or len(found) != 1:
+    path = P('usr/lib/modules', glob.escape(version), 'dtb/apple', f'*-{glob.escape(board)}')
+    trees = [read(name) for name in sorted(glob.glob(f'{path}.dtb') + glob.glob(f'{path}-*.dtb'))] if board else []
+    if len(trees) > 1 and not text(f'{CHOSEN}/aurora,os-fw-version'):
+        raise Refused(f'{board} has a device tree for one firmware, and Stage 2 did not name that of this Mac')
+    best = max(trees[::-1], key=rank, default=b'')  # of equal ones the last, as Stage 2 gets them sorted by name
+    if not best or not rank(best):
         raise Refused(f'kernel {version} has no device tree for {board or "this Mac"}')
-    return found[0]
+    return best
 
 
 def entry():
@@ -162,23 +181,23 @@ def image(options):
     if b'##aura_ver##' not in aura:
         raise Refused('the Stage 2 for direct starts is not an aura image')
     config = os.environ.get('CONFIG') or P('etc/aura.conf')
-    owner = read(config).decode() if os.path.isfile(config) else ''
-    if any(line.startswith(('boot=', 'chainload=', 'chosen.bootargs=')) for line in owner.splitlines()):
-        raise Refused(f'{config} chooses what to start')
-    if owner and not owner.endswith('\n'):
-        owner += '\n'
+    owner = read(config).splitlines() if os.path.isfile(config) else []
+    # The lines update-aura takes, too. Others, like a comment, would hide "boot=" from Stage 2
+    owner = [line + b'\n' for line in owner if re.match(rb'(chosen\.[^=]+|display|mitigations)=', line)]
+    if any(line.startswith(b'chosen.bootargs=') for line in owner):
+        raise Refused(f'{config} sets the kernel options')
     lines = (f'boot={esp_uuid()};{DIR}/Image;{DIR}/board.dtb;{DIR}/initrd.img\n'
              f'chosen.bootargs={options}\n')
     if any(len(line.partition('=')[2]) > VALUE_MAX for line in lines.splitlines()) or not lines.isascii():
         raise Refused('the kernel options are too long')
-    return aura + (owner + lines).encode()
+    return aura + b''.join(owner) + lines.encode()
 
 
 def stage():
     """Bring the ESP up to date. The marker is gone while a file changes."""
     kernel, initrd, version, options = entry()
     data = {f'{DIR}/Image': read(kernel), f'{DIR}/initrd.img': read(initrd),
-            f'{DIR}/board.dtb': read(board_dtb(version)), IMAGE: image(options)}
+            f'{DIR}/board.dtb': board_dtb(version), IMAGE: image(options)}
     dtb = data[f'{DIR}/board.dtb']
     if (data[f'{DIR}/Image'][56:60] != b'ARMd' or dtb[:4] != b'\xd0\x0d\xfe\xed'
             or int.from_bytes(dtb[4:8], 'big') != len(dtb)):
@@ -208,8 +227,8 @@ def stage():
 
 
 def allow():
-    if marker().startswith('armed\n') and marker() != ARMED:
-        return 'a trial of something else is set up: left alone'
+    if marker() not in ('', ARMED, SPENT):
+        return 'a trial of something else is set up or not finished: left alone'
     env = grubenv()
     if env.get('next_entry') or env.get('menu_show_once_timeout') or os.path.exists(f'{RUN}/menu'):
         raise Refused('GRUB was asked for')
@@ -222,6 +241,8 @@ def allow():
         raise Refused('this Mac starts signed files only')
     if os.path.exists(DUE):
         raise Refused('a boot loader update needs a start through GRUB')
+    if any(os.path.lexists(P(link)) for link in ('system-update', 'etc/system-update')):
+        raise Refused('the next start installs updates')  # and never gets as far as "start"
     new = stage()
     # Only seen if the direct start does not get as far as the next clean shutdown
     setenv('menu_show_once=1')
@@ -239,7 +260,9 @@ def start():
             failed = state().get('failed', 0) + 1
             save(failed=failed)
             print(f'the last direct start did not reach Linux ({failed} in a row)')
-        if os.path.exists(DUE) and subprocess.run(['update-aura']).returncode == 0:
+        # AURA and CONFIG are those of direct starts, not of the Stage 2 that update-aura installs
+        env = {k: v for k, v in os.environ.items() if k not in ('AURA', 'CONFIG')}
+        if os.path.exists(DUE) and subprocess.run(['update-aura'], env=env).returncode == 0:
             os.unlink(DUE)
     disarm()
     open(f'{RUN}/started', 'w').close()

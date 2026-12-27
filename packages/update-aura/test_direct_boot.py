@@ -28,7 +28,7 @@ open(path, "w").writelines(f"{k}={v}\\n" for k, v in env.items())
     'blockdev': '',
     'systemctl': 'import os; print(os.environ["SYSTEM_STATE"])',
     'update-aura': '''import os, sys
-open(os.environ["UPDATES"], "a").write("run\\n"); sys.exit(int(os.environ.get("UPDATE_RESULT", 0)))''',
+open(os.environ["UPDATES"], "a").write(os.environ.get("AURA", "") + os.environ.get("CONFIG", "") + "run\\n"); sys.exit(int(os.environ.get("UPDATE_RESULT", 0)))''',
 }
 
 
@@ -63,10 +63,13 @@ class DirectBootTests(unittest.TestCase):
         path.write_bytes(content if isinstance(content, bytes) else content.encode())
         return path
 
+    def tree(self, kernel, name, content):
+        content = kernel.encode() * 30 + content
+        self.put(f'usr/lib/modules/{kernel}/dtb/apple/{name}.dtb',
+                 b'\xd0\x0d\xfe\xed' + (8 + len(content)).to_bytes(4, 'big') + content)
+
     def kernel(self, name, options='root=UUID=1 ro $tuned_params'):
-        tree = name.encode() * 30
-        self.put(f'usr/lib/modules/{name}/dtb/apple/t8152-j873g.dtb',
-                 b'\xd0\x0d\xfe\xed' + (8 + len(tree)).to_bytes(4, 'big') + tree)
+        self.tree(name, 't8152-j873g', b'')
         self.put(f'usr/lib/modules/{name}/dtb/apple/t6050-j873s.dtb', 'another Mac')
         self.put(f'boot/vmlinuz-{name}', bytes(56) + b'ARMd' + name.encode() * 50)
         self.put(f'boot/initramfs-{name}.img', b'\x28\xb5\x2f\xfd' + name.encode() * 70)
@@ -249,7 +252,34 @@ class DirectBootTests(unittest.TestCase):
         self.do('menu')
         self.assertEqual(self.marker.read_text(), 'armed\nm1n1/boot-ctxr.bin.next\n')
 
+    def test_a_trial_that_is_not_committed_yet_is_left_alone(self):
+        self.boot()
+        self.login()
+        self.marker.write_text('spent\nm1n1/boot-ctxr.bin.next\n')
+        self.assertIn('left alone', self.do('shutdown'))
+        self.assertEqual(self.marker.read_text(), 'spent\nm1n1/boot-ctxr.bin.next\n')
+        self.assert_grub(menu=False)
+
+    def test_an_offline_update_starts_through_grub(self):
+        for link in ('system-update', 'etc/system-update'):
+            with self.subTest(link):
+                self.setUp()
+                self.good_start()
+                self.assertTrue(self.boot())
+                self.login()
+                self.put(link, '').unlink()
+                (self.root / link).symlink_to('/var/cache/gone')
+                self.assertIn('installs updates', self.do('shutdown'))
+                self.assertFalse(self.stages())  # the update: neither "start" nor "shutdown" runs in it
+                (self.root / link).unlink()
+                self.assertFalse(self.boot())
+                self.assertEqual(self.said, '')  # not taken for a direct start that failed
+                self.login()
+                self.assertIn('direct start next', self.do('shutdown'))
+
     def test_a_waiting_update_gets_a_start_through_grub(self):
+        self.env['AURA'] = str(self.put('var/lib/aura.bin', AURA))
+        self.env['CONFIG'] = str(self.put('var/lib/aura.conf', ''))
         self.good_start()
         self.assertTrue(self.boot())
         self.login()
@@ -264,7 +294,7 @@ class DirectBootTests(unittest.TestCase):
         self.env['UPDATE_RESULT'] = '0'
         self.assert_grub(menu=False)
         self.assertFalse(self.due.exists())
-        self.assertEqual(self.updates.read_text(), 'run\nrun\n')
+        self.assertEqual(self.updates.read_text(), 'run\nrun\n')  # without the AURA of direct starts
         self.login()
         self.assertIn('direct start next', self.do('shutdown'))
         self.assertTrue(self.boot())
@@ -284,6 +314,44 @@ class DirectBootTests(unittest.TestCase):
         self.assertIn(b'\nchosen.aura,serial-console=1\nboot=',
                       (self.root / 'boot/efi/m1n1/boot-direct.bin').read_bytes().replace(AURA, b'\n'))
 
+    def test_stage_2_gets_no_line_that_hides_what_to_start(self):
+        self.put('etc/aura.conf', '# my settings\n\nmitigations=gofetch\n  display=1080p\nchainload=x;y\nnonsense\n'
+                                  'display=2160p\n')
+        self.good_start()
+        self.assertTrue((self.root / 'boot/efi/m1n1/boot-direct.bin').read_bytes().startswith(
+            AURA + b'mitigations=gofetch\ndisplay=2160p\nboot='))
+
+    def test_the_device_tree_for_the_firmware(self):
+        mtp, profile = b'apple,t8112-mtp\0', b'apple,j613-25g83-profile\0'
+        cases = (
+            ('j413', '27.2', 'mBoot-20457.41.3', 'fw27'), ('j413', '27.4 beta', 'mBoot-20457.80.49.0.1', 'fw27'),
+            ('j413', '26.6.2', 'mBoot-18000.161.10', 'plain'), ('j413', 'unknown', 'mBoot-30000.1.1', 'plain'),
+            ('j613', '26.6.2', 'mBoot-18000.161.10', '25g83'), ('j613', '26.7', 'mBoot-18000.161.10.701.1', '25g83'),
+            ('j613', '26.6', 'mBoot-18000.161.9', 'plain'), ('j613', 'unknown', 'mBoot-18000.161.100', 'plain'),
+            ('j613', '27.2', 'mBoot-20457.41.3', 'plain'), ('j413', None, None, None), ('j613', None, None, None),
+            ('j473', '27.2', 'mBoot-20457.41.3', 'plain'), ('j873g', None, None, 'one'),
+        )
+        for board, firmware, iboot, expected in cases:
+            with self.subTest(f'{board} {firmware}'):
+                self.setUp()
+                self.tree('one', 't8112-j413', mtp + b'plain')
+                self.tree('one', 't8112-j413-fw27', mtp + b'apple,rtkit-keep-running\0fw27')
+                self.tree('one', 't8112-j473', mtp + b'plain')
+                self.tree('one', 't8112-j473-fw27', mtp + b'fw27')  # Stage 2 sees no difference
+                self.tree('one', 't8122-j613', b'plain')
+                self.tree('one', 't8122-j613-25g83', profile + b'25g83')
+                self.put('proc/device-tree/compatible', f'apple,{board}\0')
+                if firmware is not None:
+                    self.put('proc/device-tree/chosen/aurora,os-fw-version', firmware + '\0')
+                    self.put('proc/device-tree/chosen/aurora,iboot2-version', iboot + '\0')
+                said = self.good_start()[1]
+                if expected is None:
+                    self.assertIn('did not name that of this Mac', said)
+                else:
+                    self.assertIn('direct start next', said)
+                    self.assertTrue((self.root / 'boot/efi/aurora/direct/board.dtb').read_bytes()
+                                    .endswith(expected.encode()))
+
     def test_another_stage_2_for_direct_starts(self):
         self.env['AURA'] = str(self.put('var/lib/aura.bin', b'mine ##aura_ver##1.0.0b24\0'))
         self.good_start()
@@ -301,7 +369,7 @@ class DirectBootTests(unittest.TestCase):
             'too long': lambda: (self.kernel('long', 'x' * 1100), self.setenv(saved_entry='long')),
             'more than one initramfs': lambda: self.setenv(tuned_initrd='/more.img'),
             'not the partition': lambda: self.put('proc/device-tree/chosen/aurora,efi-system-partition', 'other'),
-            'chooses what to start': lambda: self.put('etc/aura.conf', 'chainload=x;y\n'),
+            'sets the kernel options': lambda: self.put('etc/aura.conf', 'chosen.bootargs=quiet\n'),
             'signed files only': policy,
         }
         for reason, damage in cases.items():

@@ -22,6 +22,8 @@ service does that at a clean shutdown, with the kernel and options of GRUB's def
 | hang, power cut, or a shutdown before it was good | GRUB |
 | a kernel or an entry was chosen with `grub2-reboot`, or the menu was asked for | GRUB |
 | a Stage 2 update is waiting | GRUB, and the update is installed there as usual |
+| an offline update ("Restart and update") is due | GRUB |
+| a Stage 2 trial is set up or not committed yet | that trial, or GRUB |
 | two direct starts in a row with the same files did not reach Linux | GRUB, until the files change or `aurora-direct-boot retry` |
 | a stage takes signed files only (`SECBOOT=enforce`) | GRUB: files on the ESP carry no signature |
 
@@ -30,6 +32,9 @@ service does that at a clean shutdown, with the kernel and options of GRUB's def
 ## Files
 
 The ESP needs about 85 MB for `aurora/direct/` and `m1n1/boot-direct.bin`. The configured Stage 2 is
-never changed. `/etc/sysconfig/aurora-direct-boot` can name another Stage 2 for direct starts: one
-built with `NO_DISPLAY=1` starts sooner on a Mac without a built-in display, since Linux lights the
-displays itself.
+never changed. Direct starts use the same lines of `/etc/aura.conf` as it does, and the device tree it
+would take for this Mac and its firmware.
+
+`/etc/sysconfig/aurora-direct-boot` can name another Stage 2 for direct starts: one built with
+`NO_DISPLAY=1` starts sooner on a Mac without a built-in display, since Linux lights the displays
+itself.
