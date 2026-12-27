@@ -1,8 +1,8 @@
-%global commit b2ecb5e5419503918cff21f38a618c26e1d38120
+%global commit 5af8f70a7f3d299cbff0137ac5c3ca9becb21d03
 %global selinuxtype targeted
 Name: aurora-firstboot
 Version: 0.1.13
-Release: 27%{?dist}
+Release: 28%{?dist}
 Summary: Aurora per-install root encryption and Linux account setup
 License: MIT
 URL: https://github.com/aurora-silicon/aurora-platform
@@ -267,6 +267,10 @@ fi
 %{_datadir}/doc/aurora-attestation/
 
 %changelog
+* Sun Dec 27 2026 Ryan Murray <ryan@aurorasilicon.org> - 0.1.13-28
+- Recognize the repair request when cryptsetup uses translated messages
+  during first-boot encryption (aurora-platform#226).
+
 * Sun Dec 27 2026 Ryan Murray <ryan@aurorasilicon.org> - 0.1.13-27
 - Resume first boot after a power cut at the end of disk encryption.
 - Handle long SEP capability and token listings (aurora-platform#160, #161).
