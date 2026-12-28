@@ -1,6 +1,6 @@
 Name:    kwin
 Version: 6.8.4
-Release: 3%{?dist}.aurora8
+Release: 3%{?dist}.aurora9
 Summary: KDE Window manager
 
 License: BSD-2-Clause AND BSD-3-Clause AND CC0-1.0 AND GPL-2.0-only AND GPL-2.0-or-later AND GPL-3.0-only AND GPL-3.0-or-later AND LGPL-2.0-only AND LGPL-2.0-or-later AND LGPL-2.1-only AND LGPL-2.1-or-later AND LGPL-3.0-only AND (GPL-2.0-only OR GPL-3.0-only) AND (LGPL-2.1-only OR LGPL-3.0-only) AND MIT
@@ -43,6 +43,8 @@ Patch8: 0008-perceived-brightness.patch
 Patch9: 0009-hdr-not-offered.patch
 # Fullscreen windows go straight to an sRGB or P3 panel with the EDID profile too
 Patch10: 0010-edid-standard-primaries.patch
+# KDE 528906: require a full-output primary plane during pending modesets
+Patch11: kwin-6.8-bdc9f5b22efa.patch
 
 
 # Base
@@ -323,6 +325,10 @@ sed -i \
 
 
 %changelog
+* Mon Dec 28 2026 David Tal <95068538+tuxpepe1893@users.noreply.github.com> - 6.8.4-3.aurora9
+- Backport KDE bdc9f5b22efa (KDE bug 528906) to require an enabled,
+  full-output primary plane during pending DRM modesets.
+
 * Thu Dec 24 2026 DjDeveloperr <43033058+DjDeveloperr@users.noreply.github.com> - 6.8.4-3.aurora8
 - Show fullscreen windows without compositing on sRGB panels that use the
   built-in (EDID) color profile
