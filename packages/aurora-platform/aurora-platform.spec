@@ -3,7 +3,7 @@
 
 Name: aurora-platform
 Version: 44
-Release: 102%{?dist}
+Release: 100%{?dist}
 Summary: Aurora Apple Silicon hardware stack
 License: MIT
 URL: https://github.com/aurora-silicon/fedora-aurora
@@ -326,8 +326,7 @@ install -Dm644 %{SOURCE137} %{buildroot}%{_prefix}/lib/systemd/user/app.slice.d/
 install -Dm644 %{SOURCE138} %{buildroot}%{_unitdir}/user.slice.d/50-aurora-session-protect.conf
 install -Dm644 %{SOURCE138} %{buildroot}%{_unitdir}/user-.slice.d/50-aurora-session-protect.conf
 install -Dm644 %{SOURCE139} %{buildroot}%{_unitdir}/user@.service.d/50-aurora-session-protect.conf
-# Apply the session limits after the runtime 99-uresourced.conf.
-install -Dm644 %{SOURCE140} %{buildroot}%{_prefix}/lib/systemd/user/session.slice.d/99-zz-aurora-session-protect.conf
+install -Dm644 %{SOURCE140} %{buildroot}%{_prefix}/lib/systemd/user/session.slice.d/50-aurora-session-protect.conf
 install -Dm644 %{SOURCE160} %{buildroot}%{_tmpfilesdir}/99-aurora-mthp-2m.conf
 install -Dm644 %{SOURCE121} %{buildroot}%{_prefix}/lib/kdump/dracut.conf.d/99-zz-aurora.conf
 install -Dm644 %{SOURCE122} %{buildroot}%{_unitdir}/kdump.service.d/50-aurora-kdump.conf
@@ -444,7 +443,7 @@ fi
 %{_unitdir}/user.slice.d/50-aurora-session-protect.conf
 %{_unitdir}/user-.slice.d/50-aurora-session-protect.conf
 %{_unitdir}/user@.service.d/50-aurora-session-protect.conf
-%{_prefix}/lib/systemd/user/session.slice.d/99-zz-aurora-session-protect.conf
+%{_prefix}/lib/systemd/user/session.slice.d/50-aurora-session-protect.conf
 %{_tmpfilesdir}/99-aurora-mthp-2m.conf
 %{_prefix}/lib/dracut/modules.d/91aurora-usb4/
 %{_prefix}/lib/dracut/modules.d/91aurora-early-kms/
@@ -502,16 +501,9 @@ fi
 %{_unitdir}/user@.service.d/60-aurora-gdm-monitors-sync.conf
 
 %changelog
-* Fri Dec 25 2026 Dj <43033058+DjDeveloperr@users.noreply.github.com> - 44-102
-- Apply the session.slice memory limits after 99-uresourced.conf at login.
-
-* Thu Dec 24 2026 BL3IP <230514768+BL3IP@users.noreply.github.com> - 44-101
-- aurora-platform-kdump: keep the crash kernel at 512 MiB. kdump-utils wrote
-  its own default over every boot entry when it was installed or updated, and
-  into the entry of each new kernel, so Macs below 64 GB got 320 MiB, which
-  saved nothing on the M1 Pro. aurora-kdump-setup now sets
-  auto_reset_crashkernel no in /etc/kdump.conf when it adds crashkernel=512M,
-  and sets it back to yes when the package is removed.
+* Wed Dec 23 2026 Ryan Murray <ryan@aurorasilicon.org> - 44-100
+- Keep the driver of Intel eGPUs (xe), which Linux 7.4 builds, out of the
+  image's initrd, like those for AMD and NVIDIA.
 
 * Wed Dec 23 2026 Ryan Murray <ryan@aurorasilicon.org> - 44-99
 - aurora-wifi-regdom: don't set the Wi-Fi country while Wi-Fi is connected or
