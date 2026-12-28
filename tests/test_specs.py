@@ -466,6 +466,31 @@ class SpecTests(unittest.TestCase):
             self.assertIn('%{buildroot}' + path, install)
             self.assertIn(path + '\n', core_files)
 
+    def test_portal_restarts_with_pipewire(self):
+        d = ROOT / 'packages' / 'aurora-platform'
+        unit = configparser.ConfigParser(strict=False)
+        unit.optionxform = str
+        unit.read_string((d / '50-aurora-portal-pipewire.conf').read_text())
+        self.assertEqual(dict(unit['Unit']), {
+            'PartOf': 'pipewire.service',
+            'After': 'pipewire.service',
+        })
+        text = (d / 'aurora-platform.spec').read_text()
+        sources = dict(re.findall(r'(?m)^Source(\d+): (\S+)$', text))
+        source_num = next(num for num, name in sources.items() if name == '50-aurora-portal-pipewire.conf')
+        install = text.split('%install', 1)[1].split('%posttrans core', 1)[0]
+        core_files = text.split('%files core', 1)[1].split('%files selinux', 1)[0]
+        for service in (
+            'xdg-desktop-portal.service',
+            'plasma-xdg-desktop-portal-kde.service',
+            'xdg-desktop-portal-gnome.service',
+        ):
+            dropin_dir = f'%{{_prefix}}/lib/systemd/user/{service}.d'
+            path = f'{dropin_dir}/50-aurora-portal-pipewire.conf'
+            self.assertIn(f'install -Dm644 %{{SOURCE{source_num}}} %{{buildroot}}{path}\n', install)
+            self.assertIn(f'%dir {dropin_dir}\n', core_files)
+            self.assertIn(f'{path}\n', core_files)
+
     def test_mthp_2m_tmpfiles_dropin(self):
         # 16 KiB Apple Silicon kernels: demote 32 MiB PMD THP to madvise,
         # enable 2 MiB contpte mTHP unconditionally, and cap khugepaged

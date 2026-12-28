@@ -3,7 +3,7 @@
 
 Name: aurora-platform
 Version: 44
-Release: 100%{?dist}
+Release: 101%{?dist}
 Summary: Aurora Apple Silicon hardware stack
 License: MIT
 URL: https://github.com/aurora-silicon/fedora-aurora
@@ -90,6 +90,7 @@ Source166: 90-aurora-egpu-initrd.conf
 Source167: 04-iscsi
 Source168: aurora-install-keys
 Source169: aurora-install-keys.service
+Source170: 50-aurora-portal-pipewire.conf
 
 %description
 Aurora Apple Silicon hardware stack.
@@ -327,6 +328,9 @@ install -Dm644 %{SOURCE138} %{buildroot}%{_unitdir}/user.slice.d/50-aurora-sessi
 install -Dm644 %{SOURCE138} %{buildroot}%{_unitdir}/user-.slice.d/50-aurora-session-protect.conf
 install -Dm644 %{SOURCE139} %{buildroot}%{_unitdir}/user@.service.d/50-aurora-session-protect.conf
 install -Dm644 %{SOURCE140} %{buildroot}%{_prefix}/lib/systemd/user/session.slice.d/50-aurora-session-protect.conf
+install -Dm644 %{SOURCE170} %{buildroot}%{_prefix}/lib/systemd/user/xdg-desktop-portal.service.d/50-aurora-portal-pipewire.conf
+install -Dm644 %{SOURCE170} %{buildroot}%{_prefix}/lib/systemd/user/plasma-xdg-desktop-portal-kde.service.d/50-aurora-portal-pipewire.conf
+install -Dm644 %{SOURCE170} %{buildroot}%{_prefix}/lib/systemd/user/xdg-desktop-portal-gnome.service.d/50-aurora-portal-pipewire.conf
 install -Dm644 %{SOURCE160} %{buildroot}%{_tmpfilesdir}/99-aurora-mthp-2m.conf
 install -Dm644 %{SOURCE121} %{buildroot}%{_prefix}/lib/kdump/dracut.conf.d/99-zz-aurora.conf
 install -Dm644 %{SOURCE122} %{buildroot}%{_unitdir}/kdump.service.d/50-aurora-kdump.conf
@@ -444,6 +448,12 @@ fi
 %{_unitdir}/user-.slice.d/50-aurora-session-protect.conf
 %{_unitdir}/user@.service.d/50-aurora-session-protect.conf
 %{_prefix}/lib/systemd/user/session.slice.d/50-aurora-session-protect.conf
+%dir %{_prefix}/lib/systemd/user/xdg-desktop-portal.service.d
+%{_prefix}/lib/systemd/user/xdg-desktop-portal.service.d/50-aurora-portal-pipewire.conf
+%dir %{_prefix}/lib/systemd/user/plasma-xdg-desktop-portal-kde.service.d
+%{_prefix}/lib/systemd/user/plasma-xdg-desktop-portal-kde.service.d/50-aurora-portal-pipewire.conf
+%dir %{_prefix}/lib/systemd/user/xdg-desktop-portal-gnome.service.d
+%{_prefix}/lib/systemd/user/xdg-desktop-portal-gnome.service.d/50-aurora-portal-pipewire.conf
 %{_tmpfilesdir}/99-aurora-mthp-2m.conf
 %{_prefix}/lib/dracut/modules.d/91aurora-usb4/
 %{_prefix}/lib/dracut/modules.d/91aurora-early-kms/
@@ -501,6 +511,12 @@ fi
 %{_unitdir}/user@.service.d/60-aurora-gdm-monitors-sync.conf
 
 %changelog
+* Sun Dec 27 2026 isaac <isaac.duarte@live.com> - 44-101
+- Restart xdg-desktop-portal, plasma-xdg-desktop-portal-kde, and
+  xdg-desktop-portal-gnome when pipewire.service restarts (PartOf/After) so
+  Wayland screen sharing and portal camera streams do not stay stuck on a
+  dead PipeWire connection.
+
 * Wed Dec 23 2026 Ryan Murray <ryan@aurorasilicon.org> - 44-100
 - Keep the driver of Intel eGPUs (xe), which Linux 7.4 builds, out of the
   image's initrd, like those for AMD and NVIDIA.
