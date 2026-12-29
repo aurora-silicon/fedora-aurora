@@ -2203,6 +2203,26 @@ soc@200000000 {{ {first_soc} }}; soc@2308000000 {{}}; soc {{ {plain_soc} }}; }};
         self.assertTrue(any(p.read_bytes() == before for p in saved))
         self.assertEqual(self.marker.read_bytes(), b'armed\nm1n1/boot.bin.next\n')
 
+    def test_debugfs_off_holds_the_trial_its_commit_could_not_check(self):
+        self.trial_setup()
+        self.put('/proc/filesystems', b'nodev\tsysfs\n\text4\n')
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.apply()
+        self.assertIn('debugfs is off', err.getvalue())
+        self.assertFalse(self.marker.exists())
+        self.assertFalse(self.candidate.exists())
+        self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
+        # The refused candidate was never attempted, so it is armed once debugfs is back.
+        self.put('/proc/filesystems', b'nodev\tsysfs\nnodev\tdebugfs\n\text4\n')
+        self.apply()
+        self.assertEqual(self.marker.read_bytes(), b'armed\nm1n1/boot.bin.next\n')
+        # One that waits is withdrawn when debugfs goes away before the restart.
+        self.put('/proc/filesystems', b'nodev\tsysfs\n\text4\n')
+        with contextlib.redirect_stderr(err):
+            self.apply()
+        self.assertFalse(self.marker.exists())
+
     def test_missing_debugfs_or_unbound_dcp_refuses_commit(self):
         self.trial_setup()
         self.apply()
@@ -4386,6 +4406,18 @@ class TrialRetryTests(unittest.TestCase):
         self.kernel('7.4', 3)
         self.commit()
         self.assertEqual(self.marker.read_bytes(), b'spent\nm1n1/boot.bin.next\n')
+
+    def test_retry_refuses_while_debugfs_is_off(self):
+        self.trial_setup()
+        self.apply()
+        self.marker.write_bytes(b'spent\nm1n1/boot.bin.next\n')
+        self.put('/proc/filesystems', b'nodev\tsysfs\n\text4\n')
+        with self.assertRaisesRegex(bootchain.Refused, 'debugfs is off'):
+            self.retry()
+        self.assertEqual(self.marker.read_bytes(), b'spent\nm1n1/boot.bin.next\n')
+        self.put('/proc/filesystems', b'nodev\tsysfs\nnodev\tdebugfs\n\text4\n')
+        self.retry()
+        self.assertEqual(self.marker.read_bytes(), b'armed\nm1n1/boot.bin.next\n')
 
     def test_retry_refuses_when_no_spent_trial_or_armed_or_running_or_foreign(self):
         self.trial_setup()
