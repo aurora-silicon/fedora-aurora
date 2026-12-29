@@ -339,9 +339,10 @@ sed -i \
 
 
 %changelog
-* Mon Dec 28 2026 David Tal <95068538+tuxpepe1893@users.noreply.github.com> - 6.8.4-3.aurora11
-- Backport KDE bdc9f5b22efa (KDE bug 528906) to require an enabled,
-  full-output primary plane during pending DRM modesets.
+* Tue Dec 29 2026 David Tal <95068538+tuxpepe1893@users.noreply.github.com> - 6.8.4-3.aurora11
+- Backport KDE bdc9f5b22efa (KDE bug 528906) to require an enabled primary
+  plane covering the full output during pending DRM modesets, using
+  contains(fullMode) so mirrored-display 1 px overhang is not rejected.
 
 * Sun Dec 27 2026 Ryan Murray <ryan@aurorasilicon.org> - 6.8.4-3.aurora10
 - Keep the pointer moving while the Alt-Tab switcher opens
