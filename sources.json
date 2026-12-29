@@ -482,11 +482,11 @@
   },
   "aurora-thermal-guard": {
     "repository": "https://github.com/tuxpepe1893/aurora-thermal-guard",
-    "commit": "f7f3538ee80a2fbb256c52dc9e5777d10cb27498",
-    "version": "0.2.1",
-    "source_url": "https://codeload.github.com/tuxpepe1893/aurora-thermal-guard/tar.gz/f7f3538ee80a2fbb256c52dc9e5777d10cb27498",
-    "archive_root": "aurora-thermal-guard-f7f3538ee80a2fbb256c52dc9e5777d10cb27498",
-    "sha256": "0ba0f4ac2066c27c6bfc7ff4bcc10000f782e67287444cf7e3807c42d15b75b5"
+    "commit": "dd6f0f316be9d83e41ae294b28456d4df4f35a06",
+    "version": "0.2.2",
+    "source_url": "https://codeload.github.com/tuxpepe1893/aurora-thermal-guard/tar.gz/dd6f0f316be9d83e41ae294b28456d4df4f35a06",
+    "archive_root": "aurora-thermal-guard-dd6f0f316be9d83e41ae294b28456d4df4f35a06",
+    "sha256": "3d009a1c0606e2e48d1bee8e9496ddad76493bb299c082d26ccaa1e50fa00599"
   },
   "aurora-xart": {
     "repository": "https://github.com/aurora-silicon/aurora-xart",

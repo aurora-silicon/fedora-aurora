@@ -29,8 +29,12 @@ user defaults, run `systemctl --user mask --now aurora-flatpak-gl-user.service`.
 ## Thermal management on fanless laptops
 
 New KDE, GNOME and minimal images enable [aurora-thermal-guard](https://github.com/tuxpepe1893/aurora-thermal-guard).
-In auto mode it looks for an Apple silicon Mac with no fan sensors and either
-a MacBook Air model name or a system battery. It exits on other machines.
+In auto mode it matches `/proc/device-tree/compatible` against an explicit
+allowlist of fanless Apple silicon laptops (`apple,j313`, `apple,j413`,
+`apple,j415`, `apple,j613`, `apple,j615`, `apple,j700`, `apple,j713`,
+`apple,j715`, `apple,j813`, `apple,j815`) and still refuses to run if any
+`fan*_input` sensor is present. Fan-cooled Macs stay inactive even if
+`macsmc-hwmon` has not finished probing at service startup.
 
 The guard limits CPU frequency as the die, battery or board heats up and
 releases the limits in stages after cooldown. With `powerprofilesctl` it
