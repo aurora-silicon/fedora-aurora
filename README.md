@@ -36,10 +36,13 @@ allowlist of fanless Apple silicon laptops (`apple,j313`, `apple,j413`,
 `fan*_input` sensor is present. Fan-cooled Macs stay inactive even if
 `macsmc-hwmon` has not finished probing at service startup.
 
-The guard limits CPU frequency as the die, battery or board heats up and
-releases the limits in stages after cooldown. With `powerprofilesctl` it
-also switches Performance to Balanced even when cool and requests Power
-Saver when hot. Sustained emergency conditions can trigger suspend.
+The guard limits CPU frequency as the die, battery or board heats up,
+persists applied limits across restarts so a killed daemon does not leave
+CPU frequencies stuck low, and releases the limits in stages after cooldown.
+The Performance power profile cannot be chosen on supported fanless Macs
+while the guard runs, even when cool (when `powerprofilesctl` is available,
+Performance is demoted to Balanced, and Power Saver is requested when hot).
+Sustained emergency conditions can trigger suspend.
 
 Run `aurora-thermal-guard --status` to see the current readings and limits.
 To opt out, run `sudo systemctl disable --now aurora-thermal-guard.service`.

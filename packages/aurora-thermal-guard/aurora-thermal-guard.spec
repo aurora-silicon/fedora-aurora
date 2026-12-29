@@ -1,15 +1,15 @@
-%global commit dd6f0f316be9d83e41ae294b28456d4df4f35a06
+%global commit 0ced9e6c57fd3e35439c2003a3611807809cf72e
 Name: aurora-thermal-guard
-Version: 0.2.2
+Version: 0.2.3
 Release: 1%{?dist}
 Summary: Thermal management for fanless Apple silicon laptops
 License: MIT
 URL: https://github.com/tuxpepe1893/aurora-thermal-guard
 Source0: https://github.com/tuxpepe1893/aurora-thermal-guard/archive/%{commit}/%{name}-%{commit}.tar.gz
 BuildArch: noarch
-BuildRequires: make python3-devel python3-pytest systemd-rpm-macros
+BuildRequires: make python3 python3-rpm-macros python3-pytest systemd-rpm-macros
 Requires: python3
-%{?systemd_requires}
+%{?systemd_ordering}
 Suggests: libnotify
 
 %description
@@ -51,6 +51,13 @@ silicon Device Tree compatibles with zero detected fan sensors.
 %{_presetdir}/80-%{name}.preset
 
 %changelog
+* Tue Dec 29 2026 David Tal <95068538+tuxpepe1893@users.noreply.github.com> - 0.2.3-1
+- Update to aurora-thermal-guard 0ced9e6c (0.2.3): persist applied CPU
+  limits under /run/aurora-thermal-guard/ with RuntimeDirectoryPreserve=restart
+  so limits recover after SIGKILL/OOM restarts, and isolate default test state.
+- Switch %%{?systemd_requires} to %%{?systemd_ordering} and replace
+  python3-devel with python3 + python3-rpm-macros.
+
 * Tue Dec 29 2026 David Tal <95068538+tuxpepe1893@users.noreply.github.com> - 0.2.2-1
 - Update to aurora-thermal-guard dd6f0f31 (explicit fanless Apple silicon
   Device Tree compatible allowlist and 80-aurora-thermal-guard.preset).
