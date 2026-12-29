@@ -26,6 +26,21 @@ it added. Upgrades leave running sessions alone. After an upgrade,
 start a fresh login session and restart apps. To opt out of the
 user defaults, run `systemctl --user mask --now aurora-flatpak-gl-user.service`.
 
+## Thermal management on fanless laptops
+
+New KDE, GNOME and minimal images enable [aurora-thermal-guard](https://github.com/tuxpepe1893/aurora-thermal-guard).
+In auto mode it looks for an Apple silicon Mac with no fan sensors and either
+a MacBook Air model name or a system battery. It exits on other machines.
+
+The guard limits CPU frequency as the die, battery or board heats up and
+releases the limits in stages after cooldown. With `powerprofilesctl` it
+also switches Performance to Balanced even when cool and requests Power
+Saver when hot. Sustained emergency conditions can trigger suspend.
+
+Run `aurora-thermal-guard --status` to see the current readings and limits.
+To opt out, run `sudo systemctl disable --now aurora-thermal-guard.service`.
+Existing installations keep their current setup on upgrade.
+
 ## Updates and distribution
 
 [Fedora 45 testing](docs/fedora45-testing.md) describes the release-specific build and publication path. `aurora-repos` selects `44/testing/aarch64` or `45/testing/aarch64` through `$releasever`. Testing is the only feed served today; a Stable feed, when there is one, starts with Fedora 45. [Upgrading from Fedora 44 to 45](docs/upgrade-fedora45.md) covers `dnf system-upgrade` for installed systems.

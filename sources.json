@@ -480,6 +480,14 @@
     "archive_root": "kbd-light-527fb60857adc461c24db355fc0f6934c88ff019",
     "sha256": "d574bf07f3bb51250c43ec41a41c85e2fea9dfaf584c59a01983d7ccb1f2c06e"
   },
+  "aurora-thermal-guard": {
+    "repository": "https://github.com/tuxpepe1893/aurora-thermal-guard",
+    "commit": "f7f3538ee80a2fbb256c52dc9e5777d10cb27498",
+    "version": "0.2.1",
+    "source_url": "https://codeload.github.com/tuxpepe1893/aurora-thermal-guard/tar.gz/f7f3538ee80a2fbb256c52dc9e5777d10cb27498",
+    "archive_root": "aurora-thermal-guard-f7f3538ee80a2fbb256c52dc9e5777d10cb27498",
+    "sha256": "0ba0f4ac2066c27c6bfc7ff4bcc10000f782e67287444cf7e3807c42d15b75b5"
+  },
   "aurora-xart": {
     "repository": "https://github.com/aurora-silicon/aurora-xart",
     "commit": "62075a898a1cbf44a6de28a6c561a82421c84870",
