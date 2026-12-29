@@ -3,7 +3,7 @@
 
 Name: aurora-platform
 Version: 44
-Release: 100%{?dist}
+Release: 102%{?dist}
 Summary: Aurora Apple Silicon hardware stack
 License: MIT
 URL: https://github.com/aurora-silicon/fedora-aurora
@@ -90,6 +90,12 @@ Source166: 90-aurora-egpu-initrd.conf
 Source167: 04-iscsi
 Source168: aurora-install-keys
 Source169: aurora-install-keys.service
+Source170: mthp-8gb.conf
+Source171: journald-8gb.conf
+Source172: aurora-mem-8gb.service
+Source173: aurora-mem-8gb.conf
+Source174: 50-aurora-mem-8gb
+Source175: aurora-indexer-8gb.conf
 
 %description
 Aurora Apple Silicon hardware stack.
@@ -328,6 +334,19 @@ install -Dm644 %{SOURCE138} %{buildroot}%{_unitdir}/user-.slice.d/50-aurora-sess
 install -Dm644 %{SOURCE139} %{buildroot}%{_unitdir}/user@.service.d/50-aurora-session-protect.conf
 install -Dm644 %{SOURCE140} %{buildroot}%{_prefix}/lib/systemd/user/session.slice.d/50-aurora-session-protect.conf
 install -Dm644 %{SOURCE160} %{buildroot}%{_tmpfilesdir}/99-aurora-mthp-2m.conf
+# Macs with <= 9 GiB RAM (aurora-platform#230): switch 2 MiB mTHP to madvise
+# with khugepaged/max_ptes_none=0, trim glibc malloc arenas/THP, cap volatile
+# journald tmpfs at 32 MiB, and gate background content indexers to > 9 GiB.
+install -Dm644 %{SOURCE170} %{buildroot}%{_prefix}/lib/aurora/mthp-8gb.conf
+install -Dm644 %{SOURCE171} %{buildroot}%{_prefix}/lib/aurora/journald-8gb.conf
+install -Dm644 %{SOURCE172} %{buildroot}%{_unitdir}/aurora-mem-8gb.service
+install -Dm644 %{SOURCE173} %{buildroot}%{_unitdir}/systemd-tmpfiles-setup.service.d/50-aurora-mem-8gb.conf
+install -Dm644 %{SOURCE173} %{buildroot}%{_unitdir}/systemd-journald.service.d/50-aurora-mem-8gb.conf
+install -Dm755 %{SOURCE174} %{buildroot}%{_prefix}/lib/systemd/system-environment-generators/50-aurora-mem-8gb
+install -Dm755 %{SOURCE174} %{buildroot}%{_prefix}/lib/systemd/user-environment-generators/50-aurora-mem-8gb
+for unit in kde-baloo.service localsearch-3.service tracker-miner-fs-3.service; do
+  install -Dm644 %{SOURCE175} %{buildroot}%{_prefix}/lib/systemd/user/${unit}.d/50-aurora-mem-8gb.conf
+done
 install -Dm644 %{SOURCE121} %{buildroot}%{_prefix}/lib/kdump/dracut.conf.d/99-zz-aurora.conf
 install -Dm644 %{SOURCE122} %{buildroot}%{_unitdir}/kdump.service.d/50-aurora-kdump.conf
 install -Dm755 %{SOURCE123} %{buildroot}%{_libexecdir}/aurora/aurora-kdump-setup
@@ -445,6 +464,22 @@ fi
 %{_unitdir}/user@.service.d/50-aurora-session-protect.conf
 %{_prefix}/lib/systemd/user/session.slice.d/50-aurora-session-protect.conf
 %{_tmpfilesdir}/99-aurora-mthp-2m.conf
+%dir %{_prefix}/lib/aurora
+%{_prefix}/lib/aurora/mthp-8gb.conf
+%{_prefix}/lib/aurora/journald-8gb.conf
+%{_unitdir}/aurora-mem-8gb.service
+%dir %{_unitdir}/systemd-tmpfiles-setup.service.d
+%{_unitdir}/systemd-tmpfiles-setup.service.d/50-aurora-mem-8gb.conf
+%dir %{_unitdir}/systemd-journald.service.d
+%{_unitdir}/systemd-journald.service.d/50-aurora-mem-8gb.conf
+%{_prefix}/lib/systemd/system-environment-generators/50-aurora-mem-8gb
+%{_prefix}/lib/systemd/user-environment-generators/50-aurora-mem-8gb
+%dir %{_prefix}/lib/systemd/user/kde-baloo.service.d
+%{_prefix}/lib/systemd/user/kde-baloo.service.d/50-aurora-mem-8gb.conf
+%dir %{_prefix}/lib/systemd/user/localsearch-3.service.d
+%{_prefix}/lib/systemd/user/localsearch-3.service.d/50-aurora-mem-8gb.conf
+%dir %{_prefix}/lib/systemd/user/tracker-miner-fs-3.service.d
+%{_prefix}/lib/systemd/user/tracker-miner-fs-3.service.d/50-aurora-mem-8gb.conf
 %{_prefix}/lib/dracut/modules.d/91aurora-usb4/
 %{_prefix}/lib/dracut/modules.d/91aurora-early-kms/
 %{_prefix}/lib/dracut/dracut.conf.d/90-aurora-ane.conf
@@ -501,6 +536,17 @@ fi
 %{_unitdir}/user@.service.d/60-aurora-gdm-monitors-sync.conf
 
 %changelog
+* Mon Dec 28 2026 DjDeveloperr <hey@djdev.me> - 44-102
+- aurora-platform-core: drop MALLOC_TRIM_THRESHOLD_=65536 and
+  glibc.malloc.trim_threshold=65536 from 50-aurora-mem-8gb so glibc keeps
+  its dynamic mmap threshold (matching aurora-platform#230).
+
+* Sun Dec 27 2026 DjDeveloperr <hey@djdev.me> - 44-101
+- aurora-platform-core: add low-RAM (<= 9 GiB) memory diet defaults from
+  aurora-platform#230 (2 MiB mTHP madvise + khugepaged max_ptes_none=0,
+  glibc malloc arena/THP/trim environment generators, 32 MiB volatile
+  journald cap, and > 9 GiB gating for Baloo/LocalSearch content indexers).
+
 * Wed Dec 23 2026 Ryan Murray <ryan@aurorasilicon.org> - 44-100
 - Keep the driver of Intel eGPUs (xe), which Linux 7.4 builds, out of the
   image's initrd, like those for AMD and NVIDIA.

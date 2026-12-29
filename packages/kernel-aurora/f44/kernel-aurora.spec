@@ -1,4 +1,4 @@
-%global commit 69ae6477eaa3d479aaa89b2f818468cb2374f5dc
+%global commit e5cabc0dab7bac040d7c16d7d98eda3f22e8aa28
 # APFS (aurora-silicon/apfs kmod/) is built with this kernel and installed
 # with its modules, so modules_install signs it with this build's key and
 # 'modprobe apfs' works on a stock install. Pinned in sources.json.
@@ -18,7 +18,7 @@
 %global ctxr_execmem 1
 Name: kernel-aurora
 Version: 7.3.0
-Release: 89%{?dist}.aurora
+Release: 90%{?dist}.aurora
 Summary: Aurora kernel for Apple Silicon Macs
 License: GPL-2.0-only
 URL: https://github.com/aurora-silicon/linux
@@ -249,6 +249,22 @@ fi
 %{_docdir}/aurora-userpages/
 
 %changelog
+* Tue Dec 29 2026 Aurora Silicon <hey@djdev.me> - 7.3.0-90
+- MacBook Air with M4: no more restart when signing in to KDE Plasma with
+  the display set to "Prefer color accuracy".
+- Virtual machines start on Macs with M3.
+- Macs with M5, M5 Pro or M5 Max no longer freeze when Center Stage or
+  another program uses the image scaler.
+- Wi-Fi and Bluetooth come back without errors after sleep on Macs with
+  M2 Pro, M2 Max, M2 Ultra or M3.
+- Wi-Fi reconnects faster after its driver was reloaded.
+- Virtual machines no longer stall at the start on the M4 Max.
+- When the Wi-Fi port doesn't come back after a deep sleep, it no longer
+  keeps the Mac busy.
+- M1 Macs whose power controller failed in a deep sleep now sleep lightly
+  instead of staying awake with the lid closed.
+- Show the memory speed on Macs with M3.
+
 * Mon Dec 28 2026 Aurora Silicon <hey@djdev.me> - 7.3.0-89
 - Wi-Fi fix for the MacBook Neo.
 - MacBook Neo on macOS 27.2 firmware: colours without red, such as pure
