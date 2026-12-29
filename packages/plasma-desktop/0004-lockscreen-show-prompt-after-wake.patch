@@ -1,0 +1,33 @@
+From 62614e72d69b40f918cef1965416203517394dca Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Niccol=C3=B2=20Venerandi?= <niccolo@venerandi.com>
+Date: Thu, 26 Nov 2026 19:52:34 +0100
+Subject: [PATCH] lockscreen: show the password prompt after waking from sleep
+
+After waking from sleep the lock screen showed only the clock, since the
+prompt only appeared on input or if PAM sent a message in time. Now the
+prompt is shown on resume and fades out after the usual timeout.
+
+Upstream: https://invent.kde.org/plasma/plasma-desktop/-/merge_requests/4363
+BUG: 404063
+FIXED-IN: 6.9.0
+---
+ desktoppackage/contents/lockscreen/LockScreenUi.qml | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/desktoppackage/contents/lockscreen/LockScreenUi.qml b/desktoppackage/contents/lockscreen/LockScreenUi.qml
+index e62546a54a..e3a9d39e37 100644
+--- a/desktoppackage/contents/lockscreen/LockScreenUi.qml
++++ b/desktoppackage/contents/lockscreen/LockScreenUi.qml
+@@ -128,6 +128,9 @@ Item {
+         function onAboutToSuspend() {
+             root.clearPassword();
+         }
++        function onResumingFromSuspend() {
++            lockScreenRoot.uiVisible = true;
++        }
+     }
+ 
+     RejectPasswordAnimation {
+-- 
+GitLab
+

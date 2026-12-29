@@ -1,0 +1,21 @@
+Subject: [PATCH] lockscreen: don't hide the prompt on the first pointer event
+
+The first position event is ignored so that the lock screen appearing
+under the pointer doesn't show the prompt. It was ignored by setting
+uiVisible to false, which hides a prompt that is already shown and stops
+authentication. After waking from sleep that event follows the resume
+signal, so the prompt went away again at once. Leave uiVisible alone.
+
+--- a/desktoppackage/contents/lockscreen/LockScreenUi.qml
++++ b/desktoppackage/contents/lockscreen/LockScreenUi.qml
+@@ -154,7 +154,9 @@
+         drag.filterChildren: true
+         onPressed: uiVisible = true;
+         onPositionChanged: {
+-            uiVisible = seenPositionChange;
++            if (seenPositionChange) {
++                uiVisible = true;
++            }
+             seenPositionChange = true;
+         }
+         onUiVisibleChanged: {
