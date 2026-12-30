@@ -4,5 +4,15 @@
 # Wait for deferred probing outside update-aura's lock, which the guard needs.
 if [ "$1" = --commit ]; then
     python3 /usr/libexec/aurora/bootchain.py --wait-probe || exit
+    due=/var/lib/update-aura/direct-boot-due
+    if [ -e "$due" ] && [ ! -e /proc/device-tree/chosen/aurora,trial ]; then
+        # The update that a direct start (aurora-direct-boot) had to leave to this one. It waits
+        # until update-aura has come to its end here, also if that is a refusal.
+        /usr/sbin/update-aura --commit || exit
+        /usr/sbin/update-aura
+        status=$?
+        rm -f "$due"
+        exit "$status"
+    fi
 fi
 exec /usr/sbin/update-aura "$@"

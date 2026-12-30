@@ -25,10 +25,8 @@ Source17: stage2-notice
 Source18: aurora-stage2-notice.desktop
 Source19: aurora-direct-boot
 Source20: aurora-direct-boot.service
-Source21: aurora-direct-boot-good.path
-Source22: aurora-direct-boot-good.service
-Source23: aurora-direct-boot.sysconfig
-Source24: test_direct_boot.py
+Source21: aurora-direct-boot.sysconfig
+Source22: test_direct_boot.py
 Provides: aurora-stage2-ctxr-slot = 1
 Provides: update-m1n1 = %{version}-%{release}
 Obsoletes: update-m1n1 < %{version}
@@ -52,7 +50,8 @@ keep the live image until a successful trial boot. Stage 1 is never changed.
 %package -n aurora-direct-boot
 Summary: Start Linux from Stage 2, without U-Boot and GRUB
 Requires: update-aura = %{version}-%{release}
-Requires: grub2-tools-minimal python3 util-linux
+# grub2-tools has grub-boot-success.timer, which tells whether a start was good
+Requires: grub2-tools grub2-tools-minimal python3 util-linux
 %{?systemd_requires}
 
 %description -n aurora-direct-boot
@@ -68,7 +67,7 @@ python3 -m py_compile %{SOURCE1}
 
 %check
 python3 %{SOURCE6}
-DIRECT_BOOT_TOOL=%{SOURCE19} python3 %{SOURCE24}
+DIRECT_BOOT_TOOL=%{SOURCE19} python3 %{SOURCE22}
 
 %install
 install -Dpm0755 %{SOURCE0} %{buildroot}%{_sbindir}/update-aura
@@ -97,9 +96,7 @@ install -Dm755 %{SOURCE17} %{buildroot}%{_libexecdir}/aurora/stage2-notice
 install -Dm644 %{SOURCE18} %{buildroot}%{_sysconfdir}/xdg/autostart/aurora-stage2-notice.desktop
 install -Dpm0755 %{SOURCE19} %{buildroot}%{_sbindir}/aurora-direct-boot
 install -Dm644 %{SOURCE20} %{buildroot}%{_unitdir}/aurora-direct-boot.service
-install -Dm644 %{SOURCE21} %{buildroot}%{_unitdir}/aurora-direct-boot-good.path
-install -Dm644 %{SOURCE22} %{buildroot}%{_unitdir}/aurora-direct-boot-good.service
-install -Dm644 %{SOURCE23} %{buildroot}%{_sysconfdir}/sysconfig/aurora-direct-boot
+install -Dm644 %{SOURCE21} %{buildroot}%{_sysconfdir}/sysconfig/aurora-direct-boot
 install -d %{buildroot}%{_sharedstatedir}/aurora-direct-boot
 
 %pre
@@ -167,13 +164,17 @@ fi
 %systemd_postun aurora-stage2-commit.service aurora-stage2-guard.timer aurora-kernel-install-repair.service
 
 %post -n aurora-direct-boot
-%systemd_post aurora-direct-boot.service aurora-direct-boot-good.path
+%systemd_post aurora-direct-boot.service
 
 %preun -n aurora-direct-boot
-%systemd_preun aurora-direct-boot.service aurora-direct-boot-good.path
+%systemd_preun aurora-direct-boot.service
 
 %postun -n aurora-direct-boot
-%systemd_postun aurora-direct-boot.service aurora-direct-boot-good.path
+%systemd_postun aurora-direct-boot.service
+if [ "$1" = 0 ]; then
+    ! grep -qsx m1n1/boot-direct.bin /boot/efi/aura-try || rm -f /boot/efi/aura-try || :
+    rm -rf /boot/efi/aurora/direct /boot/efi/m1n1/boot-direct.bin || :
+fi
 
 # Preset on upgrades from before the repair service shipped.
 %triggerpostun -- update-aura < 20261124-3
@@ -295,17 +296,17 @@ AURORA_RPM_TRANSACTION_PID=$PPID %{_sbindir}/update-aura --transaction-begin || 
 %license LICENSE
 %{_sbindir}/aurora-direct-boot
 %{_unitdir}/aurora-direct-boot.service
-%{_unitdir}/aurora-direct-boot-good.path
-%{_unitdir}/aurora-direct-boot-good.service
 %config(noreplace) %{_sysconfdir}/sysconfig/aurora-direct-boot
 %dir %{_sharedstatedir}/aurora-direct-boot
-%ghost %{_sharedstatedir}/aurora-direct-boot/state.json
+%ghost %{_sharedstatedir}/aurora-direct-boot/count
 
 %changelog
 * Wed Dec 30 2026 boogerlad <boogerlad@gmail.com> - 20261124-46
 - Add aurora-direct-boot: start Linux from Stage 2, without U-Boot and GRUB, and
   through GRUB after any start that was not good. Off until it is enabled.
 - A Stage 2 update in such a start waits for the next one, which goes through GRUB.
+- Refuse a line of aura.conf that Stage 2 cannot read. It lost all that follow, also
+  those of Stage 1, and Linux then started without Wi-Fi firmware.
 
 * Fri Dec 25 2026 kaczordodgers <336236323+kaczordodgers@users.noreply.github.com> - 20261124-45
 - Compose Stage 2 from the kernel of GRUB's first entry when the GRUB default

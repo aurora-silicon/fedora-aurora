@@ -1,13 +1,17 @@
 """aurora-direct-boot against a fake Mac: what the stages do, then what the services do."""
+import fcntl
 import os
 from pathlib import Path
+import resource
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
 import unittest
 
 TOOL = Path(os.environ.get('DIRECT_BOOT_TOOL', Path(__file__).resolve().parent / 'aurora-direct-boot'))
+UPDATER = TOOL.with_name('bootchain.py')
 ARMED = 'armed\nm1n1/boot-direct.bin\n'
 SPENT = ARMED.replace('armed', 'spent')
 AURA = b'aura ##aura_ver##1.0.0b23\0' * 10
@@ -24,12 +28,44 @@ else:
     env = {k: v for k, v in env.items() if k not in items}
 open(path, "w").writelines(f"{k}={v}\\n" for k, v in env.items())
 ''',
-    'findmnt': f'import sys; print("{UUID.upper()}" if "PARTUUID" in sys.argv else "/dev/esp")',
-    'blockdev': '',
-    'systemctl': 'import os; print(os.environ["SYSTEM_STATE"])',
-    'update-aura': '''import os, sys
-open(os.environ["UPDATES"], "a").write(os.environ.get("AURA", "") + os.environ.get("CONFIG", "") + "run\\n"); sys.exit(int(os.environ.get("UPDATE_RESULT", 0)))''',
+    # The device of the partition with this PARTUUID, if it is the one mounted there
+    'findmnt': f'''import os, sys
+esp = os.environ["AURORA_DIRECT_BOOT_ROOT"] + "/boot/efi"
+if sys.argv[1:] != ["-nro", "SOURCE", "-S", "PARTUUID={UUID}", "-M", esp]:
+    sys.exit(1)
+print("/dev/esp")''',
+    'blockdev': 'import sys; sys.exit(sys.argv[1:] != ["--flushbufs", "/dev/esp"])',
+    # A job for one of these targets is waiting
+    'systemctl': '''import os, sys
+if sys.argv[1:4] != ["show", "-P", "Job"]:
+    sys.exit(1)
+print(*("27039" if unit == os.environ["JOB"] else "" for unit in sys.argv[4:]), sep="\\n\\n")''',
 }
+
+# Runs the tool, names each step that changes something, and kills it before the step with this number
+STEPS = '''import builtins, os, signal, subprocess, sys
+tool, last = sys.argv[1], int(sys.argv[2])
+steps = 0
+def before(module, name, describe):
+    real = getattr(module, name)
+    def call(*args, **options):
+        global steps
+        step = describe(*args)
+        if step:
+            steps += 1
+            if steps == last:
+                os.kill(os.getpid(), signal.SIGKILL)
+            print(step)
+        return real(*args, **options)
+    setattr(module, name, call)
+before(os, "unlink", lambda path: f"remove {os.path.basename(path)}")
+before(os, "sync", lambda: "sync")
+before(os, "fsync", lambda fd: "fsync")  # by now the file is written, and before that it is empty
+before(subprocess, "run", lambda cmd, **options: " ".join(cmd[:2]))
+before(builtins, "open", lambda path, mode="r": "w" in mode and f"write {os.path.basename(path)}")
+sys.argv[1:] = ["shutdown"]
+exec(compile(open(tool).read(), tool, "exec"), {"__name__": "__main__"})
+'''
 
 
 class DirectBootTests(unittest.TestCase):
@@ -43,15 +79,17 @@ class DirectBootTests(unittest.TestCase):
         for name, code in TOOLS.items():
             (self.bin / name).write_text(f'#!{sys.executable} -I\n{code}\n')
             (self.bin / name).chmod(0o755)
-        self.updates = Path(temporary.name, 'updates')
-        self.env = {**os.environ, 'AURORA_DIRECT_BOOT_ROOT': str(self.root), 'SYSTEM_STATE': 'stopping',
-                    'PATH': f'{self.bin}:{os.environ["PATH"]}', 'UPDATES': str(self.updates)}
-        self.env.pop('AURA', None), self.env.pop('CONFIG', None)
+        self.env = {**os.environ, 'AURORA_DIRECT_BOOT_ROOT': str(self.root), 'JOB': 'reboot.target',
+                    'PATH': f'{self.bin}:{os.environ["PATH"]}'}
+        for name in ('AURA', 'M1N1', 'CONFIG', 'DTBS'):
+            self.env.pop(name, None)
         self.grubenv = self.put('boot/grub2/grubenv', '')
         self.marker = self.put('boot/efi/m1n1/boot-ctxr.bin', 'stage 2').parent.parent / 'aura-try'
         self.put('usr/lib/aurora-boot/aura.bin', AURA)
+        self.put('usr/libexec/aurora/bootchain.py', UPDATER.read_bytes())
         self.put('proc/device-tree/compatible', 'apple,j873g\0apple,t8152\0')
-        self.put('proc/device-tree/chosen/aurora,efi-system-partition', UUID + '\0')
+        self.put('proc/device-tree/chosen/aurora,efi-system-partition', UUID.upper() + '\0')
+        self.put('proc/device-tree/chosen/aura,stage1-version', '1.0.0b23\0')
         self.due = self.root / 'var/lib/update-aura/direct-boot-due'
         self.trial = self.root / 'proc/device-tree/chosen/aurora,trial'
         self.kernel('one')
@@ -83,13 +121,12 @@ class DirectBootTests(unittest.TestCase):
     def setenv(self, **items):
         self.grubenv.write_text(''.join(f'{k}={v}\n' for k, v in {**self.getenv(), **items}.items() if v is not None))
 
-    def do(self, command):
+    def do(self, command, **options):
         return subprocess.run([sys.executable, '-I', TOOL, command], env=self.env, check=True,
-                              capture_output=True, text=True).stdout
+                              capture_output=True, text=True, **options).stdout
 
     def stages(self):
         """Stage 1 and what follows it, up to the kernel. True for a direct start."""
-        shutil.rmtree(self.root / 'run', ignore_errors=True)
         direct = self.stage1_takes_images and self.marker.exists() and self.marker.read_text() == ARMED
         self.trial.unlink(missing_ok=True)
         if direct:
@@ -101,22 +138,17 @@ class DirectBootTests(unittest.TestCase):
         self.setenv(menu_show_once=None, next_entry=None, boot_success=0)
         return False
 
-    def boot(self):
-        direct = self.stages()
-        self.said = self.do('start')
-        return direct
-
     def login(self):
+        """Someone was logged in for two minutes."""
         self.setenv(boot_success=1)
-        self.do('good')
 
     def good_start(self):
-        direct = self.boot()
+        direct = self.stages()
         self.login()
         return direct, self.do('shutdown')
 
     def assert_grub(self, menu):
-        self.assertFalse(self.boot())
+        self.assertFalse(self.stages())
         self.assertEqual(self.menu, menu)
 
     def test_good_starts_stay_direct(self):
@@ -129,123 +161,212 @@ class DirectBootTests(unittest.TestCase):
         self.assertIn(b'one', (self.root / 'boot/efi/aurora/direct/board.dtb').read_bytes())
         self.assertEqual((self.root / 'boot/efi/m1n1/boot-ctxr.bin').read_text(), 'stage 2')
 
-    def test_a_start_that_does_not_reach_linux_is_followed_by_grub(self):
+    def test_a_start_that_was_not_good_is_followed_by_grub_with_its_menu(self):
+        for hang in ('before Linux', 'later, and someone presses the power button'):
+            with self.subTest(hang):
+                self.setUp()
+                self.good_start()
+                self.assertTrue(self.stages())
+                if hang != 'before Linux':
+                    self.assertIn('not confirmed as good', self.do('shutdown'))
+                self.assert_grub(menu=True)
+                self.assertIn('not good: 1 (limit 2', self.do('status'))
+                self.login()
+                self.assertEqual(self.do('shutdown'), 'direct start next\n')
+
+    def test_a_power_cut_after_a_start_was_good(self):
         self.good_start()
         self.assertTrue(self.stages())
-        self.assert_grub(menu=True)
-        self.assertIn('did not reach Linux (1 in a row)', self.said)
-        self.login()
-        self.assertEqual(self.do('shutdown'), 'direct start next\n')
-
-    def test_two_failures_with_the_same_files_stop_direct_starts(self):
-        self.good_start()
-        for _ in range(2):
-            self.assertTrue(self.stages())
-            self.assertFalse(self.boot())
-            self.login()
-            said = self.do('shutdown')
-        self.assertIn('did not reach Linux', said)
-        self.assertFalse(self.good_start()[0])
-        self.assertFalse(self.boot())
-        self.login()
-        self.do('retry')
-        self.do('shutdown')
-        self.assertTrue(self.boot())
-        self.login()
-        self.assertNotIn('did not reach', self.do('status'))
-
-    def test_a_stage1_that_takes_no_image_is_not_asked_again(self):
-        self.stage1_takes_images = False
-        self.good_start()
-        self.good_start()
-        self.assertIn('2 direct starts with these files did not reach Linux', self.good_start()[1])
-        self.assertFalse(self.marker.exists())
-
-    def test_enabled_while_someone_is_logged_in(self):
-        self.do('start')
-        self.assertIn('direct start next', self.do('shutdown'))
-        self.assertTrue(self.boot())
-        self.assertIn('not confirmed yet', self.do('status'))
-
-    def test_new_files_are_tried_after_two_failures(self):
-        self.good_start()
-        for _ in range(2):
-            self.stages()
-            self.good_start()
-        self.kernel('two')
-        self.setenv(saved_entry='two')
-        self.assertEqual(self.good_start(), (False, 'direct start next, with new files\n'))
-        self.assertTrue(self.boot())
-
-    def test_only_failures_in_a_row_with_the_same_files_count(self):
-        def fail():
-            self.assertTrue(self.stages())
-            self.assertFalse(self.boot())
-            self.login()
-        self.good_start()
-        for _ in range(2):  # a good direct start between two failures
-            fail()
-            self.assertEqual(self.do('shutdown'), 'direct start next\n')
-            self.assertTrue(self.good_start()[0])
-        fail()
-        self.kernel('two')
-        self.setenv(saved_entry='two')
-        self.do('shutdown')
-        fail()
-        self.assertEqual(self.do('shutdown'), 'direct start next\n')
-
-    def test_no_login_means_not_good(self):
-        self.good_start()
-        self.assertTrue(self.boot())
-        self.do('good')  # something else wrote grubenv
-        self.assertIn('not confirmed', self.do('shutdown'))
-        self.assert_grub(menu=True)
-
-    def test_power_cut_after_login(self):
-        self.good_start()
-        self.assertTrue(self.boot())
         self.login()
         self.assert_grub(menu=False)
 
+    def test_two_in_a_row_stop_direct_starts(self):
+        self.good_start()
+        for _ in range(2):
+            self.assertTrue(self.stages())
+            said = self.good_start()[1]
+        self.assertIn('2 direct starts in a row with these files were not good', said)
+        self.assertEqual(self.good_start()[0], False)
+        self.do('retry')
+        self.do('shutdown')
+        self.assertTrue(self.good_start()[0])
+        self.assertNotIn('not good', self.do('status'))
+
+    def test_a_good_direct_start_or_new_files_begin_anew(self):
+        self.good_start()
+        for _ in range(3):
+            self.assertTrue(self.stages())
+            self.assertEqual(self.good_start(), (False, 'direct start next\n'))
+            self.assertEqual(self.good_start(), (True, 'direct start next\n'))
+        self.stages(), self.good_start(), self.stages(), self.good_start()
+        self.kernel('two')
+        self.setenv(saved_entry='two')
+        self.assertEqual(self.good_start(), (False, 'direct start next, with new files\n'))
+        self.assertTrue(self.stages())
+
+    def test_a_stage1_that_takes_no_image(self):
+        self.put('proc/device-tree/chosen/aura,stage1-version', '1.0.0b3\0')
+        self.assertIn('does not take an image', self.good_start()[1])
+        self.assertFalse(self.marker.exists())
+        self.put('proc/device-tree/chosen/aura,stage1-version', '1.0.0b23\0')
+        self.stage1_takes_images = False  # although it says so
+        for _ in range(3):
+            said = self.good_start()[1]
+        self.assertIn('were not good', said)
+        self.assertFalse(self.marker.exists())
+
+    def test_requests_for_grub(self):
+        self.good_start()
+        for ask in (lambda: self.setenv(next_entry='one'), lambda: self.setenv(menu_show_once=1),
+                    lambda: self.setenv(menu_show_once_timeout=5), lambda: self.do('menu'),
+                    lambda: self.put('run/systemd/reboot-to-boot-loader-menu', '5000000')):
+            self.assertTrue(self.stages())
+            self.login()
+            ask()
+            self.assertIn('GRUB was asked for', self.do('shutdown'))
+            shutil.rmtree(self.root / 'run')
+            self.setenv(menu_show_once_timeout=None)
+            self.assertEqual(self.good_start(), (False, 'direct start next\n'))
+
+    def test_update_aura_at_work(self):
+        self.good_start()
+        self.assertTrue(self.stages())
+        self.login()
+        with open(self.root / 'run/lock/update-aura.lock', 'w') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            self.assertIn('update-aura is at work', self.do('shutdown'))
+        self.assert_grub(menu=False)
+
+    def test_a_waiting_update_gets_a_start_through_grub(self):
+        self.good_start()
+        self.assertTrue(self.stages())
+        self.login()
+        self.due.parent.mkdir(parents=True)
+        self.due.touch()  # update-aura in a direct start
+        self.assertIn('through GRUB', self.do('status'))
+        self.assertIn('needs a start through GRUB', self.do('shutdown'))
+        self.assert_grub(menu=False)
+
+    def test_aurora_stage2_commit_runs_the_waiting_update(self):
+        script = TOOL.with_name('aurora-stage2-commit').read_text()
+        for path, stand_in in (('/usr/sbin/update-aura', f'{self.bin}/update-aura'),
+                               ('/var/lib/', f'{self.root}/var/lib/'), ('/proc/', f'{self.root}/proc/'),
+                               ('python3 /usr/libexec/aurora/bootchain.py', 'true')):
+            self.assertIn(path, script)
+            script = script.replace(path, stand_in)
+        (self.bin / 'update-aura').write_text('#!/bin/sh\necho "$*;"\n[ -n "$*" ] || eval "$RESULT"\n')
+        (self.bin / 'update-aura').chmod(0o755)
+        self.due.parent.mkdir(parents=True)
+
+        def commit(result, code=0):
+            done = subprocess.run(['sh', '-c', script], env={**self.env, 'RESULT': result},
+                                  capture_output=True, text=True)
+            self.assertEqual(done.returncode, code)
+            return done.stdout.split()
+        self.assertEqual(commit('exit 0'), ['--commit;'])
+        self.due.touch()
+        self.put('proc/device-tree/chosen/aurora,trial', 'm1n1/boot-direct.bin\0')
+        self.assertEqual(commit('exit 0'), ['--commit;'])
+        self.trial.unlink()
+        self.assertTrue(self.due.exists())
+        self.assertEqual(commit('kill $PPID', -signal.SIGTERM), ['--commit;', ';'])
+        self.assertTrue(self.due.exists())  # the shutdown came first: the next start does it
+        self.assertEqual(commit('exit 1', 1), ['--commit;', ';'])
+        self.assertFalse(self.due.exists())  # refused, as in any start through GRUB
+        self.due.touch()
+        self.assertEqual(commit('exit 0'), ['--commit;', ';'])
+        self.assertFalse(self.due.exists())
+
+    def test_an_offline_update_starts_through_grub(self):
+        for link in ('system-update', 'etc/system-update'):
+            with self.subTest(link):
+                self.setUp()
+                self.good_start()
+                self.assertTrue(self.stages())
+                self.login()
+                self.put(link, '').unlink()
+                (self.root / link).symlink_to('/var/cache/gone')
+                self.assertIn('installs updates', self.do('shutdown'))
+                self.assertFalse(self.stages())
+
+    def test_another_esp_is_left_alone(self):
+        self.good_start()
+        self.put('proc/device-tree/chosen/aurora,efi-system-partition', 'other')
+        with self.assertRaises(subprocess.CalledProcessError) as error:
+            self.do('menu')
+        self.assertIn('is not the partition', error.exception.stderr)
+        self.assertEqual(self.marker.read_text(), ARMED)
+
+    def test_status_without_root(self):
+        self.assertIn('not direct | good', self.do('status'))
+        (self.bin / 'grub2-editenv').write_text('#!/bin/sh\nexit 1\n')
+        self.assertIn('not direct | only root', self.do('status'))
+        self.assertFalse((self.root / 'run').exists())
+
     def test_a_new_default_kernel_is_copied(self):
         self.good_start()
-        self.boot()
+        self.stages()
         self.login()
         self.kernel('two')
         self.setenv(saved_entry='two')
         self.assertIn('new files', self.do('shutdown'))
         for name in ('Image', 'board.dtb', 'initrd.img'):
             self.assertIn(b'two', (self.root / 'boot/efi/aurora/direct' / name).read_bytes())
-        self.assertTrue(self.boot())
+        self.assertTrue(self.stages())
 
-    def test_requests_for_grub(self):
-        self.good_start()
-        self.boot()
-        self.login()
-        self.setenv(next_entry='one')
-        self.assertIn('asked for', self.do('shutdown'))
-        self.assert_grub(menu=False)
-        self.login()
-        self.do('shutdown')
-        self.assertTrue(self.boot())
-        self.login()
-        self.do('menu')
-        self.do('shutdown')
-        self.assert_grub(menu=True)
+    def on_the_esp(self):
+        return [(self.root / 'boot/efi/aurora/direct' / name).read_bytes()
+                for name in ('Image', 'initrd.img', 'board.dtb')]
 
-    def test_the_menu_asked_for_after_the_start_was_good(self):
-        # "good" runs again at every change of grubenv
-        self.good_start()
-        self.assertTrue(self.boot())
-        self.login()
-        self.setenv(menu_show_once=1)
-        self.do('good')
-        self.assertIn('menu_show_once', self.getenv())
-        self.do('shutdown')
-        self.assert_grub(menu=True)
+    def files_of(self, kernel):
+        return [(self.root / name).read_bytes() for name in (
+            f'boot/vmlinuz-{kernel}', f'boot/initramfs-{kernel}.img',
+            f'usr/lib/modules/{kernel}/dtb/apple/t8152-j873g.dtb')]
+
+    def shutdown_up_to(self, step):
+        return subprocess.run([sys.executable, '-I', '-c', STEPS, TOOL, str(step)], env=self.env,
+                              capture_output=True, text=True)
+
+    def new_kernel_after_two_bad_starts(self):
+        self.good_start()  # armed: the marker has to go before the files change
+        self.put('var/lib/aurora-direct-boot/count', '2')
+        self.kernel('two')
+        self.setenv(saved_entry='two', boot_success=1)
+
+    def test_a_shutdown_that_is_cut_off_at_any_step(self):
+        self.new_kernel_after_two_bad_starts()
+        shutil.copytree(self.root, self.root.with_name('before'))
+        for step in range(1, 100):
+            with self.subTest(step):
+                shutil.rmtree(self.root)
+                shutil.copytree(self.root.with_name('before'), self.root)
+                done = self.shutdown_up_to(step).returncode == 0
+                if self.marker.exists() and self.marker.read_text() == ARMED:
+                    self.assertIn(self.on_the_esp(), [self.files_of('one'), self.files_of('two')])
+                # Whatever is left, the next good start allows a direct one again
+                self.stages()
+                self.login()
+                self.assertIn('direct start next', self.do('shutdown'))
+            if done:
+                break
+        self.assertGreater(step, 30)
+        self.assertTrue(done)
+
+    def test_the_order_on_the_disk(self):
+        self.new_kernel_after_two_bad_starts()
+        files = ('Image', 'initrd.img', 'board.dtb', 'boot-direct.bin')
+        steps = [step for step in self.shutdown_up_to(0).stdout.splitlines()
+                 if step in ('sync', 'blockdev --flushbufs') or step.endswith((*files, 'aura-try'))]
+        flush = ['sync', 'blockdev --flushbufs']
+        # FAT has no journal: what was freed is free on the disk before its blocks are used again
+        self.assertEqual(steps[:3], ['remove aura-try'] + flush)
+        self.assertCountEqual(steps[3:6], [f'remove {name}' for name in files[:3]])
+        self.assertEqual(steps[6:8], flush)
+        self.assertCountEqual(steps[8:11], [f'write {name}' for name in files[:3]])
+        self.assertEqual(steps[11:], flush + ['write aura-try'] + flush)
 
     def test_another_trial_is_left_alone(self):
-        self.boot()
+        self.stages()
         self.login()
         self.marker.write_text('armed\nm1n1/boot-ctxr.bin.next\n')
         self.assertIn('left alone', self.do('shutdown'))
@@ -253,107 +374,74 @@ class DirectBootTests(unittest.TestCase):
         self.assertEqual(self.marker.read_text(), 'armed\nm1n1/boot-ctxr.bin.next\n')
 
     def test_a_trial_that_is_not_committed_yet_is_left_alone(self):
-        self.boot()
+        self.stages()
         self.login()
         self.marker.write_text('spent\nm1n1/boot-ctxr.bin.next\n')
-        self.assertIn('left alone', self.do('shutdown'))
+        self.assertIn('no direct start: aura-try has a Stage 2 trial', self.do('shutdown'))
+        self.assertIn('aura-try has a Stage 2 trial', self.do('status'))
         self.assertEqual(self.marker.read_text(), 'spent\nm1n1/boot-ctxr.bin.next\n')
         self.assert_grub(menu=False)
 
-    def test_an_offline_update_starts_through_grub(self):
-        for link in ('system-update', 'etc/system-update'):
-            with self.subTest(link):
-                self.setUp()
-                self.good_start()
-                self.assertTrue(self.boot())
-                self.login()
-                self.put(link, '').unlink()
-                (self.root / link).symlink_to('/var/cache/gone')
-                self.assertIn('installs updates', self.do('shutdown'))
-                self.assertFalse(self.stages())  # the update: neither "start" nor "shutdown" runs in it
-                (self.root / link).unlink()
-                self.assertFalse(self.boot())
-                self.assertEqual(self.said, '')  # not taken for a direct start that failed
-                self.login()
-                self.assertIn('direct start next', self.do('shutdown'))
-
-    def test_a_waiting_update_gets_a_start_through_grub(self):
-        self.env['AURA'] = str(self.put('var/lib/aura.bin', AURA))
-        self.env['CONFIG'] = str(self.put('var/lib/aura.conf', ''))
-        self.good_start()
-        self.assertTrue(self.boot())
-        self.login()
-        self.due.parent.mkdir(parents=True)
-        self.due.touch()  # update-aura in a direct start
-        self.assertIn('through GRUB', self.do('status'))
-        self.assertIn('needs a start through GRUB', self.do('shutdown'))
-        self.env['UPDATE_RESULT'] = '1'
-        self.assert_grub(menu=False)
-        self.login()
-        self.assertIn('needs a start through GRUB', self.do('shutdown'))
-        self.env['UPDATE_RESULT'] = '0'
-        self.assert_grub(menu=False)
-        self.assertFalse(self.due.exists())
-        self.assertEqual(self.updates.read_text(), 'run\nrun\n')  # without the AURA of direct starts
-        self.login()
-        self.assertIn('direct start next', self.do('shutdown'))
-        self.assertTrue(self.boot())
-        self.assertEqual(self.updates.read_text(), 'run\nrun\n')
-
-    def test_stopping_the_service_allows_nothing(self):
-        self.good_start()
-        self.assertTrue(self.boot())
-        self.login()
-        self.env['SYSTEM_STATE'] = 'running'
-        self.assertIn('not shutting down', self.do('shutdown'))
+    def test_only_a_start_through_stage_1_is_allowed(self):
+        for job in ('poweroff.target', 'halt.target'):
+            self.env['JOB'] = job
+            self.assertIn('direct start next', self.good_start()[1])
+        for job in ('', 'kexec.target', 'soft-reboot.target'):
+            with self.subTest(job):
+                self.marker.write_text(ARMED)
+                self.env['JOB'] = job
+                self.assertIn('does not restart or power off', self.do('shutdown'))
+                self.assertFalse(self.marker.exists())
+        self.marker.write_text(ARMED)
+        (self.bin / 'systemctl').write_text('#!/bin/sh\nexit 1\n')
+        self.assertIn('does not restart or power off', self.do('shutdown'))
         self.assertFalse(self.marker.exists())
 
+    def lines(self):
+        """What follows Stage 2 in the image for direct starts."""
+        return (self.root / 'boot/efi/m1n1/boot-direct.bin').read_bytes().removeprefix(AURA).splitlines()
+
     def test_the_owners_settings_come_along(self):
-        self.put('etc/aura.conf', 'chosen.aura,serial-console=1')
+        self.put('etc/m1n1.conf', 'chosen.old=1')
         self.good_start()
-        self.assertIn(b'\nchosen.aura,serial-console=1\nboot=',
-                      (self.root / 'boot/efi/m1n1/boot-direct.bin').read_bytes().replace(AURA, b'\n'))
-
-    def test_stage_2_gets_no_line_that_hides_what_to_start(self):
-        self.put('etc/aura.conf', '# my settings\n\nmitigations=gofetch\n  display=1080p\nchainload=x;y\nnonsense\n'
-                                  'display=2160p\n')
+        self.assertEqual(self.lines()[:-2], [b'chosen.old=1'])
+        self.put('etc/aura.conf', '# mine\n\nmitigations=gofetch\n  display=1080p\nchainload=x;y\ndisplay=2160p')
         self.good_start()
-        self.assertTrue((self.root / 'boot/efi/m1n1/boot-direct.bin').read_bytes().startswith(
-            AURA + b'mitigations=gofetch\ndisplay=2160p\nboot='))
+        self.assertEqual(self.lines()[:-2], [b'mitigations=gofetch', b'display=2160p'])
 
-    def test_the_device_tree_for_the_firmware(self):
-        mtp, profile = b'apple,t8112-mtp\0', b'apple,j613-25g83-profile\0'
-        cases = (
-            ('j413', '27.2', 'mBoot-20457.41.3', 'fw27'), ('j413', '27.4 beta', 'mBoot-20457.80.49.0.1', 'fw27'),
-            ('j413', '26.6.2', 'mBoot-18000.161.10', 'plain'), ('j413', 'unknown', 'mBoot-30000.1.1', 'plain'),
-            ('j613', '26.6.2', 'mBoot-18000.161.10', '25g83'), ('j613', '26.7', 'mBoot-18000.161.10.701.1', '25g83'),
-            ('j613', '26.6', 'mBoot-18000.161.9', 'plain'), ('j613', 'unknown', 'mBoot-18000.161.100', 'plain'),
-            ('j613', '27.2', 'mBoot-20457.41.3', 'plain'), ('j413', None, None, None), ('j613', None, None, None),
-            ('j473', '27.2', 'mBoot-20457.41.3', 'plain'), ('j873g', None, None, 'one'),
-        )
-        for board, firmware, iboot, expected in cases:
-            with self.subTest(f'{board} {firmware}'):
-                self.setUp()
-                self.tree('one', 't8112-j413', mtp + b'plain')
-                self.tree('one', 't8112-j413-fw27', mtp + b'apple,rtkit-keep-running\0fw27')
-                self.tree('one', 't8112-j473', mtp + b'plain')
-                self.tree('one', 't8112-j473-fw27', mtp + b'fw27')  # Stage 2 sees no difference
-                self.tree('one', 't8122-j613', b'plain')
-                self.tree('one', 't8122-j613-25g83', profile + b'25g83')
-                self.put('proc/device-tree/compatible', f'apple,{board}\0')
-                if firmware is not None:
-                    self.put('proc/device-tree/chosen/aurora,os-fw-version', firmware + '\0')
-                    self.put('proc/device-tree/chosen/aurora,iboot2-version', iboot + '\0')
-                said = self.good_start()[1]
-                if expected is None:
-                    self.assertIn('did not name that of this Mac', said)
-                else:
-                    self.assertIn('direct start next', said)
-                    self.assertTrue((self.root / 'boot/efi/aurora/direct/board.dtb').read_bytes()
-                                    .endswith(expected.encode()))
+    def test_grubs_default_from_its_other_files(self):
+        self.kernel('two')
+        for path, content in (('etc/default/grub', 'GRUB_DEFAULT="two"\n'),
+                              ('boot/grub2/custom.cfg', 'set default="two"\n')):
+            with self.subTest(path):
+                self.put(path, content)
+                self.good_start()
+                self.assertIn(b'two', (self.root / 'boot/efi/aurora/direct/Image').read_bytes())
+                self.put(path, content.replace('two', '1'))  # its second entry, whichever that is
+                self.assertIn("default '1' is no boot entry", self.good_start()[1])
+                self.put(path, '')
+
+    def test_a_boot_directory_on_the_root_file_system(self):
+        entry = self.root / 'boot/loader/entries/one.conf'
+        entry.write_text(entry.read_text().replace(' /vmlinuz', ' /boot/vmlinuz').replace(' /init', ' /boot/init'))
+        self.assertIn('direct start next', self.good_start()[1])
+
+    def test_a_write_that_fails(self):
+        self.good_start()
+        self.kernel('two')
+        self.setenv(saved_entry='two')
+        self.assertTrue(self.stages())
+        self.login()
+        # The kernel is the first file, and the first that is too long
+        said = self.do('shutdown', preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_FSIZE, (200, 200)))
+        self.assertIn('no direct start: [Errno 27]', said)
+        self.assertEqual(self.good_start(), (False, 'direct start next, with new files\n'))
+        self.assertEqual((self.root / 'boot/efi/aurora/direct/Image').read_bytes(),
+                         (self.root / 'boot/vmlinuz-two').read_bytes())
 
     def test_another_stage_2_for_direct_starts(self):
-        self.env['AURA'] = str(self.put('var/lib/aura.bin', b'mine ##aura_ver##1.0.0b24\0'))
+        self.put('var/lib/aura.bin', b'mine ##aura_ver##1.0.0b24\0')
+        self.env['AURA'] = '/var/lib/aura.bin'
         self.good_start()
         self.assertTrue((self.root / 'boot/efi/m1n1/boot-direct.bin').read_bytes().startswith(b'mine'))
 
@@ -364,23 +452,34 @@ class DirectBootTests(unittest.TestCase):
             'not an aura image': lambda: self.put('usr/lib/aurora-boot/aura.bin', 'x'),
             'damaged': lambda: self.put('usr/lib/modules/one/dtb/apple/t8152-j873g.dtb', b'\xd0\x0d\xfe\xedcut'),
             'no device tree for j999': lambda: self.put('proc/device-tree/compatible', 'apple,j999\0'),
+            'only Stage 2 can choose': lambda: self.tree('one', 't8152-j873g-fw28', b''),
             'unknown format': lambda: self.put('boot/initramfs-one.img', ''),
             'no boot entry': lambda: self.setenv(saved_entry='gone'),
-            'too long': lambda: (self.kernel('long', 'x' * 1100), self.setenv(saved_entry='long')),
+            'boot entry: Stage 2 cannot read the line': lambda: (
+                self.kernel('long', 'x' * 1100), self.setenv(saved_entry='long')),
             'more than one initramfs': lambda: self.setenv(tuned_initrd='/more.img'),
+            'has a line twice': lambda: self.put('boot/loader/entries/one.conf', (
+                self.root / 'boot/loader/entries/one.conf').read_text() + 'initrd /more.img\n'),
+            "only GRUB knows '$extra'": lambda: self.kernel('one', 'ro $extra'),
             'not the partition': lambda: self.put('proc/device-tree/chosen/aurora,efi-system-partition', 'other'),
             'sets the kernel options': lambda: self.put('etc/aura.conf', 'chosen.bootargs=quiet\n'),
+            # Stage 2 would lose what follows them: what to start, and the ESP that Stage 1 names
+            'cannot read the line': lambda: self.put('etc/aura.conf', f'chosen.long={"x" * 1025}\n'),
+            'more than 8 "chosen." lines': lambda: self.put('etc/aura.conf', ''.join(
+                f'chosen.{n}=1\n' for n in range(9))),
             'signed files only': policy,
+            'other device trees': lambda: self.env.update(DTBS='/boot/mine'),
+            "only GRUB knows '$kernelopts'": lambda: self.kernel('one', '$kernelopts'),
         }
         for reason, damage in cases.items():
             with self.subTest(reason):
                 self.setUp()
                 self.good_start()
-                self.assertTrue(self.boot())
+                self.assertTrue(self.stages())
                 self.login()
                 damage()
                 self.assertIn(reason, self.do('shutdown'))
-                self.assertFalse(self.boot())
+                self.assertFalse(self.stages())
 
 
 if __name__ == '__main__':
