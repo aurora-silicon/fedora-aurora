@@ -1,6 +1,6 @@
 Name: update-aura
 Version: 20261124
-Release: 45%{?dist}.aurora
+Release: 46%{?dist}.aurora
 Summary: Transactional Aurora Stage 2 updates with retained-kernel DTB checks
 License: MIT
 URL: https://github.com/aurora-silicon/fedora-aurora
@@ -302,10 +302,14 @@ AURORA_RPM_TRANSACTION_PID=$PPID %{_sbindir}/update-aura --transaction-begin || 
 %ghost %{_sharedstatedir}/aurora-direct-boot/state.json
 
 %changelog
-* Sun Dec 27 2026 boogerlad <boogerlad@gmail.com> - 20261124-45
+* Wed Dec 30 2026 boogerlad <boogerlad@gmail.com> - 20261124-46
 - Add aurora-direct-boot: start Linux from Stage 2, without U-Boot and GRUB, and
   through GRUB after any start that was not good. Off until it is enabled.
 - A Stage 2 update in such a start waits for the next one, which goes through GRUB.
+
+* Fri Dec 25 2026 kaczordodgers <336236323+kaczordodgers@users.noreply.github.com> - 20261124-45
+- Compose Stage 2 from the kernel of GRUB's first entry when the GRUB default
+  names an entry that is gone, even if that kernel is still installed.
 
 * Thu Dec 24 2026 Ryan Murray <81541646+RyanTheTide@users.noreply.github.com> - 20261124-39
 - Updates no longer print "Stage 1 lacks CTXR pin support": no released boot
