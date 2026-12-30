@@ -2372,4 +2372,18 @@ class SpecTests(unittest.TestCase):
         platform = (ROOT / 'packages/aurora-platform/aurora-platform.spec').read_text()
         core = platform.split('%package core', 1)[1].split('%description core', 1)[0]
         self.assertRegex(core, r'(?m)^Requires: aurora-control$')
+    def test_usb_block_devices_cap_dirty_writeback_ratio(self):
+        d = ROOT / 'packages' / 'aurora-platform'
+        rule = (d / '65-aurora-usb-bdi-strict-limit.rules').read_text()
+        self.assertIn('SUBSYSTEM=="block"', rule)
+        self.assertIn('ENV{DEVTYPE}=="disk"', rule)
+        self.assertIn('SUBSYSTEMS=="usb"', rule)
+        self.assertIn('ATTR{bdi/max_ratio}="40"', rule)
+        self.assertIn('ATTR{bdi/strict_limit}="1"', rule)
+        spec = (d / 'aurora-platform.spec').read_text()
+        self.assertRegex(spec, r'(?m)^Source\d+: 65-aurora-usb-bdi-strict-limit\.rules$')
+        self.assertIn('%{_udevrulesdir}/65-aurora-usb-bdi-strict-limit.rules',
+                      spec.split('%install', 1)[1].split('%files', 1)[0])
+        core_files = spec.split('%files core', 1)[1].split('%files selinux', 1)[0]
+        self.assertIn('%{_udevrulesdir}/65-aurora-usb-bdi-strict-limit.rules', core_files)
 if __name__ == '__main__': unittest.main()
