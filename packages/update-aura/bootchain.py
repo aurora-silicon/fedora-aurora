@@ -2247,7 +2247,10 @@ class Update:
         esp = self.env.get('ESP_ROOT')
         if not esp:
             return None
-        file = self.path(esp) / 'aurora/install-ids'
+        directory = self.path(esp) / 'aurora'
+        if directory.is_symlink():
+            return None
+        file = directory / 'install-ids'
         if file.is_symlink() or not file.is_file():
             return None
         fields = {}
@@ -2264,11 +2267,16 @@ class Update:
         if fields.get('format') != '1' or not re.fullmatch(
                 r'[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}', partuuid):
             return None
+        link = self.path(f'/dev/disk/by-partuuid/{partuuid}')
+        if not link.is_symlink():
+            return None
         try:
-            name = self.path(f'/dev/disk/by-partuuid/{partuuid}').resolve().name
+            resolved = link.resolve(strict=True)
         except (OSError, RuntimeError):
             return None
-        return name if name in devices else None
+        if resolved.parent != self.path('/dev').resolve():
+            return None
+        return resolved.name if resolved.name in devices else None
 
     def sanity(self):
         source = subprocess.check_output(['findmnt', '-nro', 'SOURCE', '--target', '/'], text=True).strip()
