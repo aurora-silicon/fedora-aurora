@@ -1,11 +1,11 @@
-%global commit 1c861575ca9bd94f54dd35d699246cd81ae2c71f
+%global commit df9dde306bdb839a4566300500c0b0a2b236a41a
 %global installer_commit 6b6126d4a91da6ceb02a99e99c8666d8372cefc7
 # Only these helpers run in macOS Recovery, where /usr/bin/sh is absent.
 %global __brp_mangle_shebangs_exclude_from ^%{_prefix}/lib/aurora/aurora-(stage1-enrol|auth-pty)[.]sh$
 
 Name: aurora-stub-tools
 Version: 0.1.0
-Release: 6%{?dist}
+Release: 7%{?dist}
 Summary: Aurora Silicon APFS and boot-stub upgrade tools
 License: MIT OR GPL-2.0-only
 URL: https://github.com/aurora-silicon/apfs
@@ -90,8 +90,8 @@ install -Dm0644 docs/upgrade-stub.md %{buildroot}%{_docdir}/%{name}/upgrade-stub
 %license %{_licensedir}/%{name}/Unicode-3.0.txt
 
 %changelog
-* Thu Dec 31 2026 Ryan Murray <ryan@aurorasilicon.org> - 0.1.0-6
-- Update aurora-stub and apfuse for the 27.2 stub upgrade (apfs 1c861575).
+* Thu Dec 31 2026 Ryan Murray <ryan@aurorasilicon.org> - 0.1.0-7
+- Update aurora-stub and apfuse for the 27.2 stub upgrade (apfs df9dde30).
 
 * Mon Dec 21 2026 Ryan Murray <ryan@aurorasilicon.org> - 0.1.0-3
 - aurora-stub: say when an upgrade needs root or a newer macOS, grow upgraded
