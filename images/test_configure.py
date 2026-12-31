@@ -164,7 +164,7 @@ class ConfigureTests(unittest.TestCase):
                 # dnf5 fails on a requested package that matches only excluded ones.
                 self.assertFalse(names & exclusions, names & exclusions)
                 self.assertTrue({"amd-gpu-firmware", "intel-gpu-firmware", "nvidia-gpu-firmware"} <= names)
-                self.assertTrue({"mt7xxx-firmware", "realtek-firmware"} <= names)
+                self.assertTrue({"mt7xxx-firmware", "realtek-firmware", "iwlwifi-mvm-firmware"} <= names)
                 self.assertFalse((out / "repositories/asahi.xml").exists())
                 self.assertEqual((out / "root/etc/yum.repos.d/aurora.repo").read_text(), re.sub(
                     r"(?m)^baseurl=.*$", "baseurl=https://packages.example.org/fedora/$releasever/aarch64",
@@ -550,10 +550,14 @@ class ConfigureTests(unittest.TestCase):
                 base = ET.parse(output / "components/base.xml")
                 common = base.findall(".//packages[@profiles='Common']")
                 self.assertTrue(any(g.find("package[@name='linux-firmware']") is not None for g in common))
+                self.assertTrue(any(g.find("package[@name='aurora-extra-hardware-firmware']") is not None for g in common))
                 excluded = {n.get("name") for g in common for n in g.iter("ignore")}
                 self.assertNotIn("linux-firmware", excluded)
-                self.assertLessEqual({"brcmfmac-firmware", "iwlwifi-mvm-firmware", "cirrus-audio-firmware",
-                                      "amd-ucode-firmware"}, excluded)
+                self.assertNotIn("mt7xxx-firmware", excluded)
+                self.assertNotIn("realtek-firmware", excluded)
+                self.assertNotIn("iwlwifi-mvm-firmware", excluded)
+                self.assertLessEqual({"amd-ucode-firmware", "intel-audio-firmware",
+                                      "intel-npu-firmware", "qcom-firmware"}, excluded)
 
     def test_images_keep_the_stock_video_player(self):
         for profile in ("fedora-gnome", "fedora-kde", "fedora-minimal"):

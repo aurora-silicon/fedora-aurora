@@ -3,7 +3,7 @@
 
 Name: aurora-platform
 Version: 44
-Release: 102%{?dist}
+Release: 103%{?dist}
 Summary: Aurora Apple Silicon hardware stack
 License: MIT
 URL: https://github.com/aurora-silicon/fedora-aurora
@@ -163,6 +163,7 @@ Requires: aurora-cec
 Requires: aurora-control
 # Wake for network access (magic packet) follows the power adapter.
 Requires: ethtool iw
+Requires: aurora-extra-hardware-firmware = %{version}-%{release}
 Requires: python3
 Requires: (aurora-platform-selinux = %{version}-%{release} if selinux-policy-%{selinuxtype})
 # Split GNOME's top-bar date and time around the display notch or cutout on
@@ -210,10 +211,12 @@ before the policy is loaded, so it carries the kernel's label, and every
 boot logged a denial for it.
 
 %package -n aurora-extra-hardware-firmware
-Summary: Firmware for optional network adapters
-Requires: atheros-firmware brcmfmac-firmware iwlbluetooth-firmware
-Requires: iwlegacy-firmware iwlwifi-dvm-firmware iwlwifi-mld-firmware iwlwifi-mvm-firmware
-Requires: mt7xxx-firmware realtek-firmware
+Summary: Firmware for hot-pluggable peripheral adapters
+Requires: atheros-firmware brcmfmac-firmware cirrus-audio-firmware
+Requires: iwlbluetooth-firmware iwlegacy-firmware
+Requires: iwlwifi-dvm-firmware iwlwifi-mld-firmware iwlwifi-mvm-firmware
+Requires: libertas-firmware mt7xxx-firmware nxpwireless-firmware
+Requires: qcom-wwan-firmware realtek-firmware tiwilink-firmware
 
 %description -n aurora-extra-hardware-firmware
 Firmware for optional wireless network and Bluetooth adapters. Built-in Mac
@@ -536,6 +539,11 @@ fi
 %{_unitdir}/user@.service.d/60-aurora-gdm-monitors-sync.conf
 
 %changelog
+* Wed Dec 30 2026 Ryan Murray <ryan@aurorasilicon.org> - 44-103
+- Require aurora-extra-hardware-firmware from aurora-platform-core and add
+  cirrus-audio, libertas, nxpwireless, qcom-wwan and tiwilink firmware so
+  hot-pluggable USB, Thunderbolt and PCIe peripherals work out of the box.
+
 * Mon Dec 28 2026 DjDeveloperr <hey@djdev.me> - 44-102
 - aurora-platform-core: drop MALLOC_TRIM_THRESHOLD_=65536 and
   glibc.malloc.trim_threshold=65536 from 50-aurora-mem-8gb so glibc keeps

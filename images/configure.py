@@ -49,8 +49,11 @@ PACKAGES = {
         # The tg3 driver needs tigon/tg357766.bin for BCM57766 Ethernet.
         "linux-firmware",
         "amd-gpu-firmware", "intel-gpu-firmware", "nvidia-gpu-firmware",
-        # USB Wi-Fi adapters work when plugged in, also as the only way online.
-        "mt7xxx-firmware", "realtek-firmware",
+        # USB Wi-Fi and Thunderbolt/PCIe wireless adapters work when plugged in,
+        # also as the only way online; listing iwlwifi-mvm-firmware here also
+        # drops upstream's inherited <ignore> so aurora-extra-hardware-firmware
+        # resolves cleanly in dnf5.
+        "mt7xxx-firmware", "realtek-firmware", "iwlwifi-mvm-firmware",
         # Flatpak apps load GL and Vulkan from the runtime's GL extension, not
         # the host: without GL.aurora they run Flathub's GL.default Mesa.
         "aurora-flatpak-gl",
@@ -66,6 +69,12 @@ PACKAGES = {
         # USB4 and Thunderbolt devices get their PCIe tunnel once bolt
         # authorizes them; aurora-platform-core requires it too.
         "bolt",
+        # Hot-pluggable peripheral firmware, cellular/modem mode switching,
+        # foreign disk filesystems, and USB smart card readers.
+        "aurora-extra-hardware-firmware",
+        "usb_modeswitch", "ModemManager",
+        "exfatprogs", "ntfs-3g", "f2fs-tools", "xfsprogs", "udftools",
+        "pcsc-lite", "pcsc-lite-ccid",
     ]),
     # Desktop images boot to the Aurora splash: aura's logo, kept still, with a spinner.
     "components/desktop-environments.xml": ("DesktopCommon", [
@@ -88,16 +97,12 @@ INSTALLED = (
     {name for _, names in PACKAGES.values() for name in names}
     | {name for groups in PROFILE_PACKAGES.values() for _, names in groups for name in names}
 )
-# Keep split firmware packages for unrelated hardware out of the image.
-# The installer provisions the target Mac's wireless firmware separately.
+# Keep split firmware packages for unrelated host x86/SoC hardware out of the
+# image while allowing hot-pluggable USB/PCIe/Thunderbolt peripheral firmware.
 STOCK_FIRMWARE = [
     "amd-ucode-firmware",
-    "atheros-firmware", "brcmfmac-firmware", "cirrus-audio-firmware",
     "intel-audio-firmware", "intel-npu-firmware",
-    "iwlbluetooth-firmware", "iwlegacy-firmware", "iwlwifi-dvm-firmware",
-    "iwlwifi-mld-firmware", "iwlwifi-mvm-firmware", "libertas-firmware",
-    "nxpwireless-firmware",
-    "qcom-firmware", "qcom-wwan-firmware", "tiwilink-firmware",
+    "qcom-firmware",
 ]
 EXCLUDED = {
     "components/base.xml": ("Common", STOCK_FIRMWARE),
