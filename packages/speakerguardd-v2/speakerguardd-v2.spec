@@ -39,6 +39,7 @@ Requires: python3 alsa-utils pipewire-utils systemd policycoreutils
 # ports; aurora-audio 4.1-11 keeps a jack Mac's built-in card on HiFi with
 # nothing plugged in, so it must be there first (asahi-audio#24).
 Requires: aurora-audio >= 4.1-11
+Conflicts: aurora-speaker-upgrade < 0.1-0.63
 %{?systemd_requires}
 
 %description
