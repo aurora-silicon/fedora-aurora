@@ -114,16 +114,39 @@ class SpecTests(unittest.TestCase):
         text = (d / 'aurora-logos.spec').read_text()
         files = text.split('%files', 1)[1].split('%changelog', 1)[0]
         self.assertIn('%{_datadir}/icons/hicolor/*/places/start-here.svg', files)
+        self.assertIn('%{_datadir}/icons/hicolor/*/places/start-here-kde-fedora.svg', files)
+        self.assertIn('%{_datadir}/icons/hicolor/scalable/apps/start-here.svg', files)
         self.assertNotIn('start-here.png', text)
         installed = re.findall(r'breeze-start-here-kde-\$size\.svg \\\n\s+(\S+)', text)
         self.assertEqual(installed, ['%{buildroot}%{_datadir}/icons/hicolor/${size}x${size}/places/start-here.svg',
                                      '%{buildroot}%{_datadir}/icons/hicolor/${size}x${size}@2/places/start-here.svg'])
+        for path in (
+            '%{buildroot}%{_datadir}/icons/hicolor/48x48/places/start-here.svg',
+            '%{buildroot}%{_datadir}/icons/hicolor/scalable/places/start-here.svg',
+            '%{buildroot}%{_datadir}/icons/hicolor/32x32@2/places/start-here.svg',
+            '%{buildroot}%{_datadir}/icons/hicolor/48x48@2/places/start-here.svg',
+        ):
+            self.assertIn(path, text)
         for size in (16, 22, 24, 32, 64, 96):
             self.assertIn('class="ColorScheme-Text"', (d / f'breeze-start-here-kde-{size}.svg').read_text())
         self.assertRegex(text, r'(?m)^License: MIT AND LGPL-3\.0-or-later$')
+        self.assertRegex(text, r'(?m)^Requires: hicolor-icon-theme$')
         self.assertIn('%license breeze-COPYING-ICONS', files)
         self.assertIn('version 3 of the License, or (at your option) any later version', (d / 'breeze-COPYING-ICONS').read_text())
         self.assertIn('AuroraLogo-256.png %{buildroot}%{_datadir}/pixmaps/system-logo-white.png', text)
+        for alias in ('fedora-logo-icon', 'distributor-logo', 'fedora-asahi-remix-logo', 'fedora-asahi-remix-logo-icon'):
+            self.assertIn(f'%{{_datadir}}/icons/hicolor/*/apps/{alias}.*', files)
+        for pixmap in (
+            'fedora_logo_med.png',
+            'fedora_whitelogo_med.png',
+            'fedora-logo.png',
+            'fedora-logo-small.png',
+            'fedora-gdm-logo.png',
+            'fedora_whitelogo.svg',
+            'fedora-logo-sprite.svg',
+        ):
+            self.assertIn(f'%{{_datadir}}/pixmaps/{pixmap}', files)
+        self.assertIn('gtk-update-icon-cache -f -q %{_datadir}/icons/hicolor', text)
     def test_release_replaces_fedora_asahi_remix_identity(self):
         # fedora-asahi-remix-release-identity-* own /usr/lib/os-release and
         # provide fedora-asahi-remix-release-identity, not Fedora's names, so
@@ -1412,9 +1435,14 @@ class SpecTests(unittest.TestCase):
             out = Path(tmp) / 'forks.repo'
             subprocess.run([sys.executable, '-I', str(script), 'write', str(out), str(listing)], check=True)
             self.assertEqual(out.read_text(), text)
-        for workflow in ['publish.yml', 'publish-edge.yml']:
-            self.assertIn('scripts/check-fork-excludes check packages/aurora-repos/aurora-forks.repo',
-                          (ROOT / '.github' / 'workflows' / workflow).read_text())
+        workflows = ROOT / '.github' / 'workflows'
+        self.assertIn('scripts/check-fork-excludes check packages/aurora-repos/aurora-forks.repo',
+                      (workflows / 'publish-edge.yml').read_text())
+        # publish.yml checks the list inside the set's own aurora-repos package:
+        # frozen Fedora 44 ships an older one than main has.
+        publish = (workflows / 'publish.yml').read_text()
+        self.assertIn('./usr/share/dnf5/repos.override.d/60-aurora-forks.repo > /tmp/aurora-forks.repo', publish)
+        self.assertIn('scripts/check-fork-excludes check /tmp/aurora-forks.repo complete-rpms', publish)
         self.assertIn('bash /src/scripts/test-fork-excludes /src/packages/aurora-repos',
                       (ROOT / '.github' / 'workflows' / 'checks.yml').read_text())
     def test_splash_keeps_the_bootloader_logo_in_place(self):
