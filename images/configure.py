@@ -108,6 +108,23 @@ EXCLUDED = {
         "im-chooser", "im-chooser-common",
     ]),
 }
+# Profile-specific packages excluded from a single upstream desktop profile.
+# No Apple Silicon Mac has a touchscreen, so virtual keyboards only consume
+# idle RAM and GPU memory; keeping Akonadi out prevents weak dependencies from
+# re-introducing mysqld/kalendarac once kde-pim is dropped below.
+PROFILE_EXCLUDED = {
+    "components/desktop-environments.xml": [
+        ("KDE-Desktop", [
+            "plasma-keyboard", "maliit-keyboard",
+            "akonadi-server", "akonadi-server-mysql", "kdepim-runtime",
+        ]),
+    ],
+}
+# Upstream collections dropped to match Aurora's other KDE images and avoid
+# heavy idle background services (Akonadi, MariaDB/mysqld, kalendarac) on 8 GB Macs.
+REMOVED_COLLECTIONS = {
+    "kde-pim",
+}
 # Quiet by default: the splash (desktops) or a clean console, with failures
 # still reported. systemd shows status only when a unit fails or stalls.
 QUIET_BOOT = ["quiet", "loglevel=3", "rd.udev.log_level=3", "systemd.show_status=auto"]
@@ -259,6 +276,8 @@ exit 0
             for node in list(parent):
                 if node.tag == "package" and node.get("name") in REPLACED | set(STOCK_FIRMWARE):
                     parent.remove(node)
+                if node.tag == "namedCollection" and node.get("name") in REMOVED_COLLECTIONS:
+                    parent.remove(node)
                 if node.tag == "ignore":
                     name = node.get("name", "")
                     # Apply the full Aurora list once to the Common profile.
@@ -290,6 +309,9 @@ exit 0
           for selected_profile, packages in groups),
         *((name, selected_profile, packages, "ignore", True)
           for name, (selected_profile, packages) in EXCLUDED.items()),
+        *((name, selected_profile, packages, "ignore", True)
+          for name, groups in PROFILE_EXCLUDED.items()
+          for selected_profile, packages in groups),
     ]
     for name, selected_profile, packages, tag, verify_profile in additions:
         path = destination / name
@@ -503,6 +525,11 @@ exit 0
             for name, (_, packages) in PACKAGES.items()
         },
         "excluded_packages": {name: packages for name, (_, packages) in EXCLUDED.items()},
+        "profile_excluded_packages": {
+            name: {selected_profile: packages for selected_profile, packages in groups}
+            for name, groups in PROFILE_EXCLUDED.items()
+        },
+        "removed_collections": sorted(REMOVED_COLLECTIONS),
         "build_command": ["kiwi-ng", "--target-arch=aarch64", "--type=oem", f"--profile={PROFILES[profile]}",
                           "system", "build", "--description", str(destination.resolve()),
                           "--target-dir", str(destination.resolve().with_name(destination.name + "-image"))],

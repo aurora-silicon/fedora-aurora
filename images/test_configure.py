@@ -43,9 +43,18 @@ class ConfigureTests(unittest.TestCase):
           <preferences><release-version>44</release-version><rpm-check-signatures>true</rpm-check-signatures></preferences>
           <include from="this://./repositories/asahi.xml"/></image>''')
         for path, (profile, _) in configure.PACKAGES.items():
+            extra_profile_names = list(dict.fromkeys([
+                *(extra for extra, _ in configure.PROFILE_PACKAGES.get(path, [])),
+                *(extra for extra, _ in configure.PROFILE_EXCLUDED.get(path, [])),
+            ]))
             extra_profiles = "".join(
-                f'<profile name="{extra}"/>'
-                for extra, _ in configure.PROFILE_PACKAGES.get(path, [])
+                f'<profile name="{extra}"/>' for extra in extra_profile_names
+            )
+            extra_collections = (
+                '<packages type="image" profiles="KDE-Desktop">'
+                '<namedCollection name="kde-desktop-environment"/>'
+                '<namedCollection name="kde-pim"/></packages>'
+                if path == "components/desktop-environments.xml" else ""
             )
             (cls.source / path).write_text(
                 f'<image><profiles><profile name="{profile}"/>{extra_profiles}</profiles>'
@@ -55,7 +64,7 @@ class ConfigureTests(unittest.TestCase):
                 '<ignore name="linux-firmware"/>'
                 '<ignore name="amd-gpu-firmware"/><ignore name="intel-gpu-firmware"/>'
                 '<ignore name="nvidia-gpu-firmware"/><ignore name="iwlwifi-mvm-firmware"/>'
-                '<ignore name="qcom-firmware"/><ignore name="dracut-config-rescue"/></packages></image>')
+                f'<ignore name="qcom-firmware"/><ignore name="dracut-config-rescue"/></packages>{extra_collections}</image>')
 
         (cls.source / "repositories/asahi.xml").write_text("<image/>")
         (cls.source / "repositories/core.xml").write_text("<image>" + "".join(
@@ -743,6 +752,23 @@ class ConfigureTests(unittest.TestCase):
         self.assertEqual(receipt["excluded_packages"]["components/desktop-environments.xml"],
                          configure.EXCLUDED["components/desktop-environments.xml"][1])
 
+    def test_kde_images_leave_out_kde_pim_and_virtual_keyboards(self):
+        out = self.root / "kde-memory-trim"
+        receipt = self.prepare(out)
+        tree = ET.parse(out / "components/desktop-environments.xml").getroot()
+        collections = {node.get("name") for node in tree.iter("namedCollection")}
+        self.assertIn("kde-desktop-environment", collections)
+        self.assertNotIn("kde-pim", collections)
+        ignored = {node.get("name") for group in tree.iter("packages")
+                   if group.get("profiles") == "KDE-Desktop" for node in group.iter("ignore")}
+        self.assertTrue({"plasma-keyboard", "maliit-keyboard",
+                         "akonadi-server", "akonadi-server-mysql", "kdepim-runtime"} <= ignored)
+        self.assertEqual(receipt["removed_collections"], ["kde-pim"])
+        self.assertEqual(
+            receipt["profile_excluded_packages"]["components/desktop-environments.xml"]["KDE-Desktop"],
+            configure.PROFILE_EXCLUDED["components/desktop-environments.xml"][0][1],
+        )
+
     def test_rejects_changed_upstream_units_and_desktop_profiles(self):
         def drop_units(source):
             path = source / "config.sh"
@@ -756,9 +782,14 @@ class ConfigureTests(unittest.TestCase):
             path = source / "components/desktop-environments.xml"
             path.write_text(path.read_text().replace('name="GNOME-Desktop"', 'name="GNOME"'))
 
+        def rename_kde_profile(source):
+            path = source / "components/desktop-environments.xml"
+            path.write_text(path.read_text().replace('name="KDE-Desktop"', 'name="KDE"'))
+
         for name, edit, message in (("no-units", drop_units, "first-boot units"),
                                     ("no-desktop", rename_profile, "DesktopCommon"),
-                                    ("no-gnome", rename_gnome_profile, "GNOME-Desktop")):
+                                    ("no-gnome", rename_gnome_profile, "GNOME-Desktop"),
+                                    ("no-kde", rename_kde_profile, "KDE-Desktop")):
             with self.subTest(name=name):
                 source, lock = self.variant(f"upstream-{name}", edit)
                 with self.assertRaisesRegex(ValueError, message):
