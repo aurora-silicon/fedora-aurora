@@ -1,9 +1,9 @@
 # aurora-silicon/linux compiles the kernel once for every distribution
 # (.github/workflows/kernel-dist.yml there). This recipe packages that build:
 # uname -r, the modules and their signatures are the same on each of them.
-# The published build of this commit, dist-release-7.4.0-aurora26:
-%global commit 19fb5b8d384197fb79d5b9ac36ca65694627e953
-%global krel 7.4.0-aurora26
+# The published build of this commit, dist-release-7.4.0-aurora28:
+%global commit 79c84a73aea122f41ba97c69faf58320d43b8234
+%global krel 7.4.0-aurora28
 %global debug_package %{nil}
 # rpm's strip passes would rewrite each .ko and drop its signature, so they are
 # off; %%check verifies the signatures.
@@ -23,7 +23,7 @@
 Name: kernel-aurora
 Version: 7.4.0
 # aurora<build>.<packaging>: the second number is this recipe's own.
-Release: aurora26.1%{?dist}
+Release: aurora28.1%{?dist}
 Summary: Aurora kernel for Apple Silicon Macs
 License: GPL-2.0-only
 URL: https://github.com/aurora-silicon/linux
@@ -284,6 +284,28 @@ fi
 %{_docdir}/aurora-userpages/
 
 %changelog
+* Thu Dec 31 2026 Aurora Silicon <hey@djdev.me> - 7.4.0-aurora28.1
+- Linux 7.4, from aurora-silicon/linux at 79c84a7.
+- Macs with M1 and M2: corrected a graphics stall that could require a restart.
+- Macs with M5: corrected how the driver and graphics chip share work lists at sign-in.
+- Macs with M5: after a program stops the graphics chip, other programs no longer wait on it.
+- M4 Pro, M4 Max and M5 models: corrected two work-reuse issues in the graphics driver.
+- M4 Pro, M4 Max, M5 models, M6 and MacBook Neo: deep sleep works again after a graphics fault.
+
+* Tue Dec 29 2026 Aurora Silicon <hey@djdev.me> - 7.4.0-aurora27.1
+- Linux 7.4, from aurora-silicon/linux at ec75a78.
+- MacBook Air with M4: no more restart when signing in to KDE Plasma with
+  the display set to "Prefer color accuracy".
+- Macs with M5, M5 Pro or M5 Max no longer freeze when Center Stage or
+  another program uses the image scaler.
+- Wi-Fi and Bluetooth come back without errors after sleep on Macs with
+  M2 Pro, M2 Max, M2 Ultra or M3.
+- Wi-Fi reconnects faster after its driver was reloaded.
+- Virtual machines no longer stall at the start on the M4 Max.
+- Long HEVC recordings and streams without B-frames decode to the end.
+- The graphics chip leaves its heat limit even when a sensor reading
+  fails.
+
 * Mon Dec 28 2026 Aurora Silicon <hey@djdev.me> - 7.4.0-aurora26.1
 - Linux 7.4, from aurora-silicon/linux at 19fb5b8.
 - The fans of the 14-inch MacBook Pro with M2 Pro start in time under

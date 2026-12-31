@@ -1,6 +1,6 @@
 Name: update-aura
 Version: 20261124
-Release: 40%{?dist}.aurora
+Release: 47%{?dist}.aurora
 Summary: Transactional Aurora Stage 2 updates with retained-kernel DTB checks
 License: MIT
 URL: https://github.com/aurora-silicon/fedora-aurora
@@ -258,11 +258,15 @@ AURORA_RPM_TRANSACTION_PID=$PPID %{_sbindir}/update-aura --transaction-begin || 
 %config(noreplace) %{_sysconfdir}/profile.d/aurora-upgrade-offer.sh
 
 %changelog
-* Mon Dec 28 2026 David Tal <95068538+tuxpepe1893@users.noreply.github.com> - 20261124-40
+* Mon Dec 28 2026 David Tal <95068538+tuxpepe1893@users.noreply.github.com> - 20261124-47
 - Verify the inner payload record for enforcing Aura images.
 - Accept exactly the owner's UEFI seed in the composed U-Boot and verify
   signed Stage 2 candidates before publishing them. Require a signer when
   Stage 1 enforces signatures.
+
+* Fri Dec 25 2026 kaczordodgers <336236323+kaczordodgers@users.noreply.github.com> - 20261124-45
+- Compose Stage 2 from the kernel of GRUB's first entry when the GRUB default
+  names an entry that is gone, even if that kernel is still installed.
 
 * Thu Dec 24 2026 Ryan Murray <81541646+RyanTheTide@users.noreply.github.com> - 20261124-39
 - Updates no longer print "Stage 1 lacks CTXR pin support": no released boot
