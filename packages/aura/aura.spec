@@ -1,7 +1,7 @@
 %global debug_package %{nil}
-%global commit 31d222858abed8e8e03c54f5afe68fd210c07957
-# Stage 2 is release/1.0.0b23.4 (31d222858abe), carrying both former patches
-# upstream (e709328e J614s ISP, d8426321 T8140 encoder 1 off).
+%global commit 97081056c2dd2ca60e79e786904046b7c774c009
+# Stage 2 is release/1.0.0b23.4 (97081056c2dd), carrying both former patches
+# upstream (e709328e J614s ISP, d8426321 T8140 encoder 1 off) plus aura#1156.
 %global release_tag v1.0.0b23.4
 # Isolate the Stage 1 build and its tools even when the release pins match.
 %global stage1_commit 11f47bfdc777da4dbbc44524ffe83883099c4c5e
@@ -41,7 +41,7 @@ Requires: aurora-ctxr-execmem
 Aurora bootloader for Apple Silicon. Built from the recorded Aurora source revision.
 
 %prep
-%autosetup -p1 -n aura-31d222858abed8e8e03c54f5afe68fd210c07957
+%autosetup -p1 -n aura-97081056c2dd2ca60e79e786904046b7c774c009
 mkdir -p ../stage1-src
 tar -xzf %{SOURCE1} --strip-components=1 -C ../stage1-src
 rm -rf ../stage1-release
@@ -115,17 +115,18 @@ install -Dm644 ../stage1-src/tools/recovery/enroll-stage1.sh %{buildroot}%{_data
 %{_datadir}/aura/
 
 %changelog
-* Tue Dec 30 2026 Ryan Murray <ryan@aurorasilicon.org> - 1.0.0~b23.4-1
-- Build ESP Stage 2 from release/1.0.0b23.4 (31d222858abe): enables 27.2 GPU
+* Thu Dec 31 2026 Ryan Murray <ryan@aurorasilicon.org> - 1.0.0~b23.4-1
+- Build ESP Stage 2 from release/1.0.0b23.4 (97081056c2dd): enables 27.2 GPU
   handoff on M3 Max (J514c, J514m, J516m) and 27.2 native internal display on
   J514m/J516m (aura#1030), adds M4 Pro Mac mini dcpext-only 27.2 display
   handoff (aura#1083), M5 Pro Mac mini disp0-absent HDMI routing (aura#1099)
-  and T6050 HDMI PHY calibration (aura#1038), NVRAM read-only guard on ADT/DT
-  mismatch (aura#1040), ADT PCIe lane-cfg programming (aura#1041), multi-die
-  SMP bank decoding (aura#1032), and sparse T8152 SMP (aura#1034), while
-  retaining both 1.0.0~b23.2-2 fixes (J614s ISP handoff and MacBook Neo
-  encoder 1 off, dropping Patch0/Patch1). Stage 1, its tools, and the
-  vendored published Stage 1 binaries stay at v1.0.0b23.
+  with second-die HDMI left to Linux for M5 Ultra J775d (aura#1156) and T6050
+  HDMI PHY calibration (aura#1038), NVRAM read-only guard on ADT/DT mismatch
+  (aura#1040), ADT PCIe lane-cfg programming (aura#1041), multi-die SMP bank
+  decoding (aura#1032), and sparse T8152 SMP (aura#1034), while retaining both
+  1.0.0~b23.2-2 fixes (J614s ISP handoff and MacBook Neo encoder 1 off,
+  dropping Patch0/Patch1). Stage 1, its tools, and the vendored published
+  Stage 1 binaries stay at v1.0.0b23.
 
 * Sun Dec 27 2026 Ryan Murray <ryan@aurorasilicon.org> - 1.0.0~b23.2-2
 - MacBook Neo: leave the second video encoder off (Patch1). With system
