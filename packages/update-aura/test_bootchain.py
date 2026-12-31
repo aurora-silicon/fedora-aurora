@@ -2434,6 +2434,41 @@ soc@200000000 {{ {first_soc} }}; soc@2308000000 {{}}; soc {{ {plain_soc} }}; }};
             with self.assertRaisesRegex(bootchain.Refused, 'root is not mounted on NVMe'):
                 bootchain.Update(self.root, env).sanity()
 
+            with self.subTest(case='symlinked aurora directory'):
+                directory = self.root / 'esp/aurora'
+                real_dir = self.root / 'esp/real-aurora'
+                directory.rename(real_dir)
+                directory.symlink_to(real_dir.name)
+                try:
+                    with self.assertRaisesRegex(bootchain.Refused, 'root is not mounted on NVMe'):
+                        bootchain.Update(self.root, self.env).sanity()
+                finally:
+                    directory.unlink()
+                    real_dir.rename(directory)
+
+            with self.subTest(case='partition path is not a symlink'):
+                link.unlink()
+                link.write_text('../../sda3')
+                try:
+                    with self.assertRaisesRegex(bootchain.Refused, 'root is not mounted on NVMe'):
+                        bootchain.Update(self.root, self.env).sanity()
+                finally:
+                    link.unlink()
+                    link.symlink_to('../../sda3')
+
+            with self.subTest(case='partition link resolves outside /dev'):
+                outside = self.root / 'sda3'
+                outside.write_text('')
+                link.unlink()
+                link.symlink_to('../../../sda3')
+                try:
+                    with self.assertRaisesRegex(bootchain.Refused, 'root is not mounted on NVMe'):
+                        bootchain.Update(self.root, self.env).sanity()
+                finally:
+                    link.unlink()
+                    link.symlink_to('../../sda3')
+                    outside.unlink()
+
     def test_failed_marker_flush_never_changes_live_or_rearms(self):
         self.trial_setup()
         self.flush.side_effect = OSError('injected flush failure')
