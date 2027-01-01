@@ -424,6 +424,11 @@ class PrepareCtxrStage2(unittest.TestCase):
 
 
 class Recipes(unittest.TestCase):
+    def test_the_stage2_guard_does_not_count_the_wait_for_the_disk_password(self):
+        timer = (ROOT / 'packages/update-aura' / 'aurora-stage2-guard.timer').read_text()
+        self.assertRegex(timer, r'(?m)^OnActiveSec=12min$')
+        self.assertNotIn('OnBootSec', timer)
+
     def test_the_package_ships_the_tested_script_and_replaces_fedoras_files(self):
         spec = SPEC.read_text()
         self.assertRegex(spec, r'(?m)^Source0: update-aura$')
