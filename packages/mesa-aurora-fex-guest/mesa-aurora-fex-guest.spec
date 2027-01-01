@@ -10,9 +10,9 @@
 #            --define 'host_release 0.12.aurora.borealis.<12-hex>%%{?dist}' ...
 # Both lines provide mesa-dri-drivers and mesa-vulkan-drivers at their own
 # version-release, which is what this package requires.
-%{!?commit:%global commit 2529224ca88b352f41c25ad49548e920925b78aa}
+%{!?commit:%global commit c02d7c4a01a7f87b29bde87e1fc36e3c0fe4c433}
 %{!?host_version:%global host_version 27.0.0}
-%{!?host_release:%global host_release 22%{?dist}.aurora}
+%{!?host_release:%global host_release 23%{?dist}.aurora}
 %global debug_package %{nil}
 # Fedora's x86_64 build flags carry -m64 and would turn the i686 build into a
 # second x86_64 one; meson's release buildtype sets the optimisation instead.
@@ -252,6 +252,9 @@ fi
 %{_presetdir}/80-aurora-fex-mesa.preset
 
 %changelog
+* Fri Jan 01 2027 Ryan Murray <ryan@aurorasilicon.org> - 27.0.0-23
+- Update Mesa to c02d7c4a01a: Fix compiler abs/imad/16-bit integer/multisample MRT wrong-result bugs, stop refusing valid M3/M4 shaders, and normalize unused Vulkan sampler border colors for x86 FEX games.
+
 * Thu Dec 31 2026 Aurora Silicon <hey@djdev.me> - 27.0.0-22
 - Update Mesa guest to 2529224 (retains x86-64 ldconfig): Fixes a crash of the graphics driver that closed Clair Obscur: Expedition 33 shortly after the start (narrow late-scalarization fix).
 
