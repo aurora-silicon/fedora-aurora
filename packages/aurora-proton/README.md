@@ -15,7 +15,8 @@ release (for example `Aurora-Proton11-9-12.fc44`).
 Both halves of ntdll use the same prepared Wine tree. The Unix patches
 back off sustained explicit yields and cover alert futexes, adaptive spin,
 syscall dispatch, virtual queries and aborted uninterrupted sections. The PE
-patches add EL0 counter reads, GE-Proton11-9 fast wakeups and unwind caching.
+patches add EL0 counter reads, GE-Proton11-9 fast wakeups, unwind caching and
+ARM64EC `EcCodeBitMap` bounds checking against `HighestUserAddress`.
 GE already uses the same `0xcd0` exception frame on ARM64EC and x64.
 The manifest records the patch order and both replacement hashes.
 

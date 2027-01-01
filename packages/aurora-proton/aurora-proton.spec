@@ -11,7 +11,7 @@
 %global fex_commit 5e6559c6aaba71e11df2e2c3761b1c4adea4eb09
 %global vkd3d_commit 603cf8703d694acced2e42b1b9c9ef204af1eabe
 %global steam_native_commit 4d4e948f9119ecaa68b72e6b72b6597bbda318fb
-%global ntdll_patches wine-arm64-yield-spin-backoff.patch wine-win32u-message-poll-yield.patch wine-share-unaligned-image-sections.patch wine-arm64-alert-futex.patch wine-arm64-alert-adaptive-spin.patch wine-arm64-slim-syscall-dispatcher.patch wine-arm64-fast-emulation-return.patch wine-ntdll-virtual-query-seqlock.patch wine-uninterrupted-section-abort.patch wine-arm64-el0-qpc.patch ge-proton11-9/wine-arm64-futex-queue-fast-wake.patch wine-ntdll-unwind-seqlock-cache.patch ge-proton11-9/wine-ntdll-srwlock-shared-waiters.patch ge-proton11-9/wine-ntdll-futex-queue-ttas-hash.patch ge-proton11-9/wine-ntdll-sync-cache-contention.patch
+%global ntdll_patches wine-arm64-yield-spin-backoff.patch wine-win32u-message-poll-yield.patch wine-share-unaligned-image-sections.patch wine-arm64-alert-futex.patch wine-arm64-alert-adaptive-spin.patch wine-arm64-slim-syscall-dispatcher.patch wine-arm64-fast-emulation-return.patch wine-ntdll-virtual-query-seqlock.patch wine-uninterrupted-section-abort.patch wine-arm64-el0-qpc.patch ge-proton11-9/wine-arm64-futex-queue-fast-wake.patch wine-ntdll-unwind-seqlock-cache.patch ge-proton11-9/wine-ntdll-srwlock-shared-waiters.patch ge-proton11-9/wine-ntdll-futex-queue-ttas-hash.patch ge-proton11-9/wine-ntdll-sync-cache-contention.patch wine-arm64ec-ec-bitmap-bounds.patch
 %global ge_vkd3d_patches 0001-vkd3d-bound-present-waits-during-swapchain-drain.patch
 %global dxvk_commit 530c4915029ddec302d82b430d1e9126d8a96028
 %global ge_dxvk_patches layered-overlay-dxvk.patch dxgi-defer-initial-fullscreen-for-probe-swapchains.patch dxgi-follow-d3d12-fullscreen-client-resizes.patch dxgi-keep-fullscreen-on-focus-loss.patch black-desert-keep-fullscreen-on-focus-loss.patch assassins-creed-keep-fullscreen-on-focus-loss.patch starcraft2-disable-constant-buffer-streaming.patch
@@ -23,7 +23,7 @@
 %global proton_dir %{_datadir}/aurora-proton/%{revision}
 Name: aurora-proton
 Version: 11.9
-Release: 28%{?dist}
+Release: 29%{?dist}
 Summary: Native ARM64 Proton Wine modules, FEX Wine pair, DXVK and Borealis vkd3d-proton with verified first-launch GE preparation
 # Shipped: Wine's ntdll.so, ntdll.dll, winepulse.so, win32u.so and patches (LGPL-2.1-or-later), Aurora FEX
 # Wine DLLs and Unix libraries (MIT/Apache-2.0/BSL-1.0/BSD-3-Clause/GPL-2.0-only),
@@ -81,6 +81,7 @@ Source303: libdisplay-info-e31831929007a7b46c4150a43597a2ba73d0db76.tar.gz
 Source304: dxbc-spirv-2ecf5bc90a18faf8ed54d2e54f5bb973fdfc445f.tar.gz
 Patch0: wine-sve-guard.patch
 Patch1: wine-pulse-cap-8ch.patch
+Patch2: wine-arm64ec-ec-bitmap-bounds.patch
 ExclusiveArch: aarch64
 # verify-proton.py proves the packaged libraries need nothing beyond GE's originals.
 AutoReqProv: no
@@ -165,6 +166,7 @@ tar -xzf %{SOURCE204} -C aurora-vkd3d-src/subprojects/dxil-spirv/third_party/spi
 tar -xzf %{SOURCE205} -C aurora-vkd3d-src/subprojects/dxil-spirv/subprojects/dxbc-spirv --strip-components=1
 tar -xzf %{SOURCE206} -C aurora-vkd3d-src/subprojects/dxil-spirv/subprojects/dxbc-spirv/submodules/spirv_headers --strip-components=1
 tar -xzf %{SOURCE201} -C aurora-steam-native --strip-components=1
+install -Dm644 %{PATCH2} aurora-steam-native/proton/wine-arm64ec-ec-bitmap-bounds.patch
 for p in %{ge_vkd3d_patches}; do
   tar -xzOf %{SOURCE2} "proton-ge-custom-GE-Proton%{upstream_version}/patches/vkd3d-proton/$p" \
     | patch -d aurora-vkd3d-src -Np1 -F0 --no-backup-if-mismatch
@@ -290,6 +292,7 @@ install -Dm644 aurora-dxvk-src/subprojects/libdisplay-info/LICENSE %{buildroot}%
 install -Dm644 %{SOURCE10} %{buildroot}%{_docdir}/%{name}/README.md
 install -Dm644 %{PATCH0} %{buildroot}%{_docdir}/%{name}/wine-sve-guard.patch
 install -Dm644 %{PATCH1} %{buildroot}%{_docdir}/%{name}/wine-pulse-cap-8ch.patch
+install -Dm644 %{PATCH2} %{buildroot}%{_docdir}/%{name}/wine-arm64ec-ec-bitmap-bounds.patch
 install -Dm644 aurora-steam-native/proton/wine-win32u-vulkan-vr-ext-null-guard.patch %{buildroot}%{_docdir}/%{name}/wine-win32u-vulkan-vr-ext-null-guard.patch
 
 %check
@@ -327,6 +330,11 @@ test -x proton
 %{_docdir}/%{name}/
 
 %changelog
+* Thu Dec 31 2026 DjDeveloperr <hey@djdev.me> - 11.9-29
+- Backport aurora-silicon/wine PR #4 (5cfd231d7c0c, wine-arm64ec-ec-bitmap-bounds.patch)
+  to bound ARM64EC PEB->EcCodeBitMap lookups against HighestUserAddress in
+  RtlIsEcCode() and arm64x_check_call().
+
 * Tue Dec 29 2026 Ryan Murray <ryan@aurorasilicon.org> - 11.9-28
 - Bump FEX to 5e6559c6aaba (#564-#570) and aurora-steam-native to 4d4e948f9119 (#102 X11 Proton default).
 

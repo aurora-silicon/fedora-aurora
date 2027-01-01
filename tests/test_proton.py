@@ -729,6 +729,7 @@ class ProtonSources(unittest.TestCase):
             'ge-proton11-9/wine-ntdll-srwlock-shared-waiters.patch',
             'ge-proton11-9/wine-ntdll-futex-queue-ttas-hash.patch',
             'ge-proton11-9/wine-ntdll-sync-cache-contention.patch',
+            'wine-arm64ec-ec-bitmap-bounds.patch',
         ])
         self.assertIn('https://codeload.github.com/aurora-silicon/dxvk/tar.gz/',
                       pin['extra_sources']['dxvk']['source_url'])
