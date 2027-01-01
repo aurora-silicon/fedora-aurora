@@ -1302,7 +1302,7 @@ class SpecTests(unittest.TestCase):
         self.assertRegex(audio, r'(?m)^Requires: speakerguardd-v2 >= 1\.0\.0~alpha\.2-0\.63 aurora-speaker-upgrade$')
         self.assertRegex(spec, r'(?m)^Conflicts: aurora-speaker-upgrade < 0\.1-0\.63$')
         upgrade = (ROOT / 'packages/aurora-speaker-upgrade/aurora-speaker-upgrade.spec').read_text()
-        self.assertRegex(upgrade, r'(?m)^Requires: speakerguardd-v2 >= 1\.0\.0~alpha\.2-0\.97$')
+        self.assertRegex(upgrade, r'(?m)^Requires: speakerguardd-v2 >= 1\.0\.0~alpha\.2-0\.98$')
         # Targeted: only the Aurora builds this repository shipped (never stock
         # Fedora 2.0.1-1.fc*), so a speakersafetyd a user installs and selects
         # later installs cleanly and is not removed by the next upgrade.
@@ -1348,7 +1348,7 @@ class SpecTests(unittest.TestCase):
         self.assertIn('%{_mandir}/man8/aurora-speaker-stack.8*', audio)
         self.assertIn('aurora-speaker-stack migrate --on-upgrade', audio)
         upgrade = (ROOT / 'packages/aurora-speaker-upgrade/aurora-speaker-upgrade.spec').read_text()
-        self.assertRegex(upgrade, r'(?m)^Requires: speakerguardd-v2 >= 1\.0\.0~alpha\.2-0\.97$')
+        self.assertRegex(upgrade, r'(?m)^Requires: speakerguardd-v2 >= 1\.0\.0~alpha\.2-0\.98$')
         self.assertIn('%{_presetdir}/50-aurora-speaker-upgrade.preset', upgrade)
         preset = (ROOT / 'packages/aurora-speaker-upgrade/50-aurora-speaker-upgrade.preset').read_text()
         self.assertRegex(preset, r'(?m)^enable aurora-speaker-upgrade\.service$')
