@@ -1,6 +1,6 @@
-%global commit 2be6c1831cd503a1f8ff9d3e816c35935c02aeaa
+%global commit aada1a356c8713039c4bc4c3754197a8c4ef53c5
 %global shortcommit %{lua:print(string.sub(rpm.expand("%{commit}"), 1, 12))}
-%global snapdate 20261224
+%global snapdate 20261229
 %global selinuxtype targeted
 %global modulename speakerguardd
 # The crates this package ships; the rig and benchmark crates stay out.
@@ -8,7 +8,7 @@
 
 Name: speakerguardd-v2
 Version: 1.0.0~alpha.2
-Release: 0.96.%{snapdate}git%{shortcommit}%{?dist}
+Release: 0.97.%{snapdate}git%{shortcommit}%{?dist}
 Summary: In-graph speaker protection for Apple Silicon Macs (speakerguardd 1.0)
 # aurora-speaker-tuning is based on aurora-audio-dsp by saku, also MIT.
 License: MIT
@@ -39,6 +39,7 @@ Requires: python3 alsa-utils pipewire-utils systemd policycoreutils
 # ports; aurora-audio 4.1-11 keeps a jack Mac's built-in card on HiFi with
 # nothing plugged in, so it must be there first (asahi-audio#24).
 Requires: aurora-audio >= 4.1-11
+Conflicts: aurora-speaker-upgrade < 0.1-0.63
 %{?systemd_requires}
 
 %description
@@ -163,7 +164,7 @@ grep -qx 'Unit=speakerguardd-v2-seat.service' speakerguardd-v2-seat.path
 grep -qx "ExecCondition=$lx/speakerguardd-provision is-seat" speakerguardd-v2-session.service
 grep -q "^ExecStart=$lx/speakerguardd-session " speakerguardd-v2-session.service
 # The first desktop waits briefly while first-boot setup runs (speakerguardd#498).
-grep -qx "ExecStart=$lx/speakerguardd-provision wait-ready --timeout 30" speakerguardd-v2-ready.service
+grep -qx "ExecStart=$lx/speakerguardd-provision wait-ready --timeout 3" speakerguardd-v2-ready.service
 grep -qx 'WantedBy=graphical-session-pre.target' speakerguardd-v2-ready.service
 grep -qx 'Before=sleep.target' speakerguardd-v2-sleep.service
 grep -qx "ExecStart=$lx/speakerguardd-provision sleep --unit speakerguardd-v2.service" speakerguardd-v2-sleep.service
@@ -280,6 +281,12 @@ fi
 %ghost %verify(not md5 size mode mtime) %{_sharedstatedir}/selinux/%{selinuxtype}/active/modules/200/%{modulename}
 
 %changelog
+* Tue Dec 29 2026 Ryan Murray <ryan@aurorasilicon.org> - 1.0.0~alpha.2-0.97.20261229gitaada1a356c87
+- Serialize first-boot speaker preparation between aurora-speaker-upgrade and
+  speakerguardd-v2-provision, resolve the packaged speakerguardd-v2-graph.service
+  unit in every session restart path, and retry cannot-run self-checks in the
+  same session (speakerguardd#522).
+
 * Thu Dec 24 2026 Ryan Murray <ryan@aurorasilicon.org> - 1.0.0~alpha.2-0.96.20261224git2be6c1831cd5
 - The speakers are ready before the first desktop after setup appears
   (speakerguardd#498).
