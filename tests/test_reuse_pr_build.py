@@ -200,7 +200,7 @@ class ReuseTests(unittest.TestCase):
 class WorkflowTests(unittest.TestCase):
     def setUp(self):
         text = (ROOT / '.github/workflows/rpms.yml').read_text()
-        steps = text.split('    steps: &native-rpm-steps\n', 1)[1].split('\n  rpm-kernel:\n', 1)[0]
+        steps = text.split('    steps: &native-rpm-steps\n', 1)[1].split('\n  f44-candidate:\n', 1)[0]
         self.steps = ('\n' + steps).split('\n      - ')[1:]
 
     def step(self, marker):
@@ -215,6 +215,13 @@ class WorkflowTests(unittest.TestCase):
 
     def test_the_build_runs_unless_the_reuse_succeeded(self):
         self.assertIn("if: steps.reuse.outputs.reused != 'true'\n", self.step('RPMs natively\n'))
+
+    def test_no_step_needs_a_source_archive_after_a_reuse(self):
+        # The fetch steps don't run then, so nothing is in cache/sources.
+        for step in self.steps:
+            if re.search(r'run:.*cache/sources', step, re.S):
+                with self.subTest(step=step.splitlines()[0]):
+                    self.assertRegex(step, r"if: .*steps\.reuse\.outputs\.reused != 'true'")
 
     def test_every_package_with_a_compiler_cache_is_excluded(self):
         condition, = [line for line in self.step('id: ccache\n').splitlines() if line.strip().startswith('if:')]

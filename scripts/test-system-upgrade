@@ -84,7 +84,7 @@ rpm -qa --qf '%{NAME} %{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH} %{VENDOR}\n' | s
 grep -E '\.fc44(\.|[[:space:]])' "$proof/fedora45-packages.txt" > "$proof/fc44-left.txt" || true
 grep -vE '^kernel-aurora(-core|-modules-extra)? ' "$proof/fc44-left.txt" > "$proof/fc44-aurora-left.txt" || true
 nomatch -E 'Aurora Silicon$|^aurora-(release|repos) ' "$proof/fc44-aurora-left.txt"
-grep -E '^kernel-aurora-core .*\.fc45\.aurora' "$proof/fedora45-packages.txt"
+grep -E '^kernel-aurora-core .*\.fc45\.' "$proof/fedora45-packages.txt"
 # Nothing Aurora shipped on Fedora 44 was dropped by the upgrade.
 python3 - "$proof" <<'PY'
 import sys
@@ -134,8 +134,10 @@ PYCODE
 fi
 # The Fedora 45 kernel is installed, with its device trees, and the boot
 # chain was rebuilt from it.
-krel=$(rpm -q --qf '%{VERSION}-%{RELEASE}.%{ARCH}\n' kernel-aurora-core | sort -V | tail -1)
-[[ $krel == *.fc45.aurora.aarch64 ]]
+kernel=$(rpm -q kernel-aurora-core | sort -V | tail -1)
+[[ $kernel == *.fc45.* ]]
+# Its uname -r; the same kernel is packaged for both releases.
+krel=$(rpm -ql "$kernel" | sed -n 's@^/usr/lib/modules/\([^/]*\)/vmlinuz$@\1@p')
 [[ -s /usr/lib/modules/$krel/vmlinuz && -d /usr/lib/modules/$krel/dtb/apple ]]
 [[ $(readlink /boot/dtb) == "dtb-$krel" ]]
 [[ -s /boot/efi/m1n1/boot.bin ]]
