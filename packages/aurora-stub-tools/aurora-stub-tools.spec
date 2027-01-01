@@ -1,11 +1,11 @@
-%global commit f6166a27c4332416498ecd83bc51291f824ee81a
+%global commit 5a423939aebc3550a5f826ea5d8813fb02fd4fae
 %global installer_commit 6b6126d4a91da6ceb02a99e99c8666d8372cefc7
 # Only these helpers run in macOS Recovery, where /usr/bin/sh is absent.
 %global __brp_mangle_shebangs_exclude_from ^%{_prefix}/lib/aurora/aurora-(stage1-enrol|auth-pty)[.]sh$
 
 Name: aurora-stub-tools
 Version: 0.1.0
-Release: 8%{?dist}
+Release: 9%{?dist}
 Summary: Aurora Silicon APFS and boot-stub upgrade tools
 License: MIT OR GPL-2.0-only
 URL: https://github.com/aurora-silicon/apfs
@@ -90,6 +90,11 @@ install -Dm0644 docs/upgrade-stub.md %{buildroot}%{_docdir}/%{name}/upgrade-stub
 %license %{_licensedir}/%{name}/Unicode-3.0.txt
 
 %changelog
+* Sat Jan 02 2027 Ryan Murray <ryan@aurorasilicon.org> - 0.1.0-9
+- Refuse a Stage 1 built for another chip, allow a rollback after the Secure
+  Enclave declined the new policy and a new policy run after an interruption,
+  and refuse IDs that are already in use (apfs 5a423939).
+
 * Thu Dec 31 2026 Ryan Murray <ryan@aurorasilicon.org> - 0.1.0-8
 - Explain the boot policy changes for all systems before confirmation.
 
