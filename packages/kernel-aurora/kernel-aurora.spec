@@ -198,6 +198,8 @@ touch "$modules/packages/%{release}"
 rm -f "$modules/build" "$modules/source"
 # As in Fedora's kernel: the link is in core, and its target in devel.
 ln -s /usr/src/kernels/%{krel} "$modules/build"
+install -d %{buildroot}/boot
+touch %{buildroot}/boot/vmlinuz-%{krel}
 mkdir -p %{buildroot}/usr/src/kernels
 cp -a --no-preserve=ownership headers %{buildroot}/usr/src/kernels/%{krel}
 find "$modules" -type f -name '*.ko' | sed 's@^%{buildroot}@@' > modules.files
@@ -263,6 +265,10 @@ fi
 %license %{_defaultlicensedir}/kernel-aurora-%{krel}
 
 %files core -f metadata.files
+# dnf keeps the running kernel only if a package owns /boot/vmlinuz-<release> or
+# /lib/modules/<release>; /usr/lib/modules doesn't count. kernel-install writes
+# this file.
+%ghost %attr(0644,root,root) /boot/vmlinuz-%{krel}
 %dir /usr/lib/modules/%{krel}
 /usr/lib/modules/%{krel}/vmlinuz
 /usr/lib/modules/%{krel}/config

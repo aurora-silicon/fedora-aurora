@@ -1685,6 +1685,16 @@ class SpecTests(unittest.TestCase):
         core = spec.split('%package core', 1)[1].split('%description core', 1)[0]
         self.assertIn('Requires: kernel-aurora-modules-extra = %{version}-%{release}', core.splitlines())
 
+    def test_kernel_core_owns_its_boot_file_so_dnf_keeps_the_running_kernel(self):
+        # dnf finds the running kernel by the owner of /boot/vmlinuz-<release>.
+        for recipe in ('', 'f44/'):
+            with self.subTest(recipe=recipe or 'current'):
+                spec = (ROOT / 'packages' / 'kernel-aurora' / f'{recipe}kernel-aurora.spec').read_text()
+                install = spec.split('\n%install\n', 1)[1].split('\n%check\n', 1)[0]
+                self.assertIn('touch %{buildroot}/boot/vmlinuz-%{krel}', install.splitlines())
+                core = spec.split('\n%files core', 1)[1].split('\n%files ', 1)[0]
+                self.assertIn('%ghost %attr(0644,root,root) /boot/vmlinuz-%{krel}', core.splitlines())
+
     def test_kernel_modules_require_the_usb_wifi_firmware(self):
         # dnf never adds these for a Recommends: linux-firmware has one already.
         spec = (ROOT / 'packages' / 'kernel-aurora' / 'kernel-aurora.spec').read_text()
