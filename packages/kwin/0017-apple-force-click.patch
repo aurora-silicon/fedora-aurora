@@ -1,0 +1,415 @@
+From 9652a8f5f85bf71f047598a2ce886492f6c4e258 Mon Sep 17 00:00:00 2001
+From: Diljit Singh <hey@djdev.me>
+Date: Tue, 29 Dec 2026 17:11:22 -0500
+Subject: [PATCH] plugins/buttonrebinds: handle paired Apple Force Click
+ buttons
+
+Match internal Apple event nodes by their HID parent. Publish the paired touchpad over D-Bus and allow an explicit middle click, global shortcut or disabled action. Balance synthetic button events across hotplug and reconfiguration.
+
+Signed-off-by: Diljit Singh <hey@djdev.me>
+---
+ src/plugins/buttonrebinds/CMakeLists.txt      |   3 +-
+ .../buttonrebinds/buttonrebindsfilter.cpp     |  63 ++++--
+ .../buttonrebinds/buttonrebindsfilter.h       |   6 +-
+ src/plugins/buttonrebinds/forceclick.cpp      | 179 ++++++++++++++++++
+ src/plugins/buttonrebinds/forceclick.h        |  49 +++++
+ 5 files changed, 281 insertions(+), 19 deletions(-)
+ create mode 100644 src/plugins/buttonrebinds/forceclick.cpp
+ create mode 100644 src/plugins/buttonrebinds/forceclick.h
+
+diff --git a/src/plugins/buttonrebinds/CMakeLists.txt b/src/plugins/buttonrebinds/CMakeLists.txt
+index 5a8e00e..1a8af10 100644
+--- a/src/plugins/buttonrebinds/CMakeLists.txt
++++ b/src/plugins/buttonrebinds/CMakeLists.txt
+@@ -13,5 +13,6 @@ ecm_qt_declare_logging_category(buttonsrebind
+ target_sources(buttonsrebind PRIVATE
+     main.cpp
+     buttonrebindsfilter.cpp
++    forceclick.cpp
+ )
+-target_link_libraries(buttonsrebind PRIVATE kwin Qt::GuiPrivate XKB::XKB)
++target_link_libraries(buttonsrebind PRIVATE kwin Qt::DBus Qt::GuiPrivate XKB::XKB)
+diff --git a/src/plugins/buttonrebinds/buttonrebindsfilter.cpp b/src/plugins/buttonrebinds/buttonrebindsfilter.cpp
+index 8701869..1cd9e5f 100644
+--- a/src/plugins/buttonrebinds/buttonrebindsfilter.cpp
++++ b/src/plugins/buttonrebinds/buttonrebindsfilter.cpp
+@@ -13,6 +13,7 @@
+ #include "keyboard_input.h"
+ #include "xkb.h"
+ 
++#include <QDBusConnection>
+ #include <QMetaEnum>
+ 
+ #include <linux/input-event-codes.h>
+@@ -109,36 +110,47 @@ ButtonRebindsFilter::ButtonRebindsFilter()
+     : KWin::InputEventFilter(KWin::InputFilterOrder::ButtonRebind)
+     , m_configWatcher(KConfigWatcher::create(KSharedConfig::openConfig("kcminputrc")))
+ {
+-    const QLatin1StringView groupName("ButtonRebinds");
+-    connect(m_configWatcher.get(), &KConfigWatcher::configChanged, this, [this, groupName](const KConfigGroup &group) {
+-        // We want to get the top-most parent in the config file, since our ButtonRebinds configs tend to be very nested
+-        auto parent = group.parent();
+-        while (parent.name() != "<default>") {
+-            if (parent.name() == groupName) {
+-                loadConfig(parent);
++    connect(m_configWatcher.get(), &KConfigWatcher::configChanged, this, [this](KConfigGroup group) {
++        while (group.isValid() && group.name() != QLatin1String("<default>")) {
++            if (group.name() == QLatin1String("ButtonRebinds") || group.name() == QLatin1String("AppleForceClick")) {
++                loadConfig();
+                 return;
+             }
+-            parent = parent.parent();
++            group = group.parent();
+         }
+     });
+-    loadConfig(m_configWatcher->config()->group(groupName));
++    connect(&m_forceClick, &ForceClick::button, this, [this](quint32 button, bool pressed, std::chrono::microseconds time) {
++        sendMouseButton(button, pressed, time);
++        sendMouseFrame();
++    });
++    connect(&m_forceClick, &ForceClick::finished, this, &ButtonRebindsFilter::updateFilter, Qt::QueuedConnection);
++    const auto updateDevices = [this](KWin::InputDevice *device) {
++        if (device != m_inputDevice.get()) {
++            m_forceClick.setDevices(KWin::input()->devices());
++            updateFilter();
++        }
++    };
++    connect(KWin::input(), &KWin::InputRedirection::deviceAdded, this, updateDevices);
++    connect(KWin::input(), &KWin::InputRedirection::deviceRemoved, this, updateDevices);
++    m_forceClick.setDevices(KWin::input()->devices());
++    loadConfig();
++    QDBusConnection::sessionBus().registerObject(QStringLiteral("/org/kde/KWin/ForceClick"), &m_forceClick,
++                                                 QDBusConnection::ExportScriptableSlots | QDBusConnection::ExportScriptableSignals);
+ }
+ 
+ ButtonRebindsFilter::~ButtonRebindsFilter()
+ {
++    m_forceClick.cancel();
+     if (m_inputDevice) {
+         KWin::input()->removeInputDevice(m_inputDevice.get());
+     }
+ }
+ 
+-void ButtonRebindsFilter::loadConfig(const KConfigGroup &group)
++void ButtonRebindsFilter::loadConfig()
+ {
+-    Q_ASSERT(QLatin1StringView("ButtonRebinds") == group.name());
+-    if (m_inputDevice) {
+-        KWin::input()->removeInputDevice(m_inputDevice.get());
+-        m_inputDevice.reset();
+-    }
+-    KWin::input()->uninstallInputEventFilter(this);
++    const auto config = m_configWatcher->config();
++    m_forceClick.loadConfig(config->group(QStringLiteral("AppleForceClick")));
++    const auto group = config->group(QStringLiteral("ButtonRebinds"));
+     for (auto &action : m_actions) {
+         action.clear();
+     }
+@@ -226,11 +238,24 @@ void ButtonRebindsFilter::loadConfig(const KConfigGroup &group)
+         }
+     }
+ 
+-    if (foundActions) {
++    m_hasBindings = foundActions;
++    updateFilter();
++}
++
++void ButtonRebindsFilter::updateFilter()
++{
++    if (m_hasBindings || m_forceClick.active()) {
++        if (m_inputDevice) {
++            return;
++        }
+         KWin::input()->installInputEventFilter(this);
+ 
+         m_inputDevice = std::make_unique<InputDevice>();
+         KWin::input()->addInputDevice(m_inputDevice.get());
++    } else if (m_inputDevice) {
++        KWin::input()->uninstallInputEventFilter(this);
++        KWin::input()->removeInputDevice(m_inputDevice.get());
++        m_inputDevice.reset();
+     }
+ }
+ 
+@@ -240,6 +265,10 @@ bool ButtonRebindsFilter::pointerButton(KWin::PointerButtonEvent *event)
+         return false;
+     }
+ 
++    const bool reboundLeft = event->button == Qt::LeftButton && m_actions[Pointer].contains({{}, Qt::LeftButton, 0});
++    if (m_forceClick.pointerButton(*event, reboundLeft)) {
++        return true;
++    }
+     return send(Pointer, {{}, event->button, 0}, event->state == KWin::PointerButtonState::Pressed, 0, event->timestamp);
+ }
+ 
+diff --git a/src/plugins/buttonrebinds/buttonrebindsfilter.h b/src/plugins/buttonrebinds/buttonrebindsfilter.h
+index 7a42321..a5ec9e4 100644
+--- a/src/plugins/buttonrebinds/buttonrebindsfilter.h
++++ b/src/plugins/buttonrebinds/buttonrebindsfilter.h
+@@ -7,6 +7,7 @@
+ 
+ #pragma once
+ 
++#include "forceclick.h"
+ #include "plugin.h"
+ #include <array>
+ #include <optional>
+@@ -92,7 +93,8 @@ public:
+     bool tabletPadRingEvent(KWin::TabletPadRingEvent *event) override;
+ 
+ private:
+-    void loadConfig(const KConfigGroup &group);
++    void loadConfig();
++    void updateFilter();
+     void insert(TriggerType type, const Trigger &trigger, const QStringList &action);
+     bool send(TriggerType type, const Trigger &trigger, bool pressed, double delta, std::chrono::microseconds timestamp);
+     bool sendKeySequence(const QKeySequence &sequence, bool pressed, std::chrono::microseconds time);
+@@ -103,6 +105,8 @@ private:
+     bool sendTabletToolButton(quint32 button, bool pressed, std::chrono::microseconds time);
+     bool sendScrollWheel(double v120, std::chrono::microseconds time);
+ 
++    ForceClick m_forceClick;
++    bool m_hasBindings = false;
+     std::unique_ptr<InputDevice> m_inputDevice;
+     std::array<QHash<Trigger, std::variant<SingleKeybind, AxisKeybind, MouseButton, TabletToolButton, DisabledButton, ScrollWheel>>, LastType> m_actions;
+     KConfigWatcher::Ptr m_configWatcher;
+diff --git a/src/plugins/buttonrebinds/forceclick.cpp b/src/plugins/buttonrebinds/forceclick.cpp
+new file mode 100644
+index 0000000..a00aa48
+--- /dev/null
++++ b/src/plugins/buttonrebinds/forceclick.cpp
+@@ -0,0 +1,179 @@
++// SPDX-FileCopyrightText: 2026 Diljit Singh <hey@djdev.me>
++// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
++
++#include "forceclick.h"
++
++#include "wayland_server.h"
++#include "workspace.h"
++
++#include <QDBusConnection>
++#include <QDBusMessage>
++#include <QDBusPendingCall>
++#include <QFileInfo>
++#include <QRegularExpression>
++
++#include <linux/input.h>
++#include <utility>
++
++static QString hidParent(KWin::InputDevice *device)
++{
++    // The event node links to inputN, whose device link points to the HID device.
++    const QString path = device->sysPath();
++    return path.isEmpty() ? QString() : QFileInfo(path + QStringLiteral("/device/device")).canonicalFilePath();
++}
++
++static bool internalAppleDevice(KWin::InputDevice *device)
++{
++    return device->vendor() == 0x05ac && (device->busType() == BUS_HOST || device->busType() == BUS_SPI);
++}
++
++void ForceClick::setDevices(const QList<KWin::InputDevice *> &devices)
++{
++    KWin::InputDevice *touchpad = nullptr;
++    KWin::InputDevice *companion = nullptr;
++    for (auto *device : devices) {
++        if (!device->isPointer() || !internalAppleDevice(device) || !device->name().endsWith(QStringLiteral(" Force Click"))
++            || !(device->property("supportedButtons").toInt() & Qt::ExtraButton5)) {
++            continue;
++        }
++        const QString parent = hidParent(device);
++        if (parent.isEmpty()) {
++            continue;
++        }
++        for (auto *pad : devices) {
++            if (pad != device && pad->isTouchpad() && internalAppleDevice(pad) && hidParent(pad) == parent) {
++                touchpad = pad;
++                companion = device;
++                break;
++            }
++        }
++        if (touchpad) {
++            break;
++        }
++    }
++
++    // If one half disappears, still swallow the other half's outstanding release.
++    if (!devices.contains(m_suppressedLeft)) {
++        m_suppressedLeft = nullptr;
++    }
++    if (!devices.contains(m_pressed)) {
++        m_pressed = nullptr;
++    }
++    if (touchpad == m_touchpad && companion == m_forceClickDevice) {
++        return;
++    }
++    cancel();
++    m_leftDown = false;
++    m_touchpad = touchpad;
++    m_forceClickDevice = companion;
++    Q_EMIT changed();
++}
++
++bool ForceClick::supported() const
++{
++    return m_touchpad != nullptr;
++}
++
++QString ForceClick::touchpadSysName() const
++{
++    return supported() ? QFileInfo(m_touchpad->sysPath()).fileName() : QString();
++}
++
++void ForceClick::loadConfig(const KConfigGroup &group)
++{
++    const QString name = group.readEntry("Action", QString());
++    Action action = Action::Unset;
++    if (name == QLatin1String("MiddleClick")) {
++        action = Action::MiddleClick;
++    } else if (name == QLatin1String("Disabled")) {
++        action = Action::Disabled;
++    } else if (name == QLatin1String("GlobalShortcut")) {
++        m_component = group.readEntry("Component", QString());
++        m_shortcut = group.readEntry("Shortcut", QString());
++        if (!m_component.isEmpty() && !m_shortcut.isEmpty()) {
++            // Match KGlobalAccelD's Component::sanitizeDBusPathSegment for desktop IDs.
++            static const QRegularExpression invalid(QStringLiteral("[^A-Za-z0-9_]"));
++            m_component.replace(invalid, QStringLiteral("_"));
++            action = Action::GlobalShortcut;
++        }
++    }
++    if (action != m_action) {
++        cancel();
++        m_action = action;
++        if (action == Action::Unset) {
++            m_leftDown = false;
++        }
++    }
++}
++
++bool ForceClick::active() const
++{
++    return (supported() && m_action != Action::Unset) || m_suppressedLeft || m_pressed;
++}
++
++void ForceClick::cancel()
++{
++    if (std::exchange(m_middleDown, false)) {
++        const auto now = std::chrono::steady_clock::now().time_since_epoch();
++        Q_EMIT button(BTN_MIDDLE, false, std::chrono::duration_cast<std::chrono::microseconds>(now));
++    }
++}
++
++bool ForceClick::pointerButton(const KWin::PointerButtonEvent &event, bool reboundLeft)
++{
++    const bool pressed = event.state == KWin::PointerButtonState::Pressed;
++    if (event.nativeButton == BTN_LEFT || event.button == Qt::LeftButton) {
++        if (m_suppressedLeft && event.device == m_suppressedLeft) {
++            if (!pressed) {
++                m_suppressedLeft = nullptr;
++                Q_EMIT finished();
++            }
++            return true;
++        }
++        if (m_touchpad && event.device == m_touchpad && m_action != Action::Unset) {
++            m_leftDown = pressed && !reboundLeft;
++        }
++        return false;
++    }
++
++    if (event.nativeButton != BTN_TASK && event.button != Qt::ExtraButton5) {
++        return false;
++    }
++    if (m_pressed && event.device == m_pressed) {
++        if (!pressed) {
++            m_pressed = nullptr;
++            if (std::exchange(m_middleDown, false)) {
++                Q_EMIT button(BTN_MIDDLE, false, event.timestamp);
++            }
++            Q_EMIT finished();
++        }
++        return true;
++    }
++    if (!m_forceClickDevice || event.device != m_forceClickDevice || m_action == Action::Unset) {
++        return false;
++    }
++    if (!pressed) {
++        return true;
++    }
++
++    m_pressed = event.device;
++    if (m_action == Action::MiddleClick) {
++        if (std::exchange(m_leftDown, false)) {
++            m_suppressedLeft = m_touchpad;
++            Q_EMIT button(BTN_LEFT, false, event.timestamp);
++        }
++        m_middleDown = true;
++        Q_EMIT button(BTN_MIDDLE, true, event.timestamp);
++    } else if (m_action == Action::GlobalShortcut && !KWin::waylandServer()->isScreenLocked()
++               && !KWin::waylandServer()->isKeyboardShortcutsInhibited() && !KWin::workspace()->globalShortcutsDisabled()) {
++        // This filter runs before the lock screen filter. Avoid synchronous
++        // proxy introspection on the compositor's input path.
++        auto call = QDBusMessage::createMethodCall(QStringLiteral("org.kde.kglobalaccel"), QStringLiteral("/component/") + m_component,
++                                                   QStringLiteral("org.kde.kglobalaccel.Component"), QStringLiteral("invokeShortcut"));
++        call << m_shortcut;
++        QDBusConnection::sessionBus().asyncCall(call);
++    }
++    return true;
++}
++
++#include "moc_forceclick.cpp"
+diff --git a/src/plugins/buttonrebinds/forceclick.h b/src/plugins/buttonrebinds/forceclick.h
+new file mode 100644
+index 0000000..341af14
+--- /dev/null
++++ b/src/plugins/buttonrebinds/forceclick.h
+@@ -0,0 +1,49 @@
++// SPDX-FileCopyrightText: 2026 Diljit Singh <hey@djdev.me>
++// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
++
++#pragma once
++
++#include "core/inputdevice.h"
++#include "input_event.h"
++
++#include <KConfigGroup>
++
++class ForceClick : public QObject
++{
++    Q_OBJECT
++    Q_CLASSINFO("D-Bus Interface", "org.kde.KWin.ForceClick")
++
++public:
++    void setDevices(const QList<KWin::InputDevice *> &devices);
++    void loadConfig(const KConfigGroup &group);
++    bool active() const;
++    bool pointerButton(const KWin::PointerButtonEvent &event, bool reboundLeft = false);
++    void cancel();
++
++public Q_SLOTS:
++    Q_SCRIPTABLE bool supported() const;
++    Q_SCRIPTABLE QString touchpadSysName() const;
++
++Q_SIGNALS:
++    Q_SCRIPTABLE void changed();
++    void button(quint32 button, bool pressed, std::chrono::microseconds time);
++    void finished();
++
++private:
++    enum class Action {
++        Unset,
++        Disabled,
++        MiddleClick,
++        GlobalShortcut,
++    };
++
++    KWin::InputDevice *m_touchpad = nullptr;
++    KWin::InputDevice *m_forceClickDevice = nullptr;
++    KWin::InputDevice *m_suppressedLeft = nullptr;
++    KWin::InputDevice *m_pressed = nullptr;
++    bool m_leftDown = false;
++    bool m_middleDown = false;
++    Action m_action = Action::Unset;
++    QString m_component;
++    QString m_shortcut;
++};
