@@ -1,6 +1,6 @@
 Name:    kwin
 Version: 6.8.4
-Release: 3%{?dist}.aurora10
+Release: 3%{?dist}.aurora11
 Summary: KDE Window manager
 
 License: BSD-2-Clause AND BSD-3-Clause AND CC0-1.0 AND GPL-2.0-only AND GPL-2.0-or-later AND GPL-3.0-only AND GPL-3.0-or-later AND LGPL-2.0-only AND LGPL-2.0-or-later AND LGPL-2.1-only AND LGPL-2.1-or-later AND LGPL-3.0-only AND (GPL-2.0-only OR GPL-3.0-only) AND (LGPL-2.1-only OR LGPL-3.0-only) AND MIT
@@ -27,9 +27,10 @@ Patch1: 0001-nightlight-ambient-white-point.patch
 # Aurora: the Mission Control key (F3 on Apple keyboards, Qt::Key_LaunchA)
 # also toggles the overview, next to Meta+W
 Patch2: 0002-overview-mission-control-key.patch
-# Keep fractional-scale output sizes independent of the desktop origin
+# Keep fractional-scale output sizes and scanout targets exact
 Patch3: 0003-output-viewport.patch
-# Keep a snapped output edge free of windows confined to an adjacent display
+# Keep adjacent displays free of windows and boundary repaints confined to
+# another display, and clip non-transformed windows in view space
 Patch4: 0004-output-boundary.patch
 Patch5: 0005-map-xf86info.patch
 # Bound DRM retries when layer configuration or a link recovery modeset fails
@@ -337,6 +338,14 @@ sed -i \
 
 
 %changelog
+* Mon Dec 28 2026 DjDeveloperr <hey@djdev.me> - 6.8.4-3.aurora11
+- Keep fullscreen direct-scanout target rectangles exact on fractional-scale
+  displays instead of rounding off by a pixel
+- Stop windows confined to one display from waking and repainting an adjacent
+  idle display across fractional-scale boundaries
+- Clip non-transformed windows in view space during simple painting so
+  layer-shell wallpapers and panels cover the restored edge column
+
 * Sun Dec 27 2026 Ryan Murray <ryan@aurorasilicon.org> - 6.8.4-3.aurora10
 - Keep the pointer moving while the Alt-Tab switcher opens
 - Keep the pointer moving next to a drawing window with adaptive sync
