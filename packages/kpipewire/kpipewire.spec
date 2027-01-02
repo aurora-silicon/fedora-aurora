@@ -1,7 +1,7 @@
 Name:    kpipewire
 Summary: Set of convenient classes to use PipeWire in Qt projects
 Version: 6.8.4
-Release: 1%{?dist}.aurora1
+Release: 2%{?dist}.aurora1
 
 License: BSD-3-Clause AND CC0-1.0 AND LGPL-2.1-only AND LGPL-3.0-only
 URL:     https://invent.kde.org/plasma/%{name}
@@ -108,6 +108,9 @@ developing applications that use %{name}.
 %{_libdir}/cmake/KPipeWire/*.cmake
 
 %changelog
+* Wed Dec 23 2026 Ryan Murray <ryan@aurorasilicon.org> - 6.8.4-2.aurora1
+- Rebuild for Qt 6.12.1, as Fedora 45 did.
+
 * Mon Dec 07 2026 Ryan Murray <ryan@aurorasilicon.org> - 6.8.4-1.aurora1
 - Add H264V4L2M2MEncoder using Linux V4L2 M2M hardware H.264 devices via
   FFmpeg h264_v4l2m2m before software H.264 fallbacks.

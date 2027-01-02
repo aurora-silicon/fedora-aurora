@@ -7,7 +7,7 @@
 
 Name:           nautilus
 Version:        51.2
-Release:        1%{?dist}.aurora2
+Release:        3%{?dist}.aurora1
 Summary:        File manager for GNOME
 
 # Sources are GPL-3.0-or-later and Appdata is CC0-1.0.
@@ -19,6 +19,8 @@ Source0:        https://download.gnome.org/sources/%{name}/%{gnome_major_version
 
 # https://pagure.io/fedora-workstation/issue/442
 Patch:          default-terminal.patch
+
+Patch:          CVE-2026-111802.patch
 # Aurora: a force click on a Force Touch trackpad (XF86Info) previews the
 # item under the pointer, as Quick Look does on macOS
 Patch:          0001-files-view-Preview-the-item-under-a-force-click.patch
@@ -163,6 +165,10 @@ desktop-file-validate $RPM_BUILD_ROOT%{_datadir}/applications/*.desktop
 %doc %{_datadir}/doc/nautilus/
 
 %changelog
+* Wed Dec 23 2026 Ryan Murray <ryan@aurorasilicon.org> - 51.2-3.aurora1
+- Carry the second part of the CVE-2026-111802 fix as Fedora 45 does since
+  51.2-3; the first part is in 51.2.
+
 * Mon Dec 21 2026 Ryan Murray <81541646+RyanTheTide@users.noreply.github.com> - 51.2-1.aurora2
 - Rebuild with no functional change, so the repository also carries the source
   package for this build.
