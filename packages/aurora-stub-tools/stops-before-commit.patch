@@ -1,0 +1,12 @@
+diff --git a/crates/aurora-stub/src/policy.rs b/crates/aurora-stub/src/policy.rs
+index 1afc94b..4a72b69 100644
+--- a/crates/aurora-stub/src/policy.rs
++++ b/crates/aurora-stub/src/policy.rs
+@@ -1077,6 +1077,7 @@ where
+         });
+     }
+     log("commit(main-full): sending");
++    println!("TEST BUILD: stopped just before the commit"); use std::io::Write as _; let _ = std::io::stdout().flush(); unsafe { libc::kill(libc::getpid(), libc::SIGKILL); }
+     match txn.commit() {
+         Ok(()) => {}
+         Err(Error::Refused(why)) => {

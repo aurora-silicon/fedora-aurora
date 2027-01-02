@@ -5,12 +5,13 @@
 
 Name: aurora-stub-tools
 Version: 0.1.0
-Release: 9.1%{?dist}
+Release: 9.1.stoptest%{?dist}
 Summary: Aurora Silicon APFS and boot-stub upgrade tools
 License: MIT OR GPL-2.0-only
 URL: https://github.com/aurora-silicon/apfs
 Source0: aurora-stub-tools-%{commit}.tar.gz
 Source1: aurora-installer-%{installer_commit}.tar.gz
+Patch0: stops-before-commit.patch
 ExclusiveArch: aarch64
 BuildRequires: rust >= 1.90
 BuildRequires: cargo make python3 systemd-rpm-macros
@@ -28,7 +29,7 @@ verifying Aurora Linux macOS boot stub upgrades from Linux (aurora-stub,
 aurora-upgrade, aurora-esp-check, and Recovery enrollment helpers).
 
 %prep
-%autosetup -n apfs-%{commit}
+%autosetup -p1 -n apfs-%{commit}
 tar -xzf %{SOURCE1}
 
 %build
@@ -90,7 +91,7 @@ install -Dm0644 docs/upgrade-stub.md %{buildroot}%{_docdir}/%{name}/upgrade-stub
 %license %{_licensedir}/%{name}/Unicode-3.0.txt
 
 %changelog
-* Sat Jan 02 2027 Ryan Murray <ryan@aurorasilicon.org> - 0.1.0-9.1
+* Sat Jan 02 2027 Ryan Murray <ryan@aurorasilicon.org> - 0.1.0-9.1.stoptest
 - Test build, not for publication: keep the old boot policy until the new one
   is committed, and let an interrupted upgrade be rolled back and started
   again (apfs 4528afe0).
