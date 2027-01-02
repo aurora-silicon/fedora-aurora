@@ -1,8 +1,8 @@
-%global commit b881c78738bfc86b70929f3ac7a5fef04665609d
+%global commit b2ecb5e5419503918cff21f38a618c26e1d38120
 %global selinuxtype targeted
 Name: aurora-firstboot
 Version: 0.1.13
-Release: 26%{?dist}
+Release: 27%{?dist}
 Summary: Aurora per-install root encryption and Linux account setup
 License: MIT
 URL: https://github.com/aurora-silicon/aurora-platform
@@ -267,6 +267,10 @@ fi
 %{_datadir}/doc/aurora-attestation/
 
 %changelog
+* Sun Dec 27 2026 Ryan Murray <ryan@aurorasilicon.org> - 0.1.13-27
+- Resume first boot after a power cut at the end of disk encryption.
+- Handle long SEP capability and token listings (aurora-platform#160, #161).
+
 * Fri Dec 25 2026 Ryan Murray <ryan@aurorasilicon.org> - 0.1.13-26
 - Apple's own partitions on the built-in disk no longer show up as drives in
   the file manager and the dock (aurora-platform#198).
