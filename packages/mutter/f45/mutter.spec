@@ -20,7 +20,7 @@
 
 Name:          mutter
 Version:       51.2
-Release:       9%{?dist}.aurora
+Release:       10%{?dist}.aurora
 Summary:       Window and compositing manager based on Clutter
 
 # Automatically converted from old format: GPLv2+ - review is highly recommended.
@@ -131,6 +131,9 @@ Patch72:       0072-kms-plane-fix-ycbcr-color-range-prop-index.patch
 
 # Do not lock Wayland SSD title width across relayouts.
 Patch73:       0073-compositor-Do-not-lock-Wayland-SSD-title-width-acros.patch
+
+# Offer exact fifths such as 160% on 2560x1664 while preserving automatic defaults.
+Patch74:       0074-backends-monitor-Offer-perfect-fractional-scales-up-to-denominator-5.patch
 
 BuildRequires: cvt
 BuildRequires: desktop-file-utils
@@ -377,6 +380,9 @@ xvfb-run -a meson test -C %{_vpath_builddir} --no-rebuild --print-errorlogs --nu
 %{_libexecdir}/mutter-devkit
 
 %changelog
+* Wed Dec 30 2026 DjDeveloperr <hey@djdev.me> - 51.2-10.aurora
+- Backport Mutter !5244 to offer 160%% scaling on 2560x1664 displays.
+
 * Mon Dec 28 2026 Cameron VanNatta <33290963+Noremacam@users.noreply.github.com> - 51.2-9.aurora
 - Stop locking Wayland SSD title width across relayouts so titles re-measure
   instead of staying ellipsized after a shorter title or narrower window.
