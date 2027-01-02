@@ -12,7 +12,7 @@ GOOD = "gstreamer1-plugins-good"
 
 
 def group_native_rows(rows, available):
-    """Group each release's selected GStreamer consumers behind their base build."""
+    """Build native consumers after their local dependencies in each release."""
     selected_by_release = {}
     ordered_packages = {PRODUCER, CONSUMER, GOOD}
     for row in rows:
@@ -21,7 +21,16 @@ def group_native_rows(rows, available):
 
     paired_releases = set()
     grouped = []
+    blender_releases = set()
     for row in rows:
+        if row["package"] in {"blender", "oidn"}:
+            if not {"blender", "oidn"} <= available:
+                raise ValueError("Blender native build group is incomplete")
+            release = row["release"]
+            if release not in blender_releases:
+                grouped.append({"release": release, "package": "blender", "producer": "oidn"})
+                blender_releases.add(release)
+            continue
         if row["package"] not in ordered_packages:
             grouped.append(row)
             continue

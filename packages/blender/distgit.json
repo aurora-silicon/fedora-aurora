@@ -1,0 +1,12 @@
+{
+  "repository": "https://src.fedoraproject.org/rpms/blender.git",
+  "branch": "f44",
+  "commit": "acf004b70697a99876bc552b4466f73bbd86ad0c",
+  "fetch": {
+    "blender-macros-source": "45c396fe1bbf0a247e6655f4e91c137a718dbcc2472ad978014d53a299642282",
+    "blender-5.2-hip-dynload-backport.patch": "968a5c2dd5feda0007098e18eb1c4368a8b1205ca8e49b60b7c3d2b6f363a1e8",
+    "blender-hiprt-log-level-upstream.patch": "0aa8e546d8077917a5943f505f46ac2d662e841e082bddc1e189be462d8db8ae",
+    "blender-hiprt-versioned-runtime.patch": "9ba767fac1f08f831131bc672207e57577d7db17ee4dcce0f8cb8a512b6af8d8",
+    "blender-vulkan-disable-shaderc-optimization.patch": "d74f26be45287d0d00141bad51572a59b8c935c8fbdc80bc5591a8ab89255852"
+  }
+}

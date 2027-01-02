@@ -18,6 +18,21 @@ BASE, BAD, GOOD = pair.PRODUCER, pair.CONSUMER, pair.GOOD
 class GroupRowsTests(unittest.TestCase):
     available = {BASE, BAD, GOOD, 'mutter'}
 
+    def test_blender_builds_with_local_denoiser_once_per_release(self):
+        available = self.available | {'blender', 'oidn'}
+        for names in (['oidn'], ['blender'], ['oidn', 'blender'], ['blender', 'oidn']):
+            with self.subTest(names=names):
+                rows = [{'release': '45', 'package': name} for name in names]
+                rows.extend([{'release': '44', 'package': 'oidn'},
+                             {'release': '45', 'package': BAD}])
+                self.assertEqual(pair.group_native_rows(rows, available), [
+                    {'release': '45', 'package': 'blender', 'producer': 'oidn'},
+                    {'release': '44', 'package': 'blender', 'producer': 'oidn'},
+                    {'release': '45', 'package': BAD, 'producer': BASE},
+                ])
+        with self.assertRaisesRegex(ValueError, 'Blender'):
+            pair.group_native_rows([{'release': '45', 'package': 'blender'}], {'blender'})
+
     def test_other_rows_are_kept(self):
         rows = [{'release': '44', 'package': 'mutter'}, {'release': '45', 'package': 'mutter'}]
         self.assertEqual(pair.group_native_rows(rows, self.available), rows)
