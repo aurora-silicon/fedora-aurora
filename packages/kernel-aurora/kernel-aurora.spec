@@ -1,9 +1,9 @@
 # aurora-silicon/linux compiles the kernel once for every distribution
 # (.github/workflows/kernel-dist.yml there). This recipe packages that build:
 # uname -r, the modules and their signatures are the same on each of them.
-# The published build of this commit, dist-release-7.4.0-aurora29:
-%global commit 9a13b0f009c125d7077fddde33f5e1a4610bc32a
-%global krel 7.4.0-aurora29
+# The published build of this commit, dist-release-7.4.0-aurora30:
+%global commit de39f865401dccd8645ba3dc36ed1915e99321d0
+%global krel 7.4.0-aurora30
 %global debug_package %{nil}
 # rpm's strip passes would rewrite each .ko and drop its signature, so they are
 # off; %%check verifies the signatures.
@@ -23,7 +23,7 @@
 Name: kernel-aurora
 Version: 7.4.0
 # aurora<build>.<packaging>: the second number is this recipe's own.
-Release: aurora29.1%{?dist}
+Release: aurora30.1%{?dist}
 Summary: Aurora kernel for Apple Silicon Macs
 License: GPL-2.0-only
 URL: https://github.com/aurora-silicon/linux
@@ -284,6 +284,9 @@ fi
 %{_docdir}/aurora-userpages/
 
 %changelog
+* Sat Jan 02 2027 Aurora Silicon <noreply@aurorasilicon.org> - 7.4.0-aurora30.1
+- Pin Fedora 45 kernel-aurora to dist-release-7.4.0-aurora30 (de39f865401d).
+
 * Thu Dec 31 2026 Aurora Silicon <hey@djdev.me> - 7.4.0-aurora29.1
 - Pin Fedora 45 kernel-aurora to dist-release-7.4.0-aurora29 (9a13b0f009c1).
 
