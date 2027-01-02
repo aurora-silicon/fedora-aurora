@@ -391,10 +391,10 @@ class ProtonPreparation(unittest.TestCase):
         self.assertEqual(result.stderr, '')
         self.assertFalse((self.home / 'data').exists())
 
-    def test_steam_recommends_aurora_proton_instead_of_requiring_it(self):
+    def test_steam_requires_aurora_proton(self):
         spec = (ROOT / 'packages/aurora-steam-native/aurora-steam-native.spec').read_text()
-        self.assertRegex(spec, r'(?m)^Recommends: aurora-proton$')
-        self.assertNotRegex(spec, r'(?m)^Requires:.*aurora-proton')
+        self.assertRegex(spec, r'(?m)^Requires: aurora-proton$')
+        self.assertNotRegex(spec, r'(?m)^Recommends:.*aurora-proton')
 
     def test_steam_brings_the_controller_rules(self):
         spec = (ROOT / 'packages/aurora-steam-native/aurora-steam-native.spec').read_text()

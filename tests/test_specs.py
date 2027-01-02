@@ -2144,9 +2144,18 @@ class SpecTests(unittest.TestCase):
         files = spec.split('%files -n steam', 1)[1].split('%changelog', 1)[0]
         self.assertIn('%{_bindir}/steam\n', files)
         # libibus, lsof and libappindicator come from the host
-        # (aurora-silicon/aurora-steam-native#13, #86).
-        for requirement in ('aurora-userpages', 'fex-emu', 'gtk2', 'ibus-libs', 'libappindicator', 'lsof'):
+        # (aurora-silicon/aurora-steam-native#13, #86); core gaming runtime
+        # packages are hard requirements so weak-dep opt-outs or upgrades
+        # never leave Steam without Proton, Vulkan, or FEX Steam thunks.
+        for requirement in (
+            'aurora-userpages', 'aurora-proton', 'fex-emu', 'fex-emu-thunks', 'fex-emu-steam',
+            'fex-emu-rootfs-fedora', 'mesa-vulkan-drivers', 'gtk2', 'ibus-libs', 'libappindicator', 'lsof',
+        ):
             self.assertRegex(spec, rf'(?m)^Requires: {requirement}$')
+        self.assertIn('%{_datadir}/metainfo/org.aurorasilicon.steam.metainfo.xml\n', files)
+        metainfo = (d / 'org.aurorasilicon.steam.metainfo.xml').read_text()
+        self.assertIn('<id>org.aurorasilicon.steam</id>', metainfo)
+        self.assertIn('<launchable type="desktop-id">steam.desktop</launchable>', metainfo)
         # Fedora installs the launcher on PATH, not where the upstream default looks.
         self.assertIn("s,@USERPAGES@,%{_bindir}/userpages,", spec)
         main_files = spec.split('%files\n', 1)[1].split('%files -n steam', 1)[0]
@@ -2173,7 +2182,7 @@ class SpecTests(unittest.TestCase):
         subprocess.run(['bash', '-n', str(d / 'steam')], check=True)
         # Games run under GameMode; desktops get it on upgrade too.
         steam = spec.split('%package -n steam', 1)[1].split('%description', 1)[0]
-        self.assertRegex(steam, r'(?m)^Recommends: aurora-gamemode$')
+        self.assertRegex(steam, r'(?m)^Requires: aurora-gamemode$')
         platform = (ROOT / 'packages/aurora-platform/aurora-platform.spec').read_text().split('%package core', 1)[0]
         self.assertRegex(platform, r'(?m)^Recommends: \(aurora-gamemode if \(plasma-workspace or gnome-shell\)\)$')
         self.assertIn('AURORA_STEAM_GAMEMODE', wrapper)

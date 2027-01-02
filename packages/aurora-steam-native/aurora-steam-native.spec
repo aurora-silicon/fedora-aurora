@@ -5,7 +5,7 @@
 %global lib %{_libexecdir}/aurora-steam-native
 Name: aurora-steam-native
 Version: 0
-Release: 25.git4d4e948f%{?dist}
+Release: 26.git4d4e948f%{?dist}
 Summary: Valve's native ARM64 Steam client in a 4 KiB page process tree
 License: MIT
 URL: https://github.com/aurora-silicon/aurora-steam-native
@@ -17,6 +17,7 @@ Source4: proton-env
 Source5: test-play.py
 Source6: test-installer.py
 Source7: prepare-proton
+Source8: org.aurorasilicon.steam.metainfo.xml
 Patch0: native-proton.patch
 Patch1: disable-ten-core-topology.patch
 ExclusiveArch: aarch64
@@ -25,9 +26,10 @@ BuildRequires: pkgconfig(libavcodec) pkgconfig(libavutil) pkgconfig(libva) pkgco
 BuildRequires: python3 desktop-file-utils
 Requires: aurora-userpages
 Requires: python3
-# Optional: Steam and Play prepare it only when it is installed (~620 MiB
-# download and ~2 GiB per user on first launch).
-Recommends: aurora-proton
+# Required so Steam and Play prepare native ARM64 Aurora Proton on first launch
+# (~620 MiB download and ~2 GiB per user) even when weak dependencies are off
+# or skipped on upgrade.
+Requires: aurora-proton
 # Remote Play needs FFmpeg's native VA-API H.264 decoder.
 Recommends: aurora-avd-codecs
 Requires: python3-gobject gtk4 libadwaita
@@ -45,13 +47,17 @@ Requires: ibus-libs
 Requires: lsof
 # flock(1) holds the Aurora Proton use lease for a Steam or Play session.
 Requires: util-linux-core
-# x86 Linux titles run through FEX; their GPU driver is the guest Mesa.
+# x86 Linux titles run through FEX; their GPU driver is the guest Mesa, and
+# fex-emu-steam + fex-emu-thunks + fex-emu-rootfs-fedora supply the Aurora FEX
+# Steam compatibility tool, Vulkan thunks, and x86-64 guest root filesystem.
 Requires: fex-emu
-Recommends: fex-emu-thunks
+Requires: fex-emu-thunks
+Requires: fex-emu-steam
+Requires: fex-emu-rootfs-fedora
 # DNF skips previously unmet recommendations on upgrade. Steam needs the
 # guest driver for native x86 games when the host uses Aurora Mesa.
 Requires: (mesa-aurora-fex-guest if mesa-aurora-dri-drivers)
-Recommends: mesa-vulkan-drivers
+Requires: mesa-vulkan-drivers
 # Aurora Play
 Recommends: mangohud
 Recommends: libnotify
@@ -69,7 +75,7 @@ Requires: %{name} = %{version}-%{release}
 # inotify watcher on the client's gameprocess_log.txt, busctl from systemd);
 # aurora-gamemode brings gamemoded and Aurora's settings.
 # AURORA_STEAM_GAMEMODE=0 turns it off.
-Recommends: aurora-gamemode
+Requires: aurora-gamemode
 # Valve's udev rules give the logged-in user /dev/uinput, where Steam Input makes
 # its virtual gamepads, and the hidraw nodes of the controllers Steam drives itself.
 Requires: steam-devices
@@ -121,6 +127,7 @@ ln -s ../libexec/aurora-steam-native/bin/aurora-core-pin %{buildroot}%{_bindir}/
 install -Dm644 %{SOURCE4} %{buildroot}%{lib}/proton-env
 install -Dm755 prepare-proton %{buildroot}%{lib}/prepare-proton
 install -Dm644 %{SOURCE2} %{buildroot}%{_datadir}/applications/steam.desktop
+install -Dm644 %{SOURCE8} %{buildroot}%{_datadir}/metainfo/org.aurorasilicon.steam.metainfo.xml
 install -Dm644 share/applications/org.aurorasilicon.Play.desktop %{buildroot}%{_datadir}/applications/org.aurorasilicon.Play.desktop
 install -Dm644 share/icons/hicolor/scalable/apps/org.aurorasilicon.Play.svg %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/org.aurorasilicon.Play.svg
 
@@ -133,6 +140,7 @@ test -x %{buildroot}%{lib}/libexec/aurora-cpu-topology
 readelf -d %{buildroot}%{lib}/libexec/remote-play-va.so | grep '(RPATH)' | grep -F '[%{_libdir}/ffmpeg:%{_libdir}]'
 desktop-file-validate %{buildroot}%{_datadir}/applications/steam.desktop
 desktop-file-validate %{buildroot}%{_datadir}/applications/org.aurorasilicon.Play.desktop
+python3 -c 'import xml.etree.ElementTree as ET, sys; r = ET.parse(sys.argv[1]).getroot(); assert r.findtext("launchable") == "steam.desktop"' %{buildroot}%{_datadir}/metainfo/org.aurorasilicon.steam.metainfo.xml
 bash -n %{buildroot}%{_bindir}/steam
 for f in %{buildroot}%{_bindir}/steam %{buildroot}%{_bindir}/aurora-play %{buildroot}%{lib}/prepare-proton; do
   bash -n "$f"
@@ -174,8 +182,16 @@ fi
 %files -n steam
 %{_bindir}/steam
 %{_datadir}/applications/steam.desktop
+%{_datadir}/metainfo/org.aurorasilicon.steam.metainfo.xml
 
 %changelog
+* Wed Dec 30 2026 Ryan Murray <ryan@aurorasilicon.org> - 0-26.git4d4e948f
+- Require aurora-proton, mesa-vulkan-drivers, fex-emu-thunks, fex-emu-steam,
+  fex-emu-rootfs-fedora, and aurora-gamemode so a fresh steam install or
+  upgrade pulls the complete gaming stack even when weak dependencies are
+  skipped.
+- Ship AppStream metainfo (org.aurorasilicon.steam.metainfo.xml) for steam.
+
 * Wed Dec 30 2026 Ryan Murray <ryan@aurorasilicon.org> - 0-25.git4d4e948f
 - Install the FEX guest driver on Steam upgrades with Aurora Mesa.
 
