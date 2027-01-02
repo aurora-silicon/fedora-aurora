@@ -1,7 +1,7 @@
 Summary: Graphical Boot Animation and Logger
 Name: plymouth
 Version: 26.134.222
-Release: 6%{?dist}.aurora7
+Release: 6%{?dist}.aurora8
 License: GPL-2.0-or-later
 URL: http://www.freedesktop.org/wiki/Software/Plymouth
 
@@ -32,6 +32,18 @@ Patch: 0001-Fix-splash-keyboard-lifetime.patch
 # Dirty only the copied areas: a full-buffer flush makes simpledrm copy the
 # whole boot framebuffer for every animation frame.
 Patch: 0003-drm-Flush-only-the-damaged-areas.patch
+# Nine upstream fixes for memory errors in the terminal emulator, image,
+# throbber and client/server code, as in Debian 26.134.222-3 (Debian bug
+# 1142108).
+Patch: 0004-ply-terminal-emulator-fix-CUB-cursor-underflow.patch
+Patch: 0005-ply-image-fix-integer-overflow-in-BMP-loader-dimension-handling.patch
+Patch: 0006-ply-throbber-bound-scandir-cleanup-loop-by-entry-count.patch
+Patch: 0007-ply-rich-text-bound-remove-move-character-indices-to-array-length.patch
+Patch: 0008-ply-console-viewer-cancel-pending-timeouts-on-free.patch
+Patch: 0009-ply-utils-check-open-result-in-check_secure_boot_settings.patch
+Patch: 0010-ply-boot-client-validate-reply-sizes-for-both-answer-types.patch
+Patch: 0011-ply-boot-server-drop-connections-that-send-partial-requests.patch
+Patch: 0012-ply-boot-server-NUL-terminate-request-arguments-and-guard-NULL-derefs.patch
 BuildRequires: xorg-x11-server-Xvfb
 BuildRequires: font(cantarell)
 
@@ -476,6 +488,11 @@ fi
 %files system-theme
 
 %changelog
+* Wed Dec 23 2026 Ryan Murray <ryan@aurorasilicon.org> - 26.134.222-6.aurora8
+- Nine upstream fixes for memory errors in the terminal emulator, image,
+  throbber and client/server code, as in Debian 26.134.222-3 (Debian bug
+  1142108).
+
 * Mon Dec 21 2026 Ryan Murray <81541646+RyanTheTide@users.noreply.github.com> - 26.134.222-6.aurora7
 - Rebuild with no functional change, so the repository also carries the source
   package for this build.
