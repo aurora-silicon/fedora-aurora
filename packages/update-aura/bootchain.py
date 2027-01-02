@@ -2237,10 +2237,52 @@ class Update:
         finally:
             events.close()
 
+    def install_ids_root_partition(self, devices):
+        """The root partition KNAME when aurora/install-ids on the ESP names it.
+
+        An installer may place Root on another disk, such as an external SSD;
+        aurora/install-ids records its PARTUUID. Accept the mounted root only
+        when the partition that UUID names is one of its backing devices.
+        """
+        esp = self.env.get('ESP_ROOT')
+        if not esp:
+            return None
+        directory = self.path(esp) / 'aurora'
+        if directory.is_symlink():
+            return None
+        file = directory / 'install-ids'
+        if file.is_symlink() or not file.is_file():
+            return None
+        fields = {}
+        try:
+            for line in file.read_text().splitlines():
+                key, sep, value = line.partition('=')
+                if sep and key in ('format', 'root_partuuid'):
+                    if key in fields:
+                        return None
+                    fields[key] = value
+        except (OSError, UnicodeDecodeError):
+            return None
+        partuuid = fields.get('root_partuuid', '')
+        if fields.get('format') != '1' or not re.fullmatch(
+                r'[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}', partuuid):
+            return None
+        link = self.path(f'/dev/disk/by-partuuid/{partuuid}')
+        if not link.is_symlink():
+            return None
+        try:
+            resolved = link.resolve(strict=True)
+        except (OSError, RuntimeError):
+            return None
+        if resolved.parent != self.path('/dev').resolve():
+            return None
+        return resolved.name if resolved.name in devices else None
+
     def sanity(self):
         source = subprocess.check_output(['findmnt', '-nro', 'SOURCE', '--target', '/'], text=True).strip()
         devices = subprocess.check_output(['lsblk', '-snro', 'KNAME', source.split('[')[0]], text=True).split()
-        if not any(re.fullmatch(r'nvme\d+n\d+(?:p\d+)?', name) for name in devices):
+        if (not any(re.fullmatch(r'nvme\d+n\d+(?:p\d+)?', name) for name in devices)
+                and not self.install_ids_root_partition(devices)):
             raise Refused('root is not mounted on NVMe')
         if pending := self.deferred_dt_devices():
             raise Refused(f'DT device still deferred: {min(pending)}')

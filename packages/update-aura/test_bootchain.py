@@ -2364,6 +2364,111 @@ soc@200000000 {{ {first_soc} }}; soc@2308000000 {{}}; soc {{ {plain_soc} }}; }};
                 bootchain.Update(self.root, self.env).sanity()
         self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
 
+    EXTERNAL_ROOT_PARTUUID = 'e34d279b-8d60-4cf8-8eac-ee0006c8f0ca'
+
+    def external_root(self, install_ids=None):
+        """An external-root trial: root is sda3, ESP install-ids names it."""
+        self.trial_setup()
+        self.sane()
+        if install_ids is not None:
+            self.put('/esp/aurora/install-ids', install_ids.encode())
+        link = self.root / 'dev/disk/by-partuuid' / self.EXTERNAL_ROOT_PARTUUID
+        link.parent.mkdir(parents=True, exist_ok=True)
+        for node in ('sda3', 'sda9'):
+            (self.root / 'dev' / node).write_text('')
+        link.symlink_to('../../sda3')
+        fallback = bootchain.subprocess.check_output
+        def output(command, **kwargs):
+            if command[0] == 'findmnt':
+                return '/dev/mapper/root[/root]\n'
+            if command[0] == 'lsblk':
+                return 'sda3\nsda\n'
+            return fallback(command, **kwargs)
+        return patch.object(bootchain.subprocess, 'check_output', side_effect=output)
+
+    def test_external_root_named_by_install_ids_is_accepted(self):
+        install_ids = f'format=1\nroot_partuuid={self.EXTERNAL_ROOT_PARTUUID}\n'
+        with self.external_root(install_ids):
+            bootchain.Update(self.root, self.env).sanity()
+
+    def test_external_root_without_matching_install_ids_is_refused(self):
+        good = f'format=1\nroot_partuuid={self.EXTERNAL_ROOT_PARTUUID}\n'
+        installer = self.external_root(good)
+        install_ids = self.root / 'esp/aurora/install-ids'
+        link = self.root / 'dev/disk/by-partuuid' / self.EXTERNAL_ROOT_PARTUUID
+        cases = (
+            ('missing file', None, '/dev/sda3'),
+            ('another root partition', good.replace('e34d279b', 'e34d279c'), '/dev/sda3'),
+            ('another device', good, '/dev/sda9'),
+            ('bad format', good.replace('format=1', 'format=2'), '/dev/sda3'),
+            ('repeated format', good.replace('format=1', 'format=1\nformat=1'), '/dev/sda3'),
+            ('repeated root_partuuid', good + f'root_partuuid={self.EXTERNAL_ROOT_PARTUUID}\n', '/dev/sda3'),
+            ('uppercase root_partuuid', f'format=1\nroot_partuuid={self.EXTERNAL_ROOT_PARTUUID.upper()}\n', '/dev/sda3'),
+            ('malformed root_partuuid', 'format=1\nroot_partuuid=e34d279b-8d60\n', '/dev/sda3'),
+            ('missing partition link', good, None),
+        )
+        with installer:
+            for name, text, target in cases:
+                with self.subTest(case=name):
+                    install_ids.unlink(missing_ok=True)
+                    link.unlink(missing_ok=True)
+                    if text is not None:
+                        install_ids.write_text(text)
+                    if target is not None:
+                        link.symlink_to('../../' + target.rsplit('/', 1)[-1])
+                    with self.assertRaisesRegex(bootchain.Refused, 'root is not mounted on NVMe'):
+                        bootchain.Update(self.root, self.env).sanity()
+            install_ids.unlink(missing_ok=True)
+            link.unlink(missing_ok=True)
+            link.symlink_to('../../sda3')
+            real = self.root / 'esp/aurora/real-install-ids'
+            real.write_text(good)
+            install_ids.symlink_to(real.name)
+            with self.assertRaisesRegex(bootchain.Refused, 'root is not mounted on NVMe'):
+                bootchain.Update(self.root, self.env).sanity()
+            install_ids.unlink(missing_ok=True)
+            real.unlink(missing_ok=True)
+            # A valid file is on disk here, so unset ESP_ROOT itself is the refusal.
+            install_ids.write_text(good)
+            env = {key: value for key, value in self.env.items() if key != 'ESP_ROOT'}
+            with self.assertRaisesRegex(bootchain.Refused, 'root is not mounted on NVMe'):
+                bootchain.Update(self.root, env).sanity()
+
+            with self.subTest(case='symlinked aurora directory'):
+                directory = self.root / 'esp/aurora'
+                real_dir = self.root / 'esp/real-aurora'
+                directory.rename(real_dir)
+                directory.symlink_to(real_dir.name)
+                try:
+                    with self.assertRaisesRegex(bootchain.Refused, 'root is not mounted on NVMe'):
+                        bootchain.Update(self.root, self.env).sanity()
+                finally:
+                    directory.unlink()
+                    real_dir.rename(directory)
+
+            with self.subTest(case='partition path is not a symlink'):
+                link.unlink()
+                link.write_text('../../sda3')
+                try:
+                    with self.assertRaisesRegex(bootchain.Refused, 'root is not mounted on NVMe'):
+                        bootchain.Update(self.root, self.env).sanity()
+                finally:
+                    link.unlink()
+                    link.symlink_to('../../sda3')
+
+            with self.subTest(case='partition link resolves outside /dev'):
+                outside = self.root / 'sda3'
+                outside.write_text('')
+                link.unlink()
+                link.symlink_to('../../../sda3')
+                try:
+                    with self.assertRaisesRegex(bootchain.Refused, 'root is not mounted on NVMe'):
+                        bootchain.Update(self.root, self.env).sanity()
+                finally:
+                    link.unlink()
+                    link.symlink_to('../../sda3')
+                    outside.unlink()
+
     def test_failed_marker_flush_never_changes_live_or_rearms(self):
         self.trial_setup()
         self.flush.side_effect = OSError('injected flush failure')
