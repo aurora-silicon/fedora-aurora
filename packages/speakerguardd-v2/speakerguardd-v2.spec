@@ -8,7 +8,7 @@
 
 Name: speakerguardd-v2
 Version: 1.0.0~alpha.2
-Release: 0.97.%{snapdate}git%{shortcommit}%{?dist}
+Release: 0.98.%{snapdate}git%{shortcommit}%{?dist}
 Summary: In-graph speaker protection for Apple Silicon Macs (speakerguardd 1.0)
 # aurora-speaker-tuning is based on aurora-audio-dsp by saku, also MIT.
 License: MIT
@@ -17,6 +17,7 @@ Source0: speakerguardd-v2-%{commit}.tar.gz
 Source2: speakerguardd.fc
 Source3: 50-speakerguardd-v2.preset
 Source4: README.md
+Patch0: 0001-gate-add-J414s-AID14-protected-playback-row.patch
 ExclusiveArch: aarch64
 BuildRequires: rust >= 1.85
 BuildRequires: cargo
@@ -74,7 +75,7 @@ plugin's parameters and engine page, and its state directory, where
 provisioning and the self-check keep the parameter blob and their records.
 
 %prep
-%autosetup -n speakerguardd-%{commit}
+%autosetup -p1 -n speakerguardd-%{commit}
 # The policy module is upstream's (packaging/selinux); the file contexts are
 # this package's, for the paths it installs to.
 cp -p packaging/selinux/%{modulename}.te .
@@ -281,6 +282,9 @@ fi
 %ghost %verify(not md5 size mode mtime) %{_sharedstatedir}/selinux/%{selinuxtype}/active/modules/200/%{modulename}
 
 %changelog
+* Sat Jan 02 2027 Ryan Murray <ryan@aurorasilicon.org> - 1.0.0~alpha.2-0.98.20261229gitaada1a356c87
+- Carry only the merged J414s (AID14) protected playback row from speakerguardd#518 in gate.json.
+
 * Tue Dec 29 2026 Ryan Murray <ryan@aurorasilicon.org> - 1.0.0~alpha.2-0.97.20261229gitaada1a356c87
 - Serialize first-boot speaker preparation between aurora-speaker-upgrade and
   speakerguardd-v2-provision, resolve the packaged speakerguardd-v2-graph.service

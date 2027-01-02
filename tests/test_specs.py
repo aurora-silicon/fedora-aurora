@@ -2415,4 +2415,14 @@ class SpecTests(unittest.TestCase):
         platform = (ROOT / 'packages/aurora-platform/aurora-platform.spec').read_text()
         core = platform.split('%package core', 1)[1].split('%description core', 1)[0]
         self.assertRegex(core, r'(?m)^Requires: aurora-control$')
+
+    def test_speakerguardd_v2_carries_aid14_gate_row(self):
+        spec = (ROOT / 'packages/speakerguardd-v2/speakerguardd-v2.spec').read_text()
+        patch = ROOT / 'packages/speakerguardd-v2/0001-gate-add-J414s-AID14-protected-playback-row.patch'
+        self.assertIn('Patch0: 0001-gate-add-J414s-AID14-protected-playback-row.patch', spec)
+        self.assertIn('%autosetup -p1 -n speakerguardd-%{commit}', spec)
+        self.assertTrue(patch.is_file())
+        text = patch.read_text()
+        self.assertIn('"AID14": [', text)
+        self.assertIn('"board": "j414s"', text)
 if __name__ == '__main__': unittest.main()
