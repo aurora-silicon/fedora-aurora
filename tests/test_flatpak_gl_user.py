@@ -43,6 +43,19 @@ class UserDefaults(unittest.TestCase):
         with patch.object(gl.subprocess, 'run', side_effect=self.override):
             gl.sync(self.user, self.state, self.system)
 
+    def test_upgrade_mirrors_fedora_fallbacks_and_removes_them_on_stop(self):
+        self.start()
+        defaults = self.system.read_text()
+        for manifest in ('glvnd/egl_vendor.d/50_mesa.json', 'vulkan/icd.d/lvp_icd.aarch64.json'):
+            key = '__EGL_VENDOR_LIBRARY_FILENAMES' if 'egl' in manifest else 'VK_DRIVER_FILES'
+            old = gl.environment(defaults)[key]
+            defaults = defaults.replace(old, old + ':/usr/lib64/GL/' + manifest)
+        self.system.write_text(defaults)
+        self.start()
+        self.assertEqual(gl.environment(self.user.read_text()), gl.environment(defaults))
+        gl.sync(self.user, self.state, None)
+        self.assertFalse(self.user.exists())
+
     def test_mirror_only_graphics_and_clean_stale_session(self):
         self.start()
         self.start()

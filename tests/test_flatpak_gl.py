@@ -136,10 +136,12 @@ class FlatpakGlHelperTests(unittest.TestCase):
         self.assertEqual(values['VK_DRIVER_FILES'].split(':'), [
             f'{gl.format(arch="aarch64")}/vulkan/icd.d/{name}' for name in expected_arm] + [
             f'{gl.format(arch="x86_64")}/vulkan/icd.d/{name}_icd.x86_64.json'
-            for name in ('aurora', 'asahi', 'lvp')])
+            for name in ('aurora', 'asahi', 'lvp')] + [
+            '/usr/lib64/GL/vulkan/icd.d/lvp_icd.aarch64.json'])
         self.assertEqual(values['__EGL_VENDOR_LIBRARY_FILENAMES'].split(':'), [
             f'{gl.format(arch=arch)}/glvnd/egl_vendor.d/50_mesa.json'
-            for arch in ('aarch64', 'x86_64')])
+            for arch in ('aarch64', 'x86_64')] + [
+            '/usr/lib64/GL/glvnd/egl_vendor.d/50_mesa.json'])
         self.assertEqual(values['LD_LIBRARY_PATH'], gl.format(arch='aarch64') + '/aurora/lib/mesa:/app/lib')
         self.assertEqual(values['LIBGL_DRIVERS_PATH'].split(':'), [
             gl.format(arch='aarch64') + '/aurora/lib/dri'] + [
@@ -254,7 +256,8 @@ class FlatpakGlHelperTests(unittest.TestCase):
             f'{gl}/vulkan/icd.d/lvp_icd.aarch64.json:'
             f'{x86_gl}/vulkan/icd.d/aurora_icd.x86_64.json:'
             f'{x86_gl}/vulkan/icd.d/asahi_icd.x86_64.json:'
-            f'{x86_gl}/vulkan/icd.d/lvp_icd.x86_64.json'
+            f'{x86_gl}/vulkan/icd.d/lvp_icd.x86_64.json:'
+            '/usr/lib64/GL/vulkan/icd.d/lvp_icd.aarch64.json'
         )
         gl_default = {'asahi_icd.aarch64.json': {'file_format_version': '1.0.0', 'ICD': {'library_path': 'default.so'}}}
         self.package_repo('25.08', '26.08')
