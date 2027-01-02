@@ -719,6 +719,51 @@ class SpecTests(unittest.TestCase):
             run()
             self.assertEqual(cfg.read_text(), fresh)
 
+    def test_grub_uuid_refresh_handles_indented_and_hint_search_lines(self):
+        script = ROOT / 'packages' / 'aurora-platform' / 'aurora-grub-uuid'
+        fresh = (
+            'insmod fat\n'
+            'if [ x$feature_platform_search_hint = xy ]; then\n'
+            '  search --no-floppy --fs-uuid --set=root --hint-bios=hd0,gpt4 --hint-efi=hd0,gpt4 --hint-baremetal=ahci0,gpt4  81f0fc7d-1e2c\n'
+            'else\n'
+            '  search --no-floppy --fs-uuid --set=root 81f0fc7d-1e2c\n'
+            'fi\n'
+            'if [ x$feature_platform_search_hint = xy ]; then\n'
+            '\t  search --no-floppy --fs-uuid --set=boot --hint-efi=hd0,gpt2  8790-1917\n'
+            'else\n'
+            '\t  search --no-floppy --fs-uuid --set=boot 8790-1917\n'
+            'fi\n'
+            'insmod blscfg\n'
+        )
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            bindir = root / 'bin'
+            bindir.mkdir()
+            (root / 'generated').write_text(fresh)
+            (bindir / 'grub2-mkconfig').write_text(
+                f'#!/bin/sh\ncase " $* " in *" --no-grubenv-update "*) ;; *) exit 9;; esac\ncat {root / "generated"}\n')
+            (bindir / 'grub2-mkconfig').chmod(0o755)
+            cfg = root / 'grub.cfg'
+            env = dict(os.environ, PATH=f"{bindir}:{os.environ['PATH']}", AURORA_GRUB_CFG=str(cfg))
+            run = lambda: subprocess.run(['sh', str(script)], env=env, check=True)
+
+            # Indented and --hint-* ESP UUID searches refresh cleanly.
+            stale = fresh.replace('8790-1917', '6ADB-FEED')
+            cfg.write_text(stale)
+            run()
+            self.assertEqual(cfg.read_text(), fresh)
+            self.assertEqual((root / 'grub.cfg.aurora-uuid').read_text(), stale)
+
+            # Malformed or trailing hint options after the UUID still leave grub.cfg untouched.
+            for custom in (
+                fresh.replace('--hint-efi=hd0,gpt2  8790-1917', '--hint-efi=hd0,gpt2  8790-1917 --hint x'),
+                fresh.replace('--hint-efi=hd0,gpt2  8790-1917', '--hint-efi=hd0,gpt2 --set=other 8790-1917'),
+                stale.replace('insmod blscfg', 'insmod blscfg\nset timeout=5'),
+            ):
+                cfg.write_text(custom)
+                run()
+                self.assertEqual(cfg.read_text(), custom)
+
     def test_grub_console_migration_runs_once_and_keeps_hand_made_configs(self):
         script = ROOT / 'packages' / 'aurora-platform' / 'aurora-grub-console'
         spec = (ROOT / 'packages' / 'aurora-platform' / 'aurora-platform.spec').read_text()
