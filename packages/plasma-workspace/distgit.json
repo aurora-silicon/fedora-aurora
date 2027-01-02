@@ -1,0 +1,5 @@
+{
+  "repository": "https://src.fedoraproject.org/rpms/plasma-workspace.git",
+  "branch": "f45",
+  "commit": "6e03c61021cc5d077a3b73a24b691c181e7f1305"
+}

@@ -1,0 +1,50 @@
+From e596a3e055ee7a79ac0993d78b7692b8675ea0bd Mon Sep 17 00:00:00 2001
+From: Viesturs Zarins <viesturz@gmail.com>
+Date: Wed, 18 Nov 2026 16:06:58 +0000
+Subject: [PATCH] wallpapers/image: treat single-frame animated-capable images
+ as static
+
+Formats such as AVIF, JPEG XL, and WebP support animation, so `QImageReader::supportsOption(QImageIOHandler::Animation)` returned true
+for all files in those formats and, routed still wallpapers through
+`AnimatedImage` instead of `TransientImage`.
+
+Instead, pass the actual file path to `QImageReader` and only treat the
+file as animated when `imageCount() != 1`. Still images then use
+`TransientImage`'s async scaled loading and memory-saving texture path,
+while multi-frame files and formats reporting an unknown frame keep the
+animated path.
+---
+ wallpapers/image/plugin/utils/mediaproxy.cpp | 13 ++++++++-----
+ 1 file changed, 8 insertions(+), 5 deletions(-)
+
+diff --git a/wallpapers/image/plugin/utils/mediaproxy.cpp b/wallpapers/image/plugin/utils/mediaproxy.cpp
+index f7260419..d80b810c 100644
+--- a/wallpapers/image/plugin/utils/mediaproxy.cpp
++++ b/wallpapers/image/plugin/utils/mediaproxy.cpp
+@@ -8,7 +8,6 @@
+ 
+ #include "defaultwallpaper.h"
+ 
+-#include <QBuffer>
+ #include <QFileInfo>
+ #include <QGuiApplication>
+ #include <QMimeDatabase>
+@@ -299,10 +298,14 @@ void MediaProxy::determineBackgroundType(KPackage::Package *package)
+         QMimeDatabase db;
+         const QString type = db.mimeTypeForFile(filePath).name();
+ 
+-        QBuffer dummyBuffer;
+-        dummyBuffer.open(QIODevice::ReadOnly);
+-        // Don't use QMovie::supportedFormats() as it loads all available image plugins
+-        const bool isAnimated = QImageReader(&dummyBuffer, QFileInfo(filePath).suffix().toLower().toLatin1()).supportsOption(QImageIOHandler::Animation);
++        // Don't use QMovie::supportedFormats() as it loads all available image plugins. Pass the format
++        // explicitly so only the plugin for this suffix is loaded.
++        //
++        // Formats such as AVIF, JPEG XL and WebP support animation, but most files in them are still
++        // images. Treat a file as animated only if it has more than one frame, so still images use the
++        // static image path. An unknown frame count (0) keeps the old behaviour.
++        QImageReader reader(filePath, QFileInfo(filePath).suffix().toLower().toLatin1());
++        const bool isAnimated = reader.supportsOption(QImageIOHandler::Animation) && reader.imageCount() != 1;
+ 
+         if (type.startsWith(QLatin1String("image/svg"))) {
+             m_backgroundType = BackgroundType::Type::VectorImage;
