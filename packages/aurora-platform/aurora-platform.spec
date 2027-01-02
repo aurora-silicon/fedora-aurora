@@ -3,7 +3,7 @@
 
 Name: aurora-platform
 Version: 44
-Release: 104%{?dist}
+Release: 105%{?dist}
 Summary: Aurora Apple Silicon hardware stack
 License: MIT
 URL: https://github.com/aurora-silicon/fedora-aurora
@@ -96,6 +96,7 @@ Source172: aurora-mem-8gb.service
 Source173: aurora-mem-8gb.conf
 Source174: 50-aurora-mem-8gb
 Source175: aurora-indexer-8gb.conf
+Source176: aurora_apfs.cil
 
 %description
 Aurora Apple Silicon hardware stack.
@@ -261,6 +262,8 @@ bzip2 -9 %{modulename}.pp
 %install
 install -Dpm0644 %{modulename}.pp.bz2 \
     %{buildroot}%{_datadir}/selinux/packages/%{selinuxtype}/%{modulename}.pp.bz2
+install -Dpm0644 %{SOURCE176} \
+    %{buildroot}%{_datadir}/selinux/packages/%{selinuxtype}/aurora_apfs.cil
 install -Dm644 %{SOURCE100} %{buildroot}%{_docdir}/aurora-platform/README
 %if 0%{?fedora} >= 45
 install -Dm644 %{SOURCE141} %{buildroot}%{_sysconfdir}/mpv/mpv.conf
@@ -410,10 +413,10 @@ fi
 %selinux_relabel_pre -s %{selinuxtype}
 
 %post selinux
-%selinux_modules_install -s %{selinuxtype} %{_datadir}/selinux/packages/%{selinuxtype}/%{modulename}.pp.bz2
+%selinux_modules_install -s %{selinuxtype} %{_datadir}/selinux/packages/%{selinuxtype}/%{modulename}.pp.bz2 %{_datadir}/selinux/packages/%{selinuxtype}/aurora_apfs.cil
 
 %postun selinux
-%selinux_modules_uninstall -s %{selinuxtype} %{modulename}
+%selinux_modules_uninstall -s %{selinuxtype} %{modulename} aurora_apfs
 
 %posttrans selinux
 %selinux_relabel_post -s %{selinuxtype}
@@ -506,7 +509,9 @@ fi
 
 %files selinux
 %{_datadir}/selinux/packages/%{selinuxtype}/%{modulename}.pp.bz2
+%{_datadir}/selinux/packages/%{selinuxtype}/aurora_apfs.cil
 %ghost %verify(not md5 size mode mtime) %{_sharedstatedir}/selinux/%{selinuxtype}/active/modules/200/%{modulename}
+%ghost %verify(not md5 size mode mtime) %{_sharedstatedir}/selinux/%{selinuxtype}/active/modules/200/aurora_apfs
 
 %files -n aurora-extra-hardware-firmware
 
@@ -539,6 +544,10 @@ fi
 %{_unitdir}/user@.service.d/60-aurora-gdm-monitors-sync.conf
 
 %changelog
+* Fri Jan 02 2027 Satya Benson <satya@benson.earth> - 44-105
+- aurora-platform-selinux: add aurora_apfs.cil enabling fsuse xattr labeling
+  on APFS filesystems for experimental APFS root installs.
+
 * Thu Dec 31 2026 DjDeveloperr <hey@djdev.me> - 44-104
 - aurora-mpv-defaults: disable redundant Vulkan async compute/transfer
   queues and add the [aurora-sdr] conditional profile to turn off

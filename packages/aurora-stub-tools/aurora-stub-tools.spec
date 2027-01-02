@@ -5,7 +5,7 @@
 
 Name: aurora-stub-tools
 Version: 0.1.0
-Release: 3%{?dist}
+Release: 4%{?dist}
 Summary: Aurora Silicon APFS and boot-stub upgrade tools
 License: MIT OR GPL-2.0-only
 URL: https://github.com/aurora-silicon/apfs
@@ -13,7 +13,7 @@ Source0: aurora-stub-tools-%{commit}.tar.gz
 Source1: aurora-installer-%{installer_commit}.tar.gz
 ExclusiveArch: aarch64
 BuildRequires: rust >= 1.90
-BuildRequires: cargo make python3 systemd-rpm-macros
+BuildRequires: cargo gcc make python3 systemd-rpm-macros
 BuildRequires: openssl >= 3.5
 Requires: openssl >= 3.5
 Requires: aurora-bless aurora-nvram bash coreutils curl e2fsprogs python3 systemd util-linux util-linux-core zstd
@@ -33,6 +33,7 @@ tar -xzf %{SOURCE1}
 
 %build
 cargo build --locked --release -p aurora-stub -p apfuse-cli
+make -C kmod mount.apfs CC=%{__cc}
 
 %check
 cargo test --locked -p apfuse-cli
@@ -48,6 +49,7 @@ mkdir -p %{buildroot}
 # metadata keys and /etc/aurora/channel (beta). A stable package must not.
 make -C crates/aurora-stub install-beta DESTDIR=%{buildroot}
 install -Dm0755 target/release/apfuse %{buildroot}%{_bindir}/apfuse
+install -Dm0755 kmod/mount.apfs %{buildroot}%{_sbindir}/mount.apfs
 install -Dm0644 /dev/stdin %{buildroot}/usr/lib/systemd/system-preset/85-aurora-upgrade.preset <<'EOF'
 enable aurora-stub-finish.service
 EOF
@@ -73,6 +75,7 @@ install -Dm0644 docs/upgrade-stub.md %{buildroot}%{_docdir}/%{name}/upgrade-stub
 %files
 %{_bindir}/aurora-stub
 %{_bindir}/apfuse
+%{_sbindir}/mount.apfs
 %{_bindir}/aurora-upgrade
 %{_bindir}/aurora_owner.py
 %{_bindir}/aurora-esp-check
@@ -90,6 +93,10 @@ install -Dm0644 docs/upgrade-stub.md %{buildroot}%{_docdir}/%{name}/upgrade-stub
 %license %{_licensedir}/%{name}/Unicode-3.0.txt
 
 %changelog
+* Fri Jan 02 2027 Satya Benson <satya@benson.earth> - 0.1.0-4
+- Build and package mount.apfs from kmod/mount.apfs.c so dracut and mount(8)
+  can mount encrypted APFS root volumes with passphrase prompts.
+
 * Mon Dec 21 2026 Ryan Murray <ryan@aurorasilicon.org> - 0.1.0-3
 - aurora-stub: say when an upgrade needs root or a newer macOS, grow upgraded
   stubs to 6 GB and confirm an unknown running release (apfs 16766a1f).
