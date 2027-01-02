@@ -78,6 +78,12 @@ class SelinuxModuleTests(unittest.TestCase):
                                    'aurora_touchid_rearm_t', 'aurora_sep_fde_t', 'lvm_t'})
         self.assertRegex(self.te, r'allow init_t aurora_sep_state_t:file read_file_perms;')
 
+    def test_the_password_helper_may_take_the_cryptsetup_locks(self):
+        # Fedora labels /run/cryptsetup lvm_var_run_t; lvm_lock_t is /run/lock/lvm.
+        for kind in ('dirs', 'files'):
+            self.assertIn('manage_%s_pattern(aurora_sep_fde_t, lvm_var_run_t, lvm_var_run_t)' % kind, self.te)
+        self.assertNotIn('lvm_lock_t', self.te)
+
     def test_the_loader_runs_in_its_own_domain(self):
         for path in ('/usr/libexec/aurora-sep-load', '/usr/local/sbin/aurora-sep-load'):
             hits = [c for r, k, c in self.contexts() if r.match(path)]

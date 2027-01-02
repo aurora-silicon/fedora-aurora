@@ -1,4 +1,4 @@
-policy_module(aurora_sep, 1.6.0)
+policy_module(aurora_sep, 1.6.1)
 
 ########################################
 #
@@ -279,7 +279,8 @@ allow aurora_sep_fde_t aurora_sep_state_t:file rw_file_perms;
 files_search_var_lib(aurora_sep_fde_t)
 
 # libcryptsetup: read and write the LUKS2 header of the volume, check the
-# keyslot through the kernel crypto API, take its metadata lock.
+# keyslot through the kernel crypto API, take its metadata lock in
+# /run/cryptsetup. The tools' own locks are in /run/cryptsetup/aurora-sep.
 storage_raw_rw_fixed_disk(aurora_sep_fde_t)
 allow aurora_sep_fde_t self:alg_socket create_stream_socket_perms;
 dev_read_sysfs(aurora_sep_fde_t)
@@ -290,12 +291,12 @@ kernel_read_kernel_sysctls(aurora_sep_fde_t)
 fs_getattr_all_fs(aurora_sep_fde_t)
 optional_policy(`
 	gen_require(`
-		type lvm_lock_t;
+		type lvm_var_run_t;
 	')
 
 	files_search_pids(aurora_sep_fde_t)
-	manage_dirs_pattern(aurora_sep_fde_t, lvm_lock_t, lvm_lock_t)
-	manage_files_pattern(aurora_sep_fde_t, lvm_lock_t, lvm_lock_t)
+	manage_dirs_pattern(aurora_sep_fde_t, lvm_var_run_t, lvm_var_run_t)
+	manage_files_pattern(aurora_sep_fde_t, lvm_var_run_t, lvm_var_run_t)
 ')
 
 # /etc/aurora-sep (fde.conf, the volume list) and the user database.
