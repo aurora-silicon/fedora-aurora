@@ -122,3 +122,21 @@ sprite gives one clip of its size, separate areas are each covered, more
 than 16 areas are merged and still covered, an unchanged frame flushes
 nothing, and a scan-out reset flushes the whole buffer. It fails on the
 unpatched renderer.
+
+## Displays that refuse XRGB8888
+
+Plymouth's frame buffers are XRGB8888. The external outputs of M4 Pro and
+M4 Max take ARGB8888 but not XRGB8888. The device still accepts the frame
+buffer, because the built-in panel can show it, and only the mode set on the
+external output fails. Plymouth tried again on every redraw, and the monitor
+showed neither the splash nor the passphrase prompt.
+
+`0013-drm-Fall-back-to-ARGB8888-where-XRGB8888-can-t-be-sc.patch` adds an
+ARGB8888 frame buffer for the same memory when the mode set is refused with
+`EINVAL`, and copies every pixel to it as opaque. Outputs that take XRGB8888
+keep it. Upstream main has the same fault.
+
+`test-drm-argb.c` runs `flush_head()` against a mocked DRM device that
+refuses XRGB8888, both formats, or the caller. It fails on the unpatched
+renderer: nothing is shown. It also checks that no frame has see-through
+pixels and that no frame buffer is left behind.

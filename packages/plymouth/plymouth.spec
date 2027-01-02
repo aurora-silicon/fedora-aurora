@@ -1,7 +1,7 @@
 Summary: Graphical Boot Animation and Logger
 Name: plymouth
 Version: 26.134.222
-Release: 6%{?dist}.aurora7
+Release: 6%{?dist}.aurora8
 License: GPL-2.0-or-later
 URL: http://www.freedesktop.org/wiki/Software/Plymouth
 
@@ -26,12 +26,16 @@ Source4: test-script-keyboard.c
 Source5: check-keyboard-lifetime.sh
 Source6: test-drm-sdr.c
 Source7: test-drm-damage.c
+Source8: test-drm-argb.c
 # The DRM master can hand off before the HDR compositor closes its file.
 Patch: 0002-drm-Reset-inherited-HDR-connector-state-before-SDR.patch
 Patch: 0001-Fix-splash-keyboard-lifetime.patch
 # Dirty only the copied areas: a full-buffer flush makes simpledrm copy the
 # whole boot framebuffer for every animation frame.
 Patch: 0003-drm-Flush-only-the-damaged-areas.patch
+# External monitors on M4 Pro and M4 Max refuse XRGB8888, so the splash and the
+# passphrase prompt never showed there.
+Patch: 0013-drm-Fall-back-to-ARGB8888-where-XRGB8888-can-t-be-sc.patch
 BuildRequires: xorg-x11-server-Xvfb
 BuildRequires: font(cantarell)
 
@@ -300,6 +304,15 @@ timeout 15s ./test-drm-sdr
     -Wl,-rpath,$PWD/%{_vpath_builddir}/src/libply \
     -lply-splash-core -lply $(pkg-config --libs libdrm libevdev) -lm
 timeout 15s ./test-drm-damage
+%{__cc} -D_GNU_SOURCE -Wall \
+    -I. -Isrc/libply -Isrc/libply-splash-core \
+    $(pkg-config --cflags libdrm libevdev) \
+    %{SOURCE8} -o test-drm-argb \
+    -L%{_vpath_builddir}/src/libply-splash-core -L%{_vpath_builddir}/src/libply \
+    -Wl,-rpath,$PWD/%{_vpath_builddir}/src/libply-splash-core \
+    -Wl,-rpath,$PWD/%{_vpath_builddir}/src/libply \
+    -lply-splash-core -lply $(pkg-config --libs libdrm libevdev) -lm
+timeout 15s ./test-drm-argb
 
 
 %install
@@ -476,6 +489,10 @@ fi
 %files system-theme
 
 %changelog
+* Fri Jan 01 2027 Ryan Murray <ryan@aurorasilicon.org> - 26.134.222-6.aurora8
+- Show the splash and the passphrase prompt on external monitors that refuse
+  XRGB8888 (M4 Pro and M4 Max)
+
 * Mon Dec 21 2026 Ryan Murray <81541646+RyanTheTide@users.noreply.github.com> - 26.134.222-6.aurora7
 - Rebuild with no functional change, so the repository also carries the source
   package for this build.
