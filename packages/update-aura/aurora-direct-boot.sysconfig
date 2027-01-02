@@ -1,0 +1,3 @@
+# The Stage 2 for direct starts. Unset: /usr/lib/aurora-boot/aura.bin.
+# On a Mac without a built-in display, one built with NO_DISPLAY=1 starts about 2 s sooner.
+# AURA="/usr/lib/aurora-boot/aura.bin"

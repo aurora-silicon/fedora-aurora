@@ -51,6 +51,9 @@ PROBE_QUIET_SECONDS = 5
 AURA_TAG = re.compile(r'(?:aura[- v]?)?v?(\d+)\.(\d+)\.(\d+)(?:b(\d+))?(?:\.(\d+))?'
                       r'(?:-(?:([0-9]+)-)?(g[0-9a-f]+))?(?:-dirty)?')
 TRIAL_STAGE1 = (1, 0, 0, 0, 4, 0, 0)       # aura-try
+# aurora-direct-boot starts Linux from this image, which Stage 1 takes from aura-try like a trial.
+# It is no trial of a Stage 2, so marker() does not report it.
+DIRECT_IMAGE = 'm1n1/boot-direct.bin'
 RECORDING_STAGE1 = (1, 0, 0, 0, 12, 0, 0)  # records the image it loads (aura secboot.c)
 
 SEP_IDENTITY_FILE = 'aurora/sep-os-identity'
@@ -1163,12 +1166,7 @@ class Update:
         uboot = self.uboot_path().read_bytes()
         if not m1n1 or not uboot:
             raise Refused('empty aura or U-Boot input')
-        options = []
-        config = self.config_path()
-        if config.exists():
-            for line in config.read_bytes().splitlines():
-                if re.match(rb'^(chosen\.[^=]+|display|mitigations)=', line):
-                    options.append(line + b'\n')
+        options = [line + b'\n' for line in self.owner_lines()]
         # Deduplicate multi-compatible trees and keep deterministic ordering.
         ctxr = self.ctxr_board()
         blobs = list(dict.fromkeys(candidate[key] for key in sorted(candidate)
@@ -1206,6 +1204,27 @@ class Update:
             return preferred
         # LEGACY-ASAHI(2027-02-28): owner Stage 2 config before /etc/aura.conf.
         return self.path('/etc/m1n1.conf')
+
+    @staticmethod
+    def stage2_reads(line, origin):
+        """Refuse a config line that Stage 2 cannot read (check_var() in aura).
+
+        It stops there and loses all that follow, Stage 1's lines too: Linux then has no ESP to load
+        the Wi-Fi firmware from.
+        """
+        name, _, value = line.partition(b'=')
+        if len(name) > 64 or len(value) > 1024 or b'\0' in line:
+            raise Refused(f'{origin}: Stage 2 cannot read the line {line[:40].decode(errors="replace")!r}...: '
+                          'a name has at most 64 characters, a value 1024')
+
+    def owner_lines(self):
+        """The lines of the owner's config that Stage 2 gets."""
+        config = self.config_path()
+        lines = [line for line in (config.read_bytes().splitlines() if config.exists() else [])
+                 if re.match(rb'(chosen\.[^=]+|display|mitigations)=', line)]
+        for line in lines:
+            self.stage2_reads(line, config)
+        return lines
 
     def chosen(self, name):
         """A /chosen string property up to its first NUL, stripped; '' when absent or unreadable."""
@@ -1281,6 +1300,10 @@ class Update:
         if esp and path.is_relative_to(self.path(esp)):
             return path.relative_to(self.path(esp)).as_posix()
         return str(path)
+
+    def direct_start(self):
+        """Whether aurora-direct-boot made this start. Nothing in it shows which Stage 2 Stage 1 loads otherwise."""
+        return self.chosen('aurora,trial') == DIRECT_IMAGE
 
     def esp_images(self, digest):
         """The ESP files a loading stage measures as `digest`: what Stage 1 loads instead."""
@@ -1494,7 +1517,8 @@ class Update:
 
     def live_attempt(self, target):
         """The recorded attempt for the live Stage 2 image, if known."""
-        if self.stage1_hold(target) is None:
+        # The start after a direct one uses the target.
+        if self.direct_start() or self.stage1_hold(target) is None:
             if target.is_file() and not target.is_symlink():
                 _, recorded = self.attempt(hashlib.sha256(target.read_bytes()).hexdigest())
                 return recorded
@@ -1785,6 +1809,8 @@ class Update:
         fields = path.read_bytes().split(b'\n')
         if len(fields) != 3 or fields[0] not in (b'armed', b'spent') or fields[2]:
             raise Refused('unrecognized aura-try marker; preserving it')
+        if fields[1] == DIRECT_IMAGE.encode():
+            return None
         return fields[0].decode(), fields[1].decode('ascii')
 
     def attempts(self):
@@ -2212,7 +2238,7 @@ class Update:
         aurora-stage2-guard.timer returns the trial as for any boot that does not
         commit. Run outside the updater's lock, so the guard can take it.
         """
-        if not self.chosen('aurora,trial'):
+        if not self.chosen('aurora,trial').endswith('.next'):  # commit() only takes those of trial_paths().
             return
         events = self.uevents()
         try:
@@ -2754,7 +2780,7 @@ class Update:
         target = self.target()
         previous = self.saved_stage2(target, payload)
         trial = previous is not None and self.supports_trial()
-        if trial and previous != payload:
+        if trial and previous != payload and not self.direct_start():
             # Check before publishing DTBs, then recheck when arming the trial.
             self.check_trial_owner(self.trial_paths())
         # Make the versioned boot DTB directory complete before exposing it.
@@ -2783,7 +2809,15 @@ class Update:
                 if staged.exists():
                     shutil.rmtree(staged)
         status = 'verified'
-        if trial:
+        if trial and self.direct_start():
+            if previous != payload:
+                # aurora-direct-boot lets the next start go through GRUB, and aurora-stage2-commit updates there.
+                due = self.path('/var/lib/update-aura/direct-boot-due')
+                due.parent.mkdir(parents=True, exist_ok=True)
+                due.touch()
+                self.keep(selected, target, 'this start went without U-Boot and GRUB, '
+                                            'and Stage 2 is updated in the next one, which uses them')
+        elif trial:
             if previous != payload:
                 self.stage_trial(selected, payload)
                 status = 'trial pending'
@@ -3154,7 +3188,7 @@ def main(argv=None, root=Path('/'), env=None):
                 target = update.target()
                 if update.pin_target(target):
                     update.saved_stage2(target, payload, preflight=True)
-                if update.supports_trial():
+                if update.supports_trial() and not update.direct_start():
                     update.check_trial_owner(update.trial_paths())
         elif args.finish_add:
             return 0 if update.finish_add() else 1

@@ -1,0 +1,324 @@
+#!/usr/bin/python3 -I
+# SPDX-License-Identifier: MIT
+"""Start Linux from Stage 2, without U-Boot and GRUB.
+
+Stage 1 reads aura-try on the ESP, marks it as spent and only then starts the image it names. So
+every direct start is allowed anew, at a clean shutdown and only if this start was good: a user, not
+root, was logged in for two minutes (Fedora's grub-boot-success). The start after any other one goes through
+U-Boot and GRUB.
+
+  status    what this start was and what holds direct starts back
+  shutdown  allow the next direct start, of GRUB's default kernel (aurora-direct-boot.service)
+  menu      no direct start next time, but GRUB with its menu
+  retry     try again after two direct starts in a row that were not good
+"""
+import contextlib
+import fcntl
+import glob
+import os
+import shutil
+import subprocess
+import sys
+
+ROOT = os.environ.get('AURORA_DIRECT_BOOT_ROOT', '/')
+
+
+def P(*parts):
+    return os.path.join(ROOT, *parts)
+
+
+ESP, BOOT, CHOSEN = P('boot/efi'), P('boot'), P('proc/device-tree/chosen')
+# How many direct starts were allowed since the last good one
+COUNT = P('var/lib/aurora-direct-boot/count')
+# update-aura leaves this in a direct start when Stage 2 needs an update, for aurora-stage2-commit
+DUE = P('var/lib/update-aura/direct-boot-due')
+LOCK = P('run/lock/update-aura.lock')
+DIR, IMAGE = 'aurora/direct', 'm1n1/boot-direct.bin'
+ARMED, SPENT = f'armed\n{IMAGE}\n', f'spent\n{IMAGE}\n'
+TRIES = 2
+OWNER_MAX = 8  # "chosen." lines of the owner
+OTHER = 'aura-try has a Stage 2 trial that is set up, not committed yet or failed: left alone (see update-aura --retry)'
+VARIABLES = ('tuned_params', 'tuned_initrd')  # of grubenv, in Fedora's boot entries
+
+
+class Refused(Exception):
+    pass
+
+
+def run(*cmd):
+    return subprocess.run(cmd, check=True, capture_output=True, text=True).stdout
+
+
+def read(path):
+    with open(path, 'rb') as f:
+        return f.read()
+
+
+def text(path):
+    """A device tree string, a marker or a number, '' if there is none."""
+    try:
+        return read(path).decode('ascii', 'replace').rstrip('\0')
+    except FileNotFoundError:
+        return ''
+
+
+def updater():
+    """update-aura's own code, which knows where the default kernel, Stage 2 and its settings come from."""
+    sys.dont_write_bytecode = True
+    sys.path.insert(0, P('usr/libexec/aurora'))
+    import bootchain
+    return bootchain.Update(ROOT)
+
+
+@contextlib.contextmanager
+def lock(wait=True):
+    """update-aura changes aura-try, too."""
+    os.makedirs(os.path.dirname(LOCK), exist_ok=True)
+    with open(LOCK, 'w') as f:
+        fcntl.flock(f, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
+        yield
+
+
+def esp():
+    """The PARTUUID and the device of the ESP that Stage 1 starts from, if it is the one in /boot/efi."""
+    uuid = text(f'{CHOSEN}/aurora,efi-system-partition').strip().lower()
+    device = subprocess.run(['findmnt', '-nro', 'SOURCE', '-S', f'PARTUUID={uuid}', '-M', ESP],
+                            capture_output=True, text=True).stdout.strip()
+    if not uuid or not device:
+        raise Refused(f'{ESP} is not the partition Stage 1 starts from')
+    return uuid, device
+
+
+def flush():
+    os.sync()
+    run('blockdev', '--flushbufs', esp()[1])
+
+
+def write(path, data):
+    """To the disk, and read back from there, not from memory."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, 'w+b') as f:
+        f.write(data)
+        f.flush()
+        os.fsync(f.fileno())
+        os.posix_fadvise(f.fileno(), 0, 0, os.POSIX_FADV_DONTNEED)
+        f.seek(0)
+        if f.read() != data:
+            raise Refused(f'{path} reads back differently')
+
+
+def grubenv():
+    out = run('grub2-editenv', P('boot/grub2/grubenv'), 'list')
+    return dict(line.split('=', 1) for line in out.splitlines() if '=' in line)
+
+
+def setenv(item):
+    run('grub2-editenv', P('boot/grub2/grubenv'), 'set', item)
+
+
+def count():
+    return int(text(COUNT) or 0)
+
+
+def marker():
+    return text(f'{ESP}/aura-try')
+
+
+def disarm():
+    if marker() == ARMED:  # Stage 1 passes over a spent one
+        esp()
+        os.unlink(f'{ESP}/aura-try')
+        flush()
+
+
+def good():
+    """Whether this start is confirmed: GRUB and allow() clear the flag for the next one."""
+    return grubenv().get('boot_success') == '1'
+
+
+def direct():
+    return text(f'{CHOSEN}/aurora,trial') == IMAGE
+
+
+def enforced():
+    """Whether a stage of this start takes signed files only, which files on the ESP never are."""
+    return any(text(path) == 'enforce'
+               for path in glob.glob(f'{CHOSEN}/aurora,boot-security/**/policy', recursive=True))
+
+
+def board_dtb(modules, version):
+    """This Mac's device tree."""
+    board = text(P('proc/device-tree/compatible')).split('\0')[0].partition(',')[2]
+    path = f'{glob.escape(str(modules))}/apple/*-{glob.escape(board)}'
+    trees = glob.glob(f'{path}.dtb') + glob.glob(f'{path}-*.dtb') if board else []
+    if not trees:
+        raise Refused(f'kernel {version} has no device tree for {board or "this Mac"}')
+    if len(trees) > 1:  # <soc>-<board>-<firmware>.dtb
+        raise Refused(f'{board} has a device tree of its own for some firmware, and only Stage 2 can choose')
+    return read(trees[0])
+
+
+def boot_file(path):
+    """A file of a boot entry: its path starts at the file system that has the entries, /boot or the root."""
+    return next((name for name in (BOOT + path, P(path.lstrip('/'))) if os.path.isfile(name)), BOOT + path)
+
+
+def entry(update):
+    """GRUB's default entry: its kernel, initramfs, version and options."""
+    name = (update.grub_default() or ('',))[0]
+    path = f'{BOOT}/loader/entries/{name}.conf'
+    if not name or '/' in name or not os.path.isfile(path):
+        raise Refused(f'GRUB\'s default {name!r} is no boot entry')
+    with open(path) as f:
+        lines = [line.split(None, 1) for line in f if len(line.split(None, 1)) == 2]
+    keys, env = dict(lines), grubenv()
+    if any([key for key, _ in lines].count(key) > 1 for key in ('version', 'linux', 'initrd', 'options')):
+        raise Refused('the boot entry has a line twice')
+
+    def words(key):
+        found = []
+        for word in keys[key].split():
+            if '$' in word:
+                if word[1:] not in VARIABLES:
+                    raise Refused(f'only GRUB knows {word!r} in the boot entry')
+                word = env.get(word[1:], '')
+            found += word.split()
+        return found
+    initrds = words('initrd')
+    if len(initrds) != 1:
+        raise Refused('the boot entry has more than one initramfs')
+    return boot_file(keys['linux'].strip()), boot_file(initrds[0]), keys['version'].strip(), ' '.join(words('options'))
+
+
+def image(update, options):
+    """Stage 2 with the owner's settings and the lines that make it start the files on the ESP."""
+    aura = read(update.aura_path())
+    if b'##aura_ver##' not in aura:
+        raise Refused('the Stage 2 for direct starts is not an aura image')
+    owner = update.owner_lines()
+    if any(line.startswith(b'chosen.bootargs=') for line in owner):
+        raise Refused(f'{update.config_path()} sets the kernel options')
+    # Stage 2 has room for 16. The others are the kernel options and what Stage 1 tells it, which comes last
+    if sum(line.startswith(b'chosen.') for line in owner) > OWNER_MAX:
+        raise Refused(f'{update.config_path()} has more than {OWNER_MAX} "chosen." lines')
+    if os.environ.get('DTBS', '/boot/dtb') != '/boot/dtb':
+        raise Refused('DTBS names other device trees than those of the kernel')
+    ours = [f'boot={esp()[0]};{DIR}/Image;{DIR}/board.dtb;{DIR}/initrd.img'.encode(),
+            f'chosen.bootargs={options}'.encode()]
+    for line in ours:
+        update.stage2_reads(line, 'boot entry')
+    return aura + b''.join(line + b'\n' for line in owner + ours)
+
+
+def stage(update):
+    """Bring the ESP up to date. The marker is gone while a file changes, so nothing reads one that is cut."""
+    kernel, initrd, version, options = entry(update)
+    data = {f'{DIR}/Image': read(kernel), f'{DIR}/initrd.img': read(initrd),
+            f'{DIR}/board.dtb': board_dtb(update.dtb_dir(version), version), IMAGE: image(update, options)}
+    dtb = data[f'{DIR}/board.dtb']
+    if (data[f'{DIR}/Image'][56:60] != b'ARMd' or dtb[:4] != b'\xd0\x0d\xfe\xed'
+            or int.from_bytes(dtb[4:8], 'big') != len(dtb)):
+        raise Refused('the kernel or its device tree is damaged')
+    if not data[f'{DIR}/initrd.img'].startswith((b'\x28\xb5\x2f\xfd', b'\x1f\x8b', b'070701')):
+        raise Refused('the initramfs has an unknown format')
+    old = [name for name in sorted(data)
+           if not os.path.isfile(f'{ESP}/{name}') or read(f'{ESP}/{name}') != data[name]]
+    if old:
+        write(COUNT, b'0')  # none was tried yet
+        disarm()
+        for name in old:  # an ESP has no room for two sets: a file goes before its successor comes
+            if os.path.exists(f'{ESP}/{name}'):
+                os.unlink(f'{ESP}/{name}')
+        flush()  # FAT has no journal: its blocks are free on the disk before they are used again
+        if shutil.disk_usage(ESP).free < sum(len(data[name]) for name in old) + (32 << 20):
+            raise Refused('not enough room on the ESP')
+        for name in old:
+            write(f'{ESP}/{name}', data[name])
+        flush()
+    return bool(old)
+
+
+def allow():
+    if marker() not in ('', ARMED, SPENT):
+        return f'no direct start: {OTHER}'
+    env = grubenv()
+    if (any(env.get(name) for name in ('next_entry', 'menu_show_once', 'menu_show_once_timeout'))
+            or glob.glob(P('run/systemd/reboot-to-boot-loader-*'))):
+        raise Refused('GRUB was asked for')
+    if not good():
+        raise Refused('this start was not confirmed as good')
+    if enforced():
+        raise Refused('this Mac starts signed files only')
+    if os.path.exists(DUE):
+        raise Refused('a boot loader update needs a start through GRUB')
+    if any(os.path.lexists(P(link)) for link in ('system-update', 'etc/system-update')):
+        raise Refused('the next start installs updates')  # and is no good start
+    update = updater()
+    if not update.supports_trial():
+        raise Refused('Stage 1 does not take an image from aura-try')
+    new = stage(update)
+    if count() >= TRIES:
+        raise Refused(f'{TRIES} direct starts in a row with these files were not good')
+    write(COUNT, str(count() + 1).encode())
+    # If the direct start is not good, GRUB shows its menu after it
+    setenv('boot_success=0')
+    write(f'{ESP}/aura-try', ARMED.encode())
+    flush()
+    return 'direct start next' + (', with new files' if new else '')
+
+
+def stage1_next():
+    """Whether Stage 1 comes next: not after kexec or a soft reboot, nor if only the service stops."""
+    return bool(subprocess.run(['systemctl', 'show', '-P', 'Job', 'reboot.target', 'poweroff.target', 'halt.target'],
+                               capture_output=True, text=True).stdout.strip())
+
+
+def shutdown():
+    if not stage1_next():
+        with lock():
+            disarm()
+        print('no direct start: the Mac does not restart or power off')
+        return
+    if direct() and good():
+        write(COUNT, b'0')
+    try:
+        with lock(wait=False):
+            try:
+                print(allow())
+            except Exception as error:  # whatever it is, GRUB is the way out
+                disarm()
+                print(f'no direct start: {error}')
+    except BlockingIOError:
+        print('no direct start: update-aura is at work')
+
+
+def menu():
+    with lock():
+        disarm()
+    setenv('menu_show_once=1')
+    print('the next start goes through GRUB and shows its menu')
+
+
+def status():
+    confirmed, other = 'only root can see whether it was good', False
+    with contextlib.suppress(subprocess.CalledProcessError, PermissionError):
+        confirmed = 'good' if good() else 'not confirmed yet'
+        other = marker() not in ('', ARMED, SPENT)
+    print('this start:', 'direct' if direct() else 'not direct', '|', confirmed)
+    if other:
+        print(OTHER)
+    if os.path.exists(DUE):
+        print('a boot loader update needs a start through GRUB: the next one')
+    if count() > direct():
+        print(f'direct starts in a row that were not good: {count() - direct()} (limit {TRIES}, see "retry")')
+
+
+COMMANDS = {'shutdown': shutdown, 'menu': menu, 'status': status, 'retry': lambda: write(COUNT, b'0')}
+
+if __name__ == '__main__':
+    if len(sys.argv) != 2 or sys.argv[1] not in COMMANDS:
+        sys.exit(__doc__)
+    try:
+        COMMANDS[sys.argv[1]]()
+    except Refused as error:
+        sys.exit(f'aurora-direct-boot: {error}')

@@ -2247,6 +2247,12 @@ soc@200000000 {{ {first_soc} }}; soc@2308000000 {{}}; soc {{ {plain_soc} }}; }};
             bootchain.Update(self.root, self.env).wait_probe()
         return consumed
 
+    def test_wait_probe_does_not_wait_in_a_direct_start(self):
+        self.put('/proc/device-tree/chosen/aurora,trial', b'm1n1/boot-direct.bin\0')
+        self.put('/sys/bus/platform/devices/dcp/of_node/name', b'dcp\0')
+        self.put('/sys/kernel/debug/devices_deferred', b'dcp\twaiting for supplier\n')
+        self.assertEqual(self.wait_probe([]), [])
+
     def test_wait_probe_waits_for_a_transiently_deferred_dt_device(self):
         self.trial_setup()
         self.apply()
@@ -2764,6 +2770,77 @@ class Stage1PathTests(unittest.TestCase):
         self.put('/proc/device-tree/chosen/aurora,trial', b'm1n1/lab.bin\0')
         self.loaded(lab.read_bytes())
         self.assert_kept(self.esp(), 'this boot is an aura-try trial of m1n1/lab.bin')
+        self.assertFalse((self.root / 'var/lib/update-aura/direct-boot-due').exists())
+
+    def direct_start(self, image=b'DIRECT'):
+        """This start came from aurora-direct-boot. Its spent marker stays."""
+        self.marker.write_bytes(b'spent\nm1n1/boot-direct.bin\n')
+        self.put('/esp/m1n1/boot-direct.bin', image)
+        self.put('/proc/device-tree/chosen/aurora,trial', b'm1n1/boot-direct.bin\0')
+        self.loaded(image)
+        self.due = self.root / 'var/lib/update-aura/direct-boot-due'
+
+    def test_a_direct_start_asks_for_one_through_grub(self):
+        self.setup()
+        self.direct_start()
+        before = self.esp()
+        out, err = self.hook()
+        self.assertEqual(self.esp(), before)
+        self.assertIn('updated in the next one', err)
+        self.assertIn('Stage 2 left unchanged', out)
+        self.assertEqual(os.readlink(self.link), 'dtb-7.3')
+        self.assertTrue(self.due.exists())
+        # The next start goes through GRUB
+        (self.root / 'proc/device-tree/chosen/aurora,trial').unlink()
+        self.loaded(self.target.read_bytes())
+        self.hook()
+        self.assert_armed()
+
+    def test_a_direct_start_with_a_current_stage2_asks_for_nothing(self):
+        self.setup()
+        self.target.write_bytes(bootchain.Update(self.root, self.env).plan()[3])
+        self.direct_start()
+        out, err = self.hook()
+        self.assertFalse(self.due.exists())
+        self.assertEqual(err, '')
+        self.assertNotIn('left unchanged', out)
+
+    def test_a_direct_start_with_a_stage1_that_can_pin(self):
+        # Its record names the image of the direct start, which says nothing about the target.
+        self.j713_setup()
+        self.put('/proc/device-tree/chosen/aurora,stage1-ctxr-pin', b'v1\0')
+        self.direct_start()
+        before = self.esp()
+        for arguments in (['--check'], []):
+            with contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(bootchain.main(arguments, self.root, self.env), 0)
+            self.assertEqual(self.esp(), before)
+            self.assertEqual(self.due.exists(), not arguments)
+
+    def test_a_direct_start_refuses_a_kernel_that_stage2_has_no_trees_for(self):
+        self.setup()
+        self.loaded(self.target.read_bytes())
+        self.hook()
+        live = self.target.with_name('boot.bin.next').read_bytes()
+        self.trial_boot()
+        self.loaded(live)
+        self.sane()
+        self.commit()  # a Stage 2 with DT ABI generation 1
+        self.direct_start()
+        self.kernel('7.4', cells=2, generation=2)
+        shutil.rmtree(self.root / 'usr/lib/modules/7.3')
+        self.env.update(AURORA_KERNEL_ACTION='add', AURORA_KERNEL_VERSION='7.4')
+        before = self.esp()
+        with self.assertRaisesRegex(bootchain.Refused, 'requires DT ABI generation 2'):
+            self.hook()
+        self.assertEqual(self.esp(), before)
+        self.assertTrue(self.due.exists())  # The next start goes through GRUB, where Stage 2 can be updated
+
+    def test_a_direct_start_does_not_stop_a_refused_kernel(self):
+        # The image of a direct start has no device tree for finish_add() to compare.
+        self.setup()
+        self.direct_start()
+        self.assertEqual(bootchain.Update(self.root, self.env).next_boot_images(), [self.target])
 
     def test_an_older_stage1_running_another_stage2_changes_nothing(self):
         # nixos-aurora#282's J614s: Stage 1 1.0.0b5 kept loading boot.bin (b5) while b10 went to boot-ctxr.bin.
@@ -4525,6 +4602,19 @@ class TrialRetryTests(unittest.TestCase):
         with self.assertRaisesRegex(bootchain.Refused, 'spent trial is for kernel 7.3, not 7.4'):
             self.retry()
         self.assertEqual(self.marker.read_bytes(), b'spent\nm1n1/boot.bin.next\n')
+
+    def test_refuses_a_line_that_stage2_cannot_read(self):
+        # Stage 2 stops there and loses what Stage 1 adds behind it, the ESP with the Wi-Fi firmware too.
+        update = bootchain.Update(self.root, self.env)
+        for line, readable in ((b'chosen.' + b'n' * 57 + b'=1', True), (b'chosen.' + b'n' * 58 + b'=1', False),
+                               (b'display=' + b'v' * 1024, True), (b'display=' + b'v' * 1025, False),
+                               (b'chosen.a=1\0', False), (b'#' * 2000, None)):
+            self.put('/etc/aura.conf', b'mitigations=x\n' + line)
+            if readable is False:
+                with self.assertRaisesRegex(bootchain.Refused, 'aura.conf: Stage 2 cannot read the line'):
+                    update.owner_lines()
+            else:
+                self.assertEqual(update.owner_lines(), [b'mitigations=x'] + [line] * bool(readable))
 
     def test_prefers_aurora_boot_and_aura_conf_with_legacy_fallbacks(self):
         self.kernel('7.3', 2)
