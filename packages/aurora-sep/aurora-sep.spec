@@ -3,7 +3,7 @@
 
 Name: aurora-sep
 Version: 1
-Release: 42%{?dist}
+Release: 43%{?dist}
 Summary: SEP trusted-key and fingerprint integration for Aurora
 License: GPL-2.0-only
 URL: https://github.com/aurora-silicon/linux
@@ -275,6 +275,11 @@ fi
 %ghost %verify(not md5 size mode mtime) %{_sharedstatedir}/selinux/%{selinuxtype}/active/modules/200/%{modulename}
 
 %changelog
+* Sat Jan 02 2027 Dj <43033058+DjDeveloperr@users.noreply.github.com> - 1-43
+- aurora-sep-selinux: let aurora-sep-fde-passwd use the locks in
+  /run/cryptsetup, which the Fedora policy labels lvm_var_run_t. It was allowed
+  lvm_lock_t only, which is the type of /run/lock/lvm. Module aurora_sep 1.6.1.
+
 * Thu Dec 24 2026 Ryan Murray <ryan@aurorasilicon.org> - 1-42
 - powerdevilrc: lower the panel to 60 % instead of 30 % when the battery is
   low, about as bright as before now that KDE's brightness steps look even.
