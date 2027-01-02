@@ -15,8 +15,8 @@
 #
 # EGL and Vulkan use merged manifests. For DRI, try the extension first,
 # then the merged directory for branches without Aurora Mesa.
-# Global overrides cover both architectures. Each sandbox provides its own GL
-# directory; the loaders skip paths for the other architecture.
+# The same override reaches every runtime. The loaders skip missing files,
+# but can load multiple manifests, so never list both providers directly.
 set -u
 repo=${AURORA_FLATPAK_GL_REPO:-/usr/share/aurora-flatpak-gl/repo}
 remote='aurora-gl'
@@ -50,6 +50,28 @@ env_egl="$legacy_egl:$gl_x86_64/glvnd/egl_vendor.d/50_mesa.json"
 env_ld="LD_LIBRARY_PATH=$gl/aurora/lib/mesa:/app/lib"
 old_dri="$legacy_dri:$gl_x86_64/lib/dri"
 env_dri="LIBGL_DRIVERS_PATH=$gl/aurora/lib/dri:$gl/lib/dri:$gl_x86_64/lib/dri"
+
+# Recognize exact package values on both upgrade and removal, including
+# installations that still have the freedesktop-only overrides.
+managed=(-e "$legacy_vk" -e "$old_vk" -e "$legacy_egl" -e "$env_egl"
+         -e "$env_vk_aurora" -e "$env_vk_asahi" -e "$env_vk_aurora_unmasked"
+         -e "$legacy_dri" -e "$old_dri" -e "$env_dri" -e "$env_ld")
+
+# Fedora Platform mounts its own GL.default under lib64. Its freedesktop
+# extension point takes 1.4, so our 25.08/26.08 builds cannot supply Borealis
+# there. Use the merged Mesa vendor, DRI drivers and native lavapipe ICD.
+fedora_gl=/usr/lib64/GL
+env_egl+=":$fedora_gl/glvnd/egl_vendor.d/50_mesa.json"
+env_dri+=":$fedora_gl/lib/dri"
+managed+=(-e "$env_egl" -e "$env_dri")
+for arch in aarch64 x86_64; do
+  fedora_lvp="$fedora_gl/vulkan/icd.d/lvp_icd.$arch.json"
+  env_vk_aurora+=":$fedora_lvp"
+  env_vk_asahi+=":$fedora_lvp"
+  env_vk_aurora_unmasked+=":$fedora_lvp"
+  # Also recognize the earlier AArch64-only Fedora fallback.
+  managed+=(-e "$env_vk_aurora" -e "$env_vk_asahi" -e "$env_vk_aurora_unmasked")
+done
 
 repo_refs() {
   local d=$repo/refs/heads/runtime/$id/aarch64 branch
@@ -178,8 +200,7 @@ enable() {
     for line in "$env_vk" "$env_egl" "$env_dri" "$env_ld"; do
       key=${line%%=*}
       if [ -f "$overrides" ] && grep "^$key=" "$overrides" |
-         grep -qvxF -e "$legacy_vk" -e "$old_vk" -e "$env_vk_aurora" -e "$env_vk_asahi" \
-           -e "$env_vk_aurora_unmasked" -e "$legacy_egl" -e "$legacy_dri" -e "$old_dri"; then
+         grep -qvxF "${managed[@]}"; then
         continue
       fi
       args+=("--env=$line")
@@ -205,8 +226,7 @@ remove_overrides() {
   # Check the redirection separately: a shell open failure can also return 1,
   # whereas grep returning 1 means the filter validly selected no lines.
   if exec {output_fd}>"$tmp"; then
-    grep -vxF -e "$env_vk_aurora" -e "$env_vk_aurora_unmasked" -e "$env_vk_asahi" -e "$env_egl" -e "$env_dri" \
-      -e "$old_dri" -e "$env_ld" -e "$old_vk" -e "$legacy_vk" -e "$legacy_egl" -e "$legacy_dri" "$overrides" >&"$output_fd" || filter_rc=$?
+    grep -vxF "${managed[@]}" "$overrides" >&"$output_fd" || filter_rc=$?
     exec {output_fd}>&- || filter_rc=2
   else
     filter_rc=2

@@ -1,3 +1,4 @@
+import json
 import os
 from pathlib import Path
 import shutil
@@ -103,7 +104,6 @@ class FlatpakGlHelperTests(unittest.TestCase):
         self.assertEqual(self.installed(), [f'{ID}/aarch64/26.08'])
 
     def deploy(self, branch, icd, *, masked=True):
-        import json
         icd_dir = self.state / 'deploy' / ID / 'aarch64' / branch / 'files/vulkan/icd.d'
         shutil.rmtree(icd_dir, ignore_errors=True)
         icd_dir.mkdir(parents=True, exist_ok=True)
@@ -136,17 +136,78 @@ class FlatpakGlHelperTests(unittest.TestCase):
         self.assertEqual(values['VK_DRIVER_FILES'].split(':'), [
             f'{gl.format(arch="aarch64")}/vulkan/icd.d/{name}' for name in expected_arm] + [
             f'{gl.format(arch="x86_64")}/vulkan/icd.d/{name}_icd.x86_64.json'
-            for name in ('aurora', 'asahi', 'lvp')])
+            for name in ('aurora', 'asahi', 'lvp')] + [
+            '/usr/lib64/GL/vulkan/icd.d/lvp_icd.aarch64.json',
+            '/usr/lib64/GL/vulkan/icd.d/lvp_icd.x86_64.json'])
         self.assertEqual(values['__EGL_VENDOR_LIBRARY_FILENAMES'].split(':'), [
             f'{gl.format(arch=arch)}/glvnd/egl_vendor.d/50_mesa.json'
-            for arch in ('aarch64', 'x86_64')])
+            for arch in ('aarch64', 'x86_64')] + [
+            '/usr/lib64/GL/glvnd/egl_vendor.d/50_mesa.json'])
         self.assertEqual(values['LD_LIBRARY_PATH'], gl.format(arch='aarch64') + '/aurora/lib/mesa:/app/lib')
         self.assertEqual(values['LIBGL_DRIVERS_PATH'].split(':'), [
             gl.format(arch='aarch64') + '/aurora/lib/dri'] + [
-            f'{gl.format(arch=arch)}/lib/dri' for arch in ('aarch64', 'x86_64')])
+            f'{gl.format(arch=arch)}/lib/dri' for arch in ('aarch64', 'x86_64')] + [
+            '/usr/lib64/GL/lib/dri'])
         result = self.run_helper('disable')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse(self.overrides.exists())
+
+    def mount_driver(self, mount, provider, arch):
+        mount.mkdir(parents=True, exist_ok=True)
+        if provider == 'aurora':
+            (mount / provider).symlink_to(self.state / 'deploy' / ID / 'aarch64/26.08/files')
+        files = {
+            'glvnd/egl_vendor.d/50_mesa.json': provider + '-egl.so',
+            f'vulkan/icd.d/lvp_icd.{arch}.json': provider + '-lvp.so',
+        }
+        if provider == 'default':
+            files[f'vulkan/icd.d/asahi_icd.{arch}.json'] = 'libvulkan_asahi.so'
+        for name, lib in files.items():
+            path = mount / provider / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps({'ICD': {'library_path': lib}}))
+        dri = mount / provider / 'lib/dri'
+        dri.mkdir(parents=True)
+        (dri / 'swrast_dri.so').touch()
+        # Flatpak creates the first symlink for each name in merge-dirs.
+        for path in (mount / provider).glob('*/*/*'):
+            merged = mount / path.relative_to(mount / provider)
+            merged.parent.mkdir(parents=True, exist_ok=True)
+            if not merged.exists():
+                merged.symlink_to(path)
+
+    def test_merged_manifests_select_one_provider_per_runtime(self):
+        # One global override also applies to branches where only GL.default
+        # mounts. Only valid ICDs in the selected paths should be visible.
+        self.package_repo('26.08')
+        self.deploy('26.08', 'aurora_icd.aarch64.json')
+        result = self.run_helper('enable')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        env = dict(line.split('=', 1) for line in self.overrides.read_text().splitlines() if '=' in line)
+        multiarch = '/usr/lib/aarch64-linux-gnu/GL'
+        fedora = '/usr/lib64/GL'
+        for layout, gl, arch, providers, hardware in (
+            ('freedesktop/gnome/kde', multiarch, 'aarch64', ['aurora', 'default'], ['libvulkan_aurora.so']),
+            ('freedesktop/gnome/kde without Aurora', multiarch, 'aarch64', ['default'], ['libvulkan_asahi.so']),
+            ('Fedora f45', fedora, 'aarch64', ['default'], []),
+            ('Fedora x86_64', fedora, 'x86_64', ['default'], []),
+        ):
+            with self.subTest(layout=layout), tempfile.TemporaryDirectory(dir=self.tmp) as sandbox:
+                root = Path(sandbox)
+                mount = root / gl.lstrip('/')
+                for provider in providers:
+                    self.mount_driver(mount, provider, arch)
+
+                def libraries(key):
+                    manifests = (root / p.lstrip('/') for p in env[key].split(':'))
+                    data = (json.loads(p.read_text()) for p in manifests if p.is_file())
+                    return [d['ICD']['library_path'] for d in data if 'ICD' in d]
+
+                self.assertEqual(libraries('__EGL_VENDOR_LIBRARY_FILENAMES'), [providers[0] + '-egl.so'])
+                self.assertEqual(libraries('VK_DRIVER_FILES'), hardware + [providers[0] + '-lvp.so'])
+                dri = (root / p.lstrip('/') / 'swrast_dri.so' for p in env['LIBGL_DRIVERS_PATH'].split(':'))
+                self.assertEqual(next((p.resolve() for p in dri if p.exists()), None),
+                                 (mount / providers[0] / 'lib/dri/swrast_dri.so').resolve())
 
     def test_a_package_without_the_repository_restores_gl_default(self):
         # An upgrade to a build without --with repo removes the older package's
@@ -245,7 +306,6 @@ class FlatpakGlHelperTests(unittest.TestCase):
         self.assertNotEqual(self.run_helper('enable').returncode, 0)
 
     def test_partial_upgrade_both_orders_yield_one_hardware_icd_across_all_layouts(self):
-        import json
         gl = '/usr/lib/aarch64-linux-gnu/GL'
         x86_gl = '/usr/lib/x86_64-linux-gnu/GL'
         expected = (
@@ -254,7 +314,9 @@ class FlatpakGlHelperTests(unittest.TestCase):
             f'{gl}/vulkan/icd.d/lvp_icd.aarch64.json:'
             f'{x86_gl}/vulkan/icd.d/aurora_icd.x86_64.json:'
             f'{x86_gl}/vulkan/icd.d/asahi_icd.x86_64.json:'
-            f'{x86_gl}/vulkan/icd.d/lvp_icd.x86_64.json'
+            f'{x86_gl}/vulkan/icd.d/lvp_icd.x86_64.json:'
+            '/usr/lib64/GL/vulkan/icd.d/lvp_icd.aarch64.json:'
+            '/usr/lib64/GL/vulkan/icd.d/lvp_icd.x86_64.json'
         )
         gl_default = {'asahi_icd.aarch64.json': {'file_format_version': '1.0.0', 'ICD': {'library_path': 'default.so'}}}
         self.package_repo('25.08', '26.08')

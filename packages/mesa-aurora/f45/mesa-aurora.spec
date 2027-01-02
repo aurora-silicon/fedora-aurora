@@ -9,7 +9,7 @@
 Name: mesa-aurora
 Epoch: 1
 Version: 27.0.0
-Release: 22%{?dist}.aurora
+Release: 25%{?dist}.aurora
 Summary: Aurora OpenGL, Vulkan and VA-API drivers for Apple Silicon and PCIe eGPUs
 License: MIT
 URL: https://github.com/aurora-silicon/mesa
@@ -274,6 +274,9 @@ strings "$vulkan_driver" | grep -F "Mesa " | grep -F "(git-$(echo %{commit} | cu
 %{_libdir}/libRusticlOpenCL.so
 
 %changelog
+* Thu Dec 31 2026 DjDeveloperr <hey@djdev.me> - 1:27.0.0-25
+- Rebuild in step with the Fedora runtime fix in aurora-flatpak-gl (#1092).
+
 * Thu Dec 31 2026 Aurora Silicon <hey@djdev.me> - 1:27.0.0-22
 - Update Mesa to 2529224: Fixes a crash of the graphics driver that closed Clair Obscur: Expedition 33 shortly after the start (narrow late-scalarization fix).
 

@@ -34,6 +34,10 @@ def vulkan_value(name):
     return (f'VK_DRIVER_FILES={GL}/vulkan/icd.d/{name}_icd.aarch64.json:{GL}/vulkan/icd.d/lvp_icd.aarch64.json:'
             f'{X86_GL}/vulkan/icd.d/aurora_icd.x86_64.json:{X86_GL}/vulkan/icd.d/asahi_icd.x86_64.json:'
             f'{X86_GL}/vulkan/icd.d/lvp_icd.x86_64.json')
+
+
+FEDORA_ARM = ':/usr/lib64/GL/vulkan/icd.d/lvp_icd.aarch64.json'
+FEDORA = FEDORA_ARM + ':/usr/lib64/GL/vulkan/icd.d/lvp_icd.x86_64.json'
 CURRENT = (
     vulkan_value('aurora'),
     vulkan_value('asahi'),
@@ -253,8 +257,8 @@ class OverrideCleanupTests(unittest.TestCase):
                 (self.state / 'remotes').write_text('aurora-gl\n')
                 self.assert_retry()
 
-    def enable(self, icd):
-        self.overrides.write_text('[Environment]\n' + '\n'.join(OWNED) + '\n')
+    def enable(self, icd, previous=OWNED):
+        self.overrides.write_text('[Environment]\n' + '\n'.join(previous) + '\n')
         import json
         refs = self.root / 'repo/refs/heads/runtime/org.freedesktop.Platform.GL.aurora/aarch64'
         refs.mkdir(parents=True)
@@ -273,13 +277,31 @@ class OverrideCleanupTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         calls = [c for c in (self.state / 'calls').read_text().splitlines() if c.startswith('override ')]
         self.assertEqual(len(calls), 1, calls)
-        return calls[0].split(' --env=')[1]
+        return calls[0].split(' --env=')[1:]
+
+    def test_upgrade_recognizes_pre_fedora_defaults_and_keeps_admin_choices(self):
+        dri = f'LIBGL_DRIVERS_PATH={GL}/aurora/lib/dri:{GL}/lib/dri:{X86_GL}/lib/dri'
+        old = (CURRENT[2], OWNED[1], dri, 'LD_LIBRARY_PATH=/admin/lib')
+        self.assertEqual(self.enable('aurora_icd.aarch64.json', old), [
+            CURRENT[2] + FEDORA,
+            OWNED[1] + ':/usr/lib64/GL/glvnd/egl_vendor.d/50_mesa.json',
+            dri + ':/usr/lib64/GL/lib/dri',
+        ])
+
+    def test_upgrade_from_aarch64_only_fedora_fallback(self):
+        old = (CURRENT[2] + FEDORA_ARM,)
+        self.assertEqual(self.enable('aurora_icd.aarch64.json', old)[0], CURRENT[2] + FEDORA)
+
+    def test_upgrade_leaves_custom_manifests_alone(self):
+        old = ('VK_DRIVER_FILES=/admin/icd.json', '__EGL_VENDOR_LIBRARY_FILENAMES=/admin/egl.json')
+        lines = self.enable('aurora_icd.aarch64.json', old)
+        self.assertEqual({line.split('=')[0] for line in lines}, {'LIBGL_DRIVERS_PATH', 'LD_LIBRARY_PATH'})
 
     def test_enable_names_the_renamed_driver_the_extension_ships(self):
-        self.assertEqual(self.enable('aurora_icd.aarch64.json'), CURRENT[2])
+        self.assertEqual(self.enable('aurora_icd.aarch64.json')[0], CURRENT[2] + FEDORA)
 
     def test_enable_keeps_the_asahi_driver_name_for_older_mesa(self):
-        self.assertEqual(self.enable('asahi_icd.aarch64.json'), CURRENT[1])
+        self.assertEqual(self.enable('asahi_icd.aarch64.json')[0], CURRENT[1] + FEDORA)
 
     def test_enable_refuses_to_guess_without_a_deployment(self):
         refs = self.root / 'repo/refs/heads/runtime/org.freedesktop.Platform.GL.aurora/aarch64'
