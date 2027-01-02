@@ -1,10 +1,10 @@
-%global commit 8d200571a43064aa2e970727745671205d654729
+%global commit d12892d23ee4ac74035f1ca8638f82d1976f0eb5
 %global shortcommit %{lua:print(string.sub(rpm.expand("%{commit}"), 1, 12))}
-%global snapdate 20261221
+%global snapdate 20261225
 
 Name: aurora-wifi-firmware
 Version: 0.3
-Release: 12.%{snapdate}git%{shortcommit}%{?dist}
+Release: 13.%{snapdate}git%{shortcommit}%{?dist}
 Summary: Keep the Wi-Fi and Bluetooth firmware on the stub firmware's restore image
 License: MIT
 URL: https://github.com/aurora-silicon/aurora-installer/tree/main/tools/wifi-firmware
@@ -59,6 +59,10 @@ install -Dm644 %{SOURCE1} %{buildroot}%{_presetdir}/80-aurora-wifi-firmware.pres
 %{_presetdir}/80-aurora-wifi-firmware.preset
 
 %changelog
+* Sun Dec 27 2026 Ryan Murray <81541646+RyanTheTide@users.noreply.github.com> - 0.3-13.20261225gitd12892d23ee4
+- Compare Wi-Fi and Bluetooth files for this board only.
+- Allow three starts before reverting for a missing Wi-Fi connection.
+
 * Mon Dec 21 2026 Ryan Murray <ryan@aurorasilicon.org> - 0.3-12.20261221git8d200571a430
 - Leave update-aura's temporary ESP mount to its owner.
 
