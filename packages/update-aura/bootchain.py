@@ -9,6 +9,7 @@ Stage 2 is written only to the file this boot shows Stage 1 loads, and never
 with an aura older than the running Stage 2 (fedora-aurora#452).
 """
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 import errno
 import functools
@@ -440,6 +441,15 @@ UNKEYED_UBOOT_IMAGES = {
     'f52b42aee87f369d85e6ffe1ada4a6f61388e6fa5271cfa90fa510b9f78437d2': '5c0d5fe1a222edac2ffad2face9c720a443b7c06',
 }
 
+# The oldest U-Boot source each aura release may be paired with, newest aura
+# first: (aura release, U-Boot commit time, commit). Aura 1.0.0b23 with a U-Boot
+# from before the MTP live handoff left the J516s without its built-in keyboard
+# and trackpad; with e03891d1 the same Mac is clean. The aura packages guard
+# the same pairing with a versioned uboot-aurora dependency.
+UBOOT_MINIMUMS = (
+    ((1, 0, 0, 0, 23, 0, 0), '20261220091928', 'e03891d1dcb8'),
+)
+
 
 def uboot_version(uboot):
     """The version in a U-Boot image's banner, such as '2026.07-aurora-src.20261215133403-g1a09488a581d', or None."""
@@ -499,6 +509,22 @@ def stage2_uboot(image):
         return None
 
 
+@functools.lru_cache(maxsize=None)
+def root_compatible(blob):
+    """The root compatible strings of a device tree, or None when dtc rejects it.
+
+    The answer depends on the bytes alone. An update reads the same trees up to
+    four times (the configured set, the kernel's own, the composed file and its
+    read-back), and dtc takes about 20 ms for each of more than 100 trees, so
+    identical bytes are checked once per run. Every read still comes from disk.
+    """
+    if not blob or subprocess.run(['dtc', '-I', 'dtb', '-O', 'dtb', '-o', os.devnull],
+                                  input=blob, capture_output=True).returncode:
+        return None
+    return tuple(subprocess.run(['fdtget', '-t', 's', '-', '/', 'compatible'], input=blob, check=True,
+                                capture_output=True).stdout.decode().split())
+
+
 def dtb_nodes(blob):
     """Every node path in a validated FDT, spelled exactly.
 
@@ -542,6 +568,32 @@ def sync_dir(path):
 
 
 @contextmanager
+def keep_open(path):
+    """Keep the blocks of the file at path allocated while another one is renamed over it."""
+    fd = os.open(path, os.O_RDONLY) if path.exists() else None
+    try:
+        yield
+    finally:
+        if fd is not None:
+            os.close(fd)
+
+
+def sync_renamed(path):
+    """Make a rename to path durable, while keep_open() still holds the replaced file.
+
+    On FAT the directory fsync removes the old name, but does not write the
+    target's own entry; the file fsync does. In the other order both names can
+    own the same blocks on disk.
+    """
+    sync_dir(path.parent)
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+@contextmanager
 def staged_file(path, data):
     """Same-directory staging; exceptions never expose a partially written file."""
     fd, name = tempfile.mkstemp(prefix=f'.{path.name}.', dir=path.parent)
@@ -561,8 +613,9 @@ def staged_file(path, data):
 
 def replace_file(path, data):
     with staged_file(path, data) as staged:
-        os.replace(staged, path)
-        sync_dir(path.parent)
+        with keep_open(path):
+            os.replace(staged, path)
+            sync_renamed(path)
 
 
 def grub_vercmp(a, b):
@@ -645,7 +698,6 @@ class Update:
 
     def __init__(self, root=Path('/'), env=None, allow_downgrade=False):
         self.root = Path(root)
-        self.pin_notice_sent = False
         self.env = os.environ if env is None else env
         self.allow_downgrade = bool(allow_downgrade)
         self.action = self.env.get('AURORA_KERNEL_ACTION', 'refresh')
@@ -835,14 +887,12 @@ class Update:
         if not paths:
             raise Refused(f'no Apple DTBs in {expression}')
         result = Tree()
-        for path in paths:
-            data = path.read_bytes()
-            validation = subprocess.run(['dtc', '-I', 'dtb', '-O', 'dtb', '-o', os.devnull],
-                                        input=data, capture_output=True)
-            if validation.returncode or not data:
+        blobs = [path.read_bytes() for path in paths]
+        with ThreadPoolExecutor(min(8, os.cpu_count() or 1)) as pool:
+            checked = list(pool.map(root_compatible, blobs))
+        for path, data, compatible in zip(paths, blobs, checked):
+            if compatible is None:
                 raise Refused(f'invalid DTB: {path}')
-            compatible = subprocess.check_output(['fdtget', '-t', 's', str(path), '/', 'compatible'],
-                                                 stderr=subprocess.DEVNULL, text=True).split()
             boards = [v for v in compatible if re.fullmatch(r'apple,[jk][a-z0-9]+', v)]
             if not boards:
                 raise Refused(f'DTB has no Apple board compatible: {path}')
@@ -966,6 +1016,41 @@ class Update:
                 return entry, 'saved_entry'
         return None
 
+    def lacks_entry(self, entry, version):
+        """Whether a GRUB default ending in version surely names no boot entry.
+
+        Only a plain id is judged, so quoting, variables and `submenu>entry`
+        need no parsing. A menuentry's id may be built from a variable, so any
+        mention of the version in GRUB's config counts as a possible entry.
+        """
+        if not re.fullmatch(r'[A-Za-z0-9._+~-]+', entry):
+            return False
+        try:
+            entries = [p for p in self.path('/boot/loader/entries').iterdir()
+                       if p.name.endswith('.conf') and p.is_file()]
+            # boot_menu() leaves out entries without a version or a linux line. GRUB does not.
+            if not entries or any(entry in (p.name.removesuffix('.conf'), self.bls_fields(p).get('title', '').strip())
+                                  for p in entries):
+                return False
+            text = ''
+            for directory in ('/boot/grub2', '/boot/grub', '/boot/efi/EFI/fedora'):
+                try:
+                    configs = list(self.path(directory).iterdir())
+                except FileNotFoundError:
+                    continue
+                for config in configs:
+                    if config.name.endswith('.cfg') and config.is_file():
+                        text += re.sub(r'\\\n|["\'\\]', '', config.read_text(errors='replace')) + '\n'
+            # Setting the default is no entry, unless an id is built from it, in
+            # any of the files. grub2-mkconfig writes GRUB_DEFAULT so.
+            if not re.search(r'\$\{?default\b', text):
+                text = re.sub(r'\bset[ \t]+default=[^\s;]*', '', text)
+            if version in text:
+                return False
+        except (OSError, UnicodeDecodeError):
+            return False
+        return True
+
     def default_kernel(self, images, menu):
         """The installed kernel GRUB boots by default, or None if it boots its first entry."""
         default = self.grub_default()
@@ -978,12 +1063,12 @@ class Update:
         for name, version, title in menu:
             if entry == name or (title and entry == title):
                 return version
-        # BLS ids are <machine-id>-<version>; hand-written menu entries in
-        # custom.cfg commonly end in the version too.
-        matches = [v for v in images if entry == v or entry.endswith('-' + v)]
-        if matches:
-            return max(matches, key=len)
-        print(f'update-aura: GRUB default {entry!r} ({origin}) is not an installed kernel; '
+        # Hand-written menu entries commonly end in the version. If no entry has
+        # the name, GRUB ignores it, even if the kernel is still installed.
+        version = max((v for v in images if entry == v or entry.endswith('-' + v)), key=len, default=None)
+        if version and not self.lacks_entry(entry, version):
+            return version
+        print(f'update-aura: GRUB default {entry!r} ({origin}) matches no boot entry; '
               f'GRUB boots its first entry, kernel {menu[0][1]}', file=sys.stderr)
         return None
 
@@ -1042,7 +1127,13 @@ class Update:
                 matches = [v for v, p in images.items() if not v.startswith('0-rescue-')
                            and p.is_file() and p.read_bytes() == image.read_bytes()]
                 if not matches:
-                    raise Refused(f'rescue kernel {version} has no provable DTB source')
+                    # dracut makes the rescue copy once and never refreshes it,
+                    # so its source kernel is soon removed. It has no tree to
+                    # match custom DTBs against, but the generation check below
+                    # still guards it (generation 1 without a dtb-abi marker).
+                    print(f'update-aura: rescue kernel {version} matches no installed kernel; '
+                          'checking it by DT ABI generation only', file=sys.stderr)
+                    continue
                 own = self.tree(self.dtb_dir(matches[0]))
             trees[version] = own
         generation = generations[selected]
@@ -1265,7 +1356,37 @@ class Update:
                         "(run 'sudo update-aura --allow-downgrade' once to allow it)")
             return (f"the candidate's aura {built} is older than the running Stage 2 {running} "
                     "(run 'sudo update-aura --allow-downgrade' once to allow it)")
-        return self.uboot_downgrade_hold(payload, target)
+        return self.uboot_minimum_hold(payload, target) or self.uboot_downgrade_hold(payload, target)
+
+    def uboot_minimum_hold(self, payload, target):
+        """Why `payload` pairs its aura with a U-Boot older than that aura needs, or None.
+
+        A partial upgrade can install a new aura and keep an old U-Boot. The
+        live image is kept then, even when it already holds the same U-Boot.
+        Without a live image there is nothing to keep, so refuse outright.
+        Only a U-Boot of known source (uboot_source) can be shown to be too
+        old; uboot_downgrade_hold judges a change to one of unknown source.
+        """
+        built = aura_tag(payload)
+        release = aura_release(built, aura=True)
+        candidate = stage2_uboot(payload)
+        source = uboot_source(candidate) if candidate is not None else None
+        if release is None or source is None:
+            return None
+        minimum = next((entry for entry in UBOOT_MINIMUMS if release >= entry[0]), None)
+        if minimum is None:
+            return None
+        _, stamp, commit = minimum
+        needed, (time, found) = datetime.strptime(stamp, '%Y%m%d%H%M%S'), source
+        if time >= needed:
+            return None
+        reason = (f"aura {built} needs U-Boot source {needed:%Y-%m-%d %H:%M:%S} UTC {commit} or newer, but the "
+                  f"candidate's U-Boot is source {time:%Y-%m-%d %H:%M:%S} UTC{f' {found}' if found else ''}. "
+                  "Upgrade the whole system so that aura and uboot-aurora match, then run 'sudo update-aura' again "
+                  "(or run 'sudo update-aura --allow-downgrade' once to allow it)")
+        if target is None or not target.is_file():
+            raise Refused(reason)
+        return reason
 
     def boot_storage_nodes(self):
         """This Mac's internal storage controller and the mailbox and SART it uses, from the live
@@ -1438,12 +1559,8 @@ class Update:
                 or (aura_release(version, aura) or ()) < RECORDING_STAGE1
                 or self.stage1_loaded() != {loaded_digest(image)}):
             raise Refused('invalid CTXR pin capability or wrong Stage 1 measurement')
-        if capability is None:
-            if not self.pin_notice_sent:
-                print('update-aura: Stage 1 lacks CTXR pin support, skipping pin publication', file=sys.stderr)
-                self.pin_notice_sent = True
-            return False
-        return True
+        # No released Stage 1 has the pin yet, so its absence isn't worth a message.
+        return capability is not None
 
     @staticmethod
     def file_hash(path):
@@ -1527,8 +1644,9 @@ class Update:
         self.flush_esp()
         if backup.read_bytes() != previous or pin.read_bytes() != digest:
             raise Refused('CTXR rollback readback failed')
-        os.replace(candidate, target)
-        sync_dir(target.parent)
+        with keep_open(target):
+            os.replace(candidate, target)
+            sync_renamed(target)
         self.flush_esp()
         if (target.read_bytes() != payload or backup.read_bytes() != previous
                 or pin.read_bytes() != digest or self.marker(marker) != ('spent', relative)):
@@ -1724,26 +1842,20 @@ class Update:
             if size < 40 or offset + size > len(payload):
                 raise Refused('invalid Stage 2 DTB size')
             blob = payload[offset:offset + size]
-            check = subprocess.run(['dtc', '-I', 'dtb', '-O', 'dtb', '-o', os.devnull],
-                                   input=blob, capture_output=True)
-            if check.returncode:
+            compatible = root_compatible(blob)
+            if compatible is None:
                 raise Refused('invalid Stage 2 DTB structure')
-            with tempfile.NamedTemporaryFile(suffix='.dtb') as stream:
-                stream.write(blob)
-                stream.flush()
-                compatible = subprocess.check_output(
-                    ['fdtget', '-t', 's', stream.name, '/', 'compatible'], text=True).split()
-                if board in compatible:
-                    nodes = dtb_nodes(blob)
-                    for alias in required:
-                        found = subprocess.run(['fdtget', '-t', 's', stream.name, '/aliases', alias],
-                                               capture_output=True, text=True)
-                        node = found.stdout.strip()
-                        if found.returncode or not node.startswith('/'):
-                            raise Refused(f'{board} DTB lacks display alias {alias}')
-                        if node not in nodes:
-                            raise Refused(f'{board} DTB display alias {alias} has no node')
-                    matched = True
+            if board in compatible:
+                nodes = dtb_nodes(blob)
+                for alias in required:
+                    found = subprocess.run(['fdtget', '-t', 's', '-', '/aliases', alias],
+                                           input=blob, capture_output=True)
+                    node = found.stdout.decode().strip()
+                    if found.returncode or not node.startswith('/'):
+                        raise Refused(f'{board} DTB lacks display alias {alias}')
+                    if node not in nodes:
+                        raise Refused(f'{board} DTB display alias {alias} has no node')
+                matched = True
             offset += size
             count += 1
         if not matched or not count or payload[offset:offset + 2] != b'\x1f\x8b':
@@ -1771,7 +1883,8 @@ class Update:
         sync_dir(marker.parent)
         self.flush_esp()
         attempt, recorded = self.attempt(details['sha256'])
-        if recorded == details:
+        # A trial that was rearmed automatically has booted before: keep its record.
+        if recorded == details and not self.second_try(details['sha256']).exists():
             attempt.unlink()
             sync_dir(attempt.parent)
         receipt.unlink(missing_ok=True)
@@ -1842,6 +1955,13 @@ class Update:
             elif armed:
                 # Armed before these checks, or before a newer Stage 2 ran: it never booted.
                 stale = unloaded or self.downgrade_hold(candidate.read_bytes(), target)
+                if not stale and not hold and armed['sha256'] != digest:
+                    # A second update before the restart. Refusing it would lose it: nothing
+                    # composes Stage 2 again after the older trial commits. Check the newer
+                    # one first: if it is refused, the waiting one stays armed.
+                    self.verify_stage2(payload, len(self.aura_path().read_bytes()))
+                    self.verify_sep_identity_mirror(target)
+                    stale = 'a later update replaces it'
             if stale:
                 self.withdraw_trial(paths, armed, stale)
                 current = None
@@ -1906,6 +2026,7 @@ class Update:
         os.replace(temporary, marker)
         sync_dir(marker.parent)
         self.flush_esp()
+        self.path('/run/aurora-stage2-notice').unlink(missing_ok=True)
         print(f'Stage 2 trial armed for kernel {selected} at {relative}, sha256 {digest}; '
               f'live image kept; the next boot tries it once (unlock the disk in that boot '
               f'so it can commit)')
@@ -1962,6 +2083,9 @@ class Update:
         if hold:
             raise Refused(hold)
         self.verify_stage2(payload, details['dtb_offset'])
+        # The mirror may have gone or gone stale, or a live pin may have lost
+        # its diag/os_identity, since this candidate was first armed.
+        self.verify_sep_identity_mirror(target)
         older = [version for version in self.kernel_images()
                  if self.generation(version) < details['generation']]
         if older:
@@ -1974,9 +2098,59 @@ class Update:
         os.replace(temporary, marker)
         sync_dir(marker.parent)
         self.flush_esp()
+        self.path('/run/aurora-stage2-notice').unlink(missing_ok=True)
         print(f'Stage 2 trial rearmed for kernel {details["kernel"]} at {relative}, sha256 {digest}; '
               f'live image kept; the next boot tries it once (unlock the disk in that boot '
               f'so it can commit)')
+
+    def second_try(self, digest):
+        return self.path('/var/lib/aurora-stage2/second-tries') / digest
+
+    def close_second_try(self, digest):
+        """Record durably that this candidate is not rearmed automatically again."""
+        path = self.second_try(digest)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        sync_dir(path.parent.parent)
+        replace_file(path, b'')
+
+    def crash_recorded(self, since):
+        """True if the kernel left a crash record, still in pstore or archived by systemd-pstore."""
+        if any(path.is_file() for path in self.path('/sys/fs/pstore').glob('*')):
+            return True
+        return any(path.is_file() and path.stat().st_mtime >= since
+                   for path in self.path('/var/lib/systemd/pstore').rglob('*'))
+
+    def rearm_interrupted_trial(self, digest):
+        """Rearm a trial once if its boot ended before anything judged it.
+
+        Switching the Mac off at the disk password looks the same as a crash, so
+        the candidate gets one more boot. A trial whose checks failed, or that
+        the guard returned, is closed already: another boot would end the same.
+        So would one that left a crash record.
+        """
+        try:
+            if self.second_try(digest).exists():
+                return False
+            if self.crash_recorded(self.attempt(digest)[0].stat().st_mtime):
+                print('aurora-stage2-commit: a crash was recorded since the trial was armed; not trying it again')
+                self.close_second_try(digest)
+                return False
+            # Persist before arming: an interruption must never grant a third boot.
+            self.close_second_try(digest)
+            self.retry_trial()
+        except REFUSALS as error:
+            print(f'aurora-stage2-commit: not trying the Stage 2 trial again: {error}', file=sys.stderr)
+            return False
+        return True
+
+    def notice(self, text):
+        """Leave a message that a terminal login and the desktop show during this boot."""
+        path = self.path('/run/aurora-stage2-notice')
+        try:
+            path.parent.mkdir(exist_ok=True)
+            replace_file(path, text.encode())
+        except OSError as error:
+            print(f'aurora-stage2-commit: {error}', file=sys.stderr)
 
     def deferred_dt_devices(self):
         """DT-described devices on the kernel's deferred-probe pending list, with their reasons."""
@@ -2109,6 +2283,11 @@ class Update:
         if not receipt.exists() and not self.has_pending_attempt(candidate, relative):
             return
         print(f'aurora-stage2-guard: trial {relative} was not committed; rebooting to the configured Stage 2', flush=True)
+        try:
+            if digest := self.file_hash(candidate):
+                self.close_second_try(digest)
+        except (OSError, Refused) as error:  # The way back matters more than the record.
+            print(f'aurora-stage2-guard: {error}', file=sys.stderr, flush=True)
         subprocess.run(['systemctl', '--no-block', 'reboot'], check=True)
 
     def sep_diag_source(self):
@@ -2164,6 +2343,22 @@ class Update:
             return ('unavailable', None)
         return ('none', None)
 
+    def sep_live_identity_pinned(self):
+        """True if the running kernel's command line sets apple_sep.os_uuid_*.
+
+        Covers the case sep_diag_source() cannot see: a live explicit pin with
+        no *.sep/diag/os_identity (older kernel, SEP driver not loaded). An
+        unreadable /proc/cmdline counts as pinned so the guard fails closed.
+        """
+        cmdline = self.path('/proc/cmdline')
+        try:
+            text = cmdline.read_bytes().decode('ascii', errors='surrogateescape')
+        except FileNotFoundError:
+            return False
+        except OSError:
+            return True
+        return sep_saved_cmdline_has_identity(text)
+
     def sep_saved_identity_configured(self):
         """True if saved /etc/kernel/cmdline or modprobe config sets apple_sep.os_uuid_*."""
         cmdline = self.path('/etc/kernel/cmdline')
@@ -2213,6 +2408,16 @@ class Update:
         """
         src = self.sep_diag_source()
         if src is None:
+            if not self.env.get('AURORA_DEVICE_TREE_ESP') and self.sep_live_identity_pinned():
+                raise Refused(
+                    'the kernel command line pins apple_sep.os_uuid_hi/lo, but the running '
+                    'kernel has no SEP diag/os_identity (an older kernel, or the SEP driver '
+                    'is not loaded), so aurora/sep-os-identity on the Stage 1 ESP cannot be '
+                    'verified; a Stage 2 armed without it makes the Secure Enclave refuse '
+                    'the stored Touch ID enrolment. Boot a kernel with the SEP driver loaded '
+                    'and run the update again (it refreshes the mirror by '
+                    'aurora-sep-identity-mirror and checks it). Do not re-enrol Touch ID'
+                )
             return
         esp = self.sep_esp_root(target)
         mirror = esp / SEP_IDENTITY_FILE if esp is not None else None
@@ -2358,6 +2563,10 @@ class Update:
             if (current_hash == details['sha256'] or current_hash != details.get('previous_sha256')
                     or self.stage1_hold(target)):
                 raise Refused(f'cannot verify the previous Stage 2 for {relative}')
+            if self.rearm_interrupted_trial(details['sha256']):
+                return
+            self.notice('The last boot loader update did not finish. This Mac runs the previous version.\n'
+                        f'To try the update once more: {self.retry_command}, then restart.\n')
             print(f'aurora-stage2-commit: trial {relative} spent; previous Stage 2 verified on disk, '
                   f'candidate left for inspection (if the trial stopped before unlocking '
                   f'the disk, run {self.retry_command!r} to try it once more)')
@@ -2385,8 +2594,12 @@ class Update:
                  if self.generation(version) < details['generation']]
         if older:
             raise Refused('retained kernels now require an older DT ABI generation: ' + ', '.join(sorted(older)))
-        self.sanity()
-        self.verify_trial_measurement(payload, relative)
+        try:
+            self.sanity()
+            self.verify_trial_measurement(payload, relative)
+        except REFUSALS:
+            self.close_second_try(details['sha256'])
+            raise
         previous = target.read_bytes()
         backup, saved = self.backup_paths(target)
         ctxr = self.pin_target(target)
@@ -2413,9 +2626,10 @@ class Update:
                 self.verify_ctxr_backup(backup, saved, details)
                 self.verify_ctxr_selection(details, payload, trial_boot=True)
             # Same-directory rename publishes exactly the verified trial file.
-            os.replace(candidate, target)
-            published = True
-            sync_dir(target.parent)
+            with keep_open(target):
+                os.replace(candidate, target)
+                published = True
+                sync_renamed(target)
             self.flush_esp()
             if hashlib.sha256(target.read_bytes()).hexdigest() != details['sha256']:
                 raise Refused('committed Stage 2 read-back sha256 mismatch')
@@ -2444,18 +2658,24 @@ class Update:
                 self.verify_ctxr_backup(backup, saved, details)
             # Restore both original names before allocating any more ESP space.
             # A failed restore must leave the older backup in .prev.saved.
-            if published:
-                os.replace(backup, target)
-            if rotating:
-                os.replace(saved, backup)
-            elif ctxr and not published:
-                # The receipt records an absent backup. Before publication
-                # the new .prev is a duplicate, after it the restore above
-                # has already consumed .prev. Preserve unexpected files.
-                if self.file_hash(backup) == self.file_hash(target) == details['previous_sha256']:
-                    backup.unlink()
+            with keep_open(target):
+                if published:
+                    os.replace(backup, target)
+                if rotating:
+                    os.replace(saved, backup)
+                elif ctxr and not published:
+                    # The receipt records an absent backup. Before publication
+                    # the new .prev is a duplicate, after it the restore above
+                    # has already consumed .prev. Preserve unexpected files.
+                    if self.file_hash(backup) == self.file_hash(target) == details['previous_sha256']:
+                        backup.unlink()
+                try:
+                    sync_renamed(target)
+                except OSError:
+                    self.flush_esp()
+                    raise
+            # The replaced image is released first: the candidate may need its space.
             try:
-                sync_dir(target.parent)
                 if published:
                     replace_file(candidate, payload)
                     if not rotating and not ctxr:
@@ -2480,6 +2700,7 @@ class Update:
         try:
             committed = self.attempts() / details['sha256']
             replace_file(committed, (json.dumps(dict(details, result='committed'), sort_keys=True) + '\n').encode())
+            self.second_try(details['sha256']).unlink(missing_ok=True)
             if attempt != committed:
                 attempt.unlink()
                 sync_dir(attempt.parent)
@@ -2588,8 +2809,9 @@ class Update:
                     raise Refused('Stage 2 read-back failed')
                 if previous is not None:
                     replace_file(target.with_name(target.name + '.old'), previous)
-                os.replace(staged, target)
-                sync_dir(target.parent)
+                with keep_open(target):
+                    os.replace(staged, target)
+                    sync_renamed(target)
             finally:
                 staged.unlink(missing_ok=True)
         elif (unloaded := self.stage1_hold(target)):

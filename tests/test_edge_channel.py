@@ -797,6 +797,24 @@ class EdgeBaseProvenanceTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'artifact digest differs'):
                     f.check()
 
+    def test_managed_x86_receipt_needs_the_x86_job_and_profile(self):
+        self.producer_patch.stop()
+        for fedora in (44, 45):
+            _, _, _, direct, _, _, _ = self.build_fixture(fedora)
+            with self.unsigned_producer(direct, 'mesa-aurora-fex-guest', gcp=True, fedora=fedora) as f:
+                # A native arm64 job cannot vouch for the x86 recipe.
+                with self.assertRaisesRegex(ValueError, 'lack verified'):
+                    f.check()
+                f.jobs[0].update(name=f'rpm-x86 ({fedora}, mesa-aurora-fex-guest)', runner_group_name='Default',
+                                 runner_group_id=1, runner_name='nsc-runner-example',
+                                 labels=['namespace-profile-linux-amd64-build'])
+                f.check()
+                for change in ({'labels': ['namespace-profile-linux-arm64-8x16']}, {'runner_name': 'other'},
+                               {'name': f'rpm ({fedora}, mesa-aurora-fex-guest)'}):
+                    with self.subTest(fedora=fedora, change=change), patch.dict(f.jobs[0], change):
+                        with self.assertRaisesRegex(ValueError, 'lack verified'):
+                            f.check()
+
     def test_gcp_main_receipt_uses_the_original_zip_and_exact_attempt_jobs(self):
         self.producer_patch.stop()
         _, _, _, direct, _, _, _ = self.build_fixture(44)
@@ -1351,7 +1369,7 @@ class WorkflowTests(unittest.TestCase):
     def test_automatic_images_keep_the_selected_fedora_release(self):
         text = (ROOT / '.github/workflows/deploy-snapshot.yml').read_text()
         job = text.split('\n  images:\n', 1)[1]
-        self.assertIn("FEDORA_RELEASE: ${{ inputs.fedora-release || '44' }}", job)
+        self.assertIn("FEDORA_RELEASE: ${{ inputs.fedora-release || '45' }}", job)
         script = textwrap.dedent(job.split('        run: |\n', 1)[1])
         stub = 'gh() { printf "%s\\n" "$*"; }; export -f gh\n'
         for release in ('44', '45'):

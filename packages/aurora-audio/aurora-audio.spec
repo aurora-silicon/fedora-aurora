@@ -1,7 +1,7 @@
-%global commit e3cd2ed8b5f059b7c815fe4814878168666b9e39
+%global commit 7539339d63775dad4ef89108244961bd386d8e6d
 Name: aurora-audio
 Version: 4.1
-Release: 32%{?dist}
+Release: 37%{?dist}
 Summary: Aurora Apple Silicon audio profiles
 License: MIT
 URL: https://github.com/aurora-silicon/asahi-audio
@@ -13,6 +13,7 @@ Source5: aurora-speaker-stack.8
 Source6: README.md
 Source7: gen-legacy-speakers.py
 Source8: 0002-legacy-speakers-restore-plan-a-boards.patch
+Source9: 65-pulse-hide-hidden-nodes.conf
 # speakerguardd v2 drives every Mac's speakers from the Mac's own tuning:
 # aurora-audio installs no speaker graph, speaker FIR or raw speaker volume
 # lock. The opt-in aurora-audio-legacy-speakers carries them, cut from the
@@ -101,6 +102,7 @@ grep -qF 'Apple[JK][0-9][0-9][0-9][a-z]?Mic,0' "$wp"
 test -s check-root/usr/share/wireplumber/scripts/device/asahi-headphone-law.lua
 test -s check-root/usr/share/wireplumber/scripts/lib/asahi-headphone-utils.lua
 test -s check-root/usr/share/wireplumber/scripts/default-nodes/aurora-network-sinks.lua
+test -s check-root/usr/share/wireplumber/scripts/default-nodes/aurora-raw-speakers.lua
 test -s check-root/usr/share/wireplumber/scripts/node/aurora-speaker-default.lua
 grep -qF 'device.routes.default-sink-volume = 0.125' "$wp"
 test -s check-root/usr/share/asahi-audio/j714/headphones.json
@@ -120,6 +122,7 @@ rm -rf check-root
 make install DESTDIR=%{buildroot} PREFIX=%{_prefix}
 install -Dm755 %{SOURCE1} %{buildroot}%{_prefix}/lib/dracut/modules.d/90aurora-audio/module-setup.sh
 install -Dm644 %{SOURCE3} %{buildroot}%{_datadir}/wireplumber/wireplumber.conf.d/99-aurora-speaker-irq.conf
+install -Dm644 %{SOURCE9} %{buildroot}%{_datadir}/wireplumber/wireplumber.conf.d/65-pulse-hide-hidden-nodes.conf
 install -Dm755 %{SOURCE4} %{buildroot}%{_bindir}/aurora-speaker-stack
 install -Dm644 %{SOURCE5} %{buildroot}%{_mandir}/man8/aurora-speaker-stack.8
 cp -p %{SOURCE6} README.aurora-audio.md
@@ -149,6 +152,31 @@ cp -a legacy-speakers/. %{buildroot}/
 %{_datadir}/aurora-audio/
 
 %changelog
+* Wed Dec 23 2026 Ryan Murray <ryan@aurorasilicon.org> - 4.1-37
+- Move to asahi-audio 7539339d: a stored speaker volume of 0 stays silent after
+  an audio restart instead of coming back at half volume (asahi-audio#77), and
+  the headphone jack guard waits for WirePlumber's event source instead of
+  failing at an early start (asahi-audio#74).
+
+* Tue Dec 22 2026 Ryan Murray <ryan@aurorasilicon.org> - 4.1-36
+- Move to asahi-audio d7bc2c23: the headphone jack switch waits for WirePlumber's
+  event source instead of stopping, so headphones plugged in at login are used
+  (asahi-audio#73, fixes #76).
+
+* Mon Dec 21 2026 Ryan Murray <ryan@aurorasilicon.org> - 4.1-35
+- Move to asahi-audio c60c367c: the raw speaker PCM is never the default sink
+  or a stream's fallback target before speakerguardd v2 owns the speakers
+  (asahi-audio#72).
+
+* Sat Dec 19 2026 DjDeveloperr <43033058+DjDeveloperr@users.noreply.github.com> - 4.1-34
+- Keep the running speaker stack active when staging a switch with --no-switch.
+
+* Fri Dec 18 2026 Isaac Duarte <isaac.duarte@live.com> - 4.1-33
+- Ship 65-pulse-hide-hidden-nodes.conf in wireplumber.conf.d to hide
+  node.hidden=true PipeWire nodes from unrestricted pipewire-pulse clients,
+  avoiding 30s winepulse.drv timeouts on suspended virtual filter sinks while
+  preserving sandboxed (Flatpak/Portal/Snap) and native PipeWire client access.
+
 * Fri Dec 18 2026 Ryan Murray <ryan@aurorasilicon.org> - 4.1-32
 - Extend 99-aurora-speaker-irq.conf to disable timer scheduling on wired
   headphone playback PCM 0 (MCA Macs, J616, J813, J873; mirrors debian-aurora#204).

@@ -4,7 +4,7 @@ Fedora-native packaging, image builds and the signed update repository for Auror
 
 ## Build
 
-All hardware sources are pinned by commit and SHA-256 in `sources.json`. RPM specs are under `packages/`; KIWI image configuration is under `images/`. Build a package on Fedora 44 AArch64:
+All hardware sources are pinned by commit and SHA-256 in `sources.json`. RPM specs are under `packages/`; KIWI image configuration is under `images/`. Build a package on Fedora 45 AArch64:
 
 ```sh
 sudo dnf install rpm-build dnf5-plugins python3 git
@@ -28,17 +28,17 @@ user defaults, run `systemctl --user mask --now aurora-flatpak-gl-user.service`.
 
 ## Updates and distribution
 
-[Fedora 45 testing](docs/fedora45-testing.md) describes the release-specific build and publication path. `aurora-repos` selects `44/testing/aarch64` or `45/testing/aarch64` through `$releasever`; stable remains Fedora 44 only. [Upgrading from Fedora 44 to 45](docs/upgrade-fedora45.md) covers `dnf system-upgrade` for installed systems.
+[Fedora 45 testing](docs/fedora45-testing.md) describes the release-specific build and publication path. `aurora-repos` selects `44/testing/aarch64` or `45/testing/aarch64` through `$releasever`. Testing is the only feed served today; a Stable feed, when there is one, starts with Fedora 45. [Upgrading from Fedora 44 to 45](docs/upgrade-fedora45.md) covers `dnf system-upgrade` for installed systems.
 
 See [the release procedure](RELEASING.md) for package publication, image and catalog pairing, native installer delivery, hardware qualification and snapshot restoration.
 
 [docs/updates.md](docs/updates.md) covers source tracking, automatic publication, the testing and stable channels and the signing environments.
 
-The initial update channel is `testing`. RPMs and repository metadata are signed with the public key in `keys/`; its full fingerprint is independently recorded in `keys/fingerprint.txt`. Private signing material is not stored in this repository. Versioned RPMs are served as immutable GitHub Release assets; static DNF metadata is served through GitHub Pages. Image and app release publication is separate from source CI and RPM candidate builds. Publication accepts successful native CI runs whose commits are merged into `main`, with identical package recipes, source pins, build tooling and verified output receipts. Incremental publication takes an immutable `base-release`, authenticates its RPMs with the committed Aurora key, replaces every output of rebuilt source packages, and requires coverage at the current recipes' source versions before signing. A partial first snapshot or stale base kernel is rejected.
+Installed systems follow the `testing` feed, whichever installer channel (Beta or Nightly) the image came from; the installer channel chooses the image, not the package feed. Update with `sudo dnf upgrade --refresh`. RPMs and repository metadata are signed with the public key in `keys/`; its full fingerprint is independently recorded in `keys/fingerprint.txt`. Private signing material is not stored in this repository. Versioned RPMs are served as immutable GitHub Release assets; static DNF metadata is served through GitHub Pages. Image and app release publication is separate from source CI and RPM candidate builds. Publication accepts successful native CI runs whose commits are merged into `main`, with identical package recipes, source pins, build tooling and verified output receipts. Incremental publication takes an immutable `base-release`, authenticates its RPMs with the committed Aurora key, replaces every output of rebuilt source packages, and requires coverage at the current recipes' source versions before signing. A partial first snapshot or stale base kernel is rejected.
 
 Each new testing release retains `repository-metadata-<tag>.tar.gz` and its detached Aurora signature alongside the RPM assets. The archive preserves the signed metadata index, each checksum-verified referenced metadata file, package manifest and public key. `deploy-snapshot.yml` authenticates this archive and its signed index before restoring an update snapshot. The archive excludes RPM copies and has bounded, normalized paths and deterministic bytes.
 
-An image must consume an exact tested package set. Building RPMs, resolving an image, booting it and completing a physical installation are different validation stages. Until that sequence is complete, this repository is development infrastructure rather than an installable distribution release.
+An image must consume an exact tested package set. Building RPMs, resolving an image, booting it and completing a physical installation are different validation stages. Aurora Fedora Remix is installed with the native [Aurora installer](https://github.com/aurora-silicon/aurora-installer/releases) (0.2.0 Beta 1 and later); which Macs are covered is on the [Hardware Validation Board](https://github.com/aurora-silicon/hardware-validation).
 
 `aurora-firmware` 44-3 applies the peripheral service preset on first installation. Image builds reject a disabled peripheral admission service. Package updates preserve an administrator's disabled or masked service settings. Existing development images containing 44-2 need `sudo systemctl preset --now aurora-peripherals.service` after updating to adopt the default; this command is an explicit choice to apply that preset.
 
@@ -48,9 +48,11 @@ An image must consume an exact tested package set. Building RPMs, resolving an i
 
 Per-process 4K userspace pages are on by default. `userpages 4k COMMAND` runs a program and the programs it starts with 4K pages on the 16K kernel, for software that assumes 4K pages; everything else keeps 16K pages. The launcher is `aurora-userpages`, a subpackage built from the `kernel-aurora` source (its private prctl interface comes from that tree), and `kernel-aurora` requires it, so an ordinary `dnf upgrade` installs it. The kernel turns the feature on by itself (about 0.2% of RAM for the 4K page records, see `/usr/share/doc/aurora-userpages/README.rst`); no kernel argument is needed, and `aurora-userpages` removes the `user4k=on` that earlier releases added. To turn it off, set `sudo grubby --update-kernel=ALL --args=user4k=off` and reboot; updates keep that choice. `userpages --status` shows the current process's page size and selection.
 
-`fex-emu` is FEX from Aurora's fork (aurora-silicon/fex, pinned with its submodules in `sources.json`), built from Fedora's recipe with the same subpackages, so it replaces Fedora's build: the Aurora repository's `priority=1` makes `dnf install fex-emu` choose Aurora's. `fex` stays Fedora's unrelated field-extraction tool. `steam` (from `aurora-steam-native`) installs Valve's native ARM64 client for the user on the first start and runs it in a 4 KiB page process tree through `userpages`. Desktop images carry `gamemode` and `aurora-gamemode`, Plasma and GNOME installs get them on upgrade through a weak dependency of `aurora-platform`, and `steam` registers each game's processes with GameMode while the game runs: games then run on the P cores of Macs with at least four, with the `schedutil` governor kept. To opt out, set `AURORA_STEAM_GAMEMODE=0` in the environment (for example in `~/.config/environment.d/`), or remove both packages with `sudo dnf remove aurora-gamemode gamemode`. FEX needs 4 KiB pages as well: run it from such a tree, for example `userpages 4k FEXBash` (`/usr/share/doc/fex-emu/README.aurora`). On kernels with the memory-model prctl, FEX uses hardware TSO.
+`fex-emu` is FEX from Aurora's fork (aurora-silicon/fex, pinned with its submodules in `sources.json`), built from Fedora's recipe with the same subpackages, so it replaces Fedora's build: the Aurora repository's `priority=1` makes `dnf install fex-emu` choose Aurora's. `fex` stays Fedora's unrelated field-extraction tool. `steam` (from `aurora-steam-native`) installs Valve's native ARM64 client for the user on the first start and runs it in a 4 KiB page process tree through `userpages`. Desktop images carry `gamemode` and `aurora-gamemode`, Plasma and GNOME installs get them on upgrade through a weak dependency of `aurora-platform`, and `steam` registers each game's processes with GameMode while the game runs: games then run on the P cores of Macs with at least four, with the `schedutil` governor kept. To opt out, set `AURORA_STEAM_GAMEMODE=0` in the environment (for example in `~/.config/environment.d/`), or remove both packages with `sudo dnf remove aurora-gamemode gamemode`. FEX needs 4 KiB pages as well and asks the kernel for them when it starts, so `FEXBash` and x86 programs run from an ordinary terminal (`/usr/share/doc/fex-emu/README.aurora`). On kernels with the memory-model prctl, FEX uses hardware TSO.
 
-ProRes video uses the ProRes engine of Apple silicon Macs through V4L2 mem2mem. `ffmpeg` (the `ffmpeg-free` and `libav*-free` packages) and `gstreamer1-plugins-good` are Fedora's dist-git recipes with Aurora's patches: FFmpeg gains the `prores_v4l2m2m` decoder and encoder, enabled in Fedora's codec lists, with the V4L2 buffer stride and raw format fixes they need (Fedora 44: 8.1.3-3.aurora1, the patches rebased onto 8.1.3; Fedora 45: 9.0.2-4.aurora1), and GStreamer's video4linux2 plugin gains `v4l2proresdec` and `v4l2proresenc`, and v4l2videodec switches to a supported capture format before acquiring it (1.28.9-1.aurora1 on both). `distgit.json` pins the Fedora commit; the archives come from Fedora's lookaside cache by their `sources` digests.
+Install [Android Translation Layer](packages/android-translation-layer/README.aurora) with `sudo dnf install android-translation-layer` and run a trusted app with `android-translation-layer /path/to/app.apk`. Supported apps open in native windows. The launcher selects 4 KiB process pages for Android's runtime. APKs run with your Linux account's permissions and can access your files. Only open APKs you trust.
+
+ProRes video uses the ProRes engine of Apple silicon Macs through V4L2 mem2mem. `ffmpeg` (the `ffmpeg-free` and `libav*-free` packages) and `gstreamer1-plugins-good` are Fedora's dist-git recipes with Aurora's patches: FFmpeg gains the `prores_v4l2m2m` decoder and encoder, enabled in Fedora's codec lists, with the V4L2 buffer stride and raw format fixes they need (Fedora 44: 8.1.4-1.aurora1, the patches rebased onto 8.1.4; Fedora 45: 9.0.3-1.aurora1), and GStreamer's video4linux2 plugin gains `v4l2proresdec` and `v4l2proresenc`, and v4l2videodec switches to a supported capture format before acquiring it (1.28.9-1.aurora1 on both). `distgit.json` pins the Fedora commit; the archives come from Fedora's lookaside cache by their `sources` digests.
 
 Steam can use [native Aurora Proton](packages/aurora-proton/README.md)
 (`aurora-proton`, recommended by `aurora-steam-native`): Aurora's rebuilt ARM64
@@ -82,7 +84,8 @@ The shared kernel enables the integrated microphone/camera/audio/haptics stack
 and common USB4/Thunderbolt PCIe networking, storage, USB audio and external GPU
 modules. Firmware for Intel Wi-Fi and AMD/Intel/NVIDIA GPUs is a hard platform
 dependency so minimal images do not silently omit it with weak dependencies
-disabled. Physical dock, storage and external GPU qualification remains pending.
+disabled. Dock, storage and external GPU results per Mac are on the Hardware
+Validation Board.
 
 USB4 and Thunderbolt devices get their PCIe tunnel (an NVMe enclosure, the PCIe
 devices of a dock) only once userspace authorizes them: the kernel's USB4 domain
@@ -103,4 +106,5 @@ The boot timer defers probing until persistent state is available, extracts loca
 calibration where present and verifies trusted-key sealing and unsealing. No
 calibration is redistributed. The full reader driver set remains enabled; the
 native libfprint build runs all 130 upstream/patched tests. Password policy and
-power-button behavior are unchanged. Real SEP hardware qualification is pending.
+power-button behavior are unchanged. Touch ID results per Mac are on the
+Hardware Validation Board.

@@ -1,6 +1,6 @@
-%global commit c6a228dbda0bf34fb8344f11307c01bd80c0f31c
+%global commit aada1a356c8713039c4bc4c3754197a8c4ef53c5
 %global shortcommit %{lua:print(string.sub(rpm.expand("%{commit}"), 1, 12))}
-%global snapdate 20261218
+%global snapdate 20261229
 %global selinuxtype targeted
 %global modulename speakerguardd
 # The crates this package ships; the rig and benchmark crates stay out.
@@ -8,7 +8,7 @@
 
 Name: speakerguardd-v2
 Version: 1.0.0~alpha.2
-Release: 0.84.%{snapdate}git%{shortcommit}%{?dist}
+Release: 0.97.%{snapdate}git%{shortcommit}%{?dist}
 Summary: In-graph speaker protection for Apple Silicon Macs (speakerguardd 1.0)
 # aurora-speaker-tuning is based on aurora-audio-dsp by saku, also MIT.
 License: MIT
@@ -39,6 +39,7 @@ Requires: python3 alsa-utils pipewire-utils systemd policycoreutils
 # ports; aurora-audio 4.1-11 keeps a jack Mac's built-in card on HiFi with
 # nothing plugged in, so it must be there first (asahi-audio#24).
 Requires: aurora-audio >= 4.1-11
+Conflicts: aurora-speaker-upgrade < 0.1-0.63
 %{?systemd_requires}
 
 %description
@@ -89,7 +90,10 @@ cargo build --locked --release %{cargo_pkgs}
 bzip2 -9 %{modulename}.pp
 
 %check
-cargo test --locked --release %{cargo_pkgs}
+# The tests use the release profile without LTO: LTO took most of the test build.
+# Its own profile name keeps them out of target/release, which this package ships.
+CARGO_PROFILE_PKGTEST_INHERITS=release CARGO_PROFILE_PKGTEST_LTO=off \
+  cargo test --locked --profile pkgtest %{cargo_pkgs}
 python3 -I packaging/session/test_provision.py
 python3 -I packaging/session/test_wiring.py
 python3 -I packaging/session/test_session.py
@@ -131,7 +135,7 @@ rename_units() {
 }
 for u in speakerguardd.service speakerguardd-provision.service speakerguardd-mic.service speakerguardd-selfcheck.service speakerguardd-switchtest.service \
          speakerguardd-seat.service speakerguardd-seat.path speakerguardd-session.service speakerguardd-graph.service \
-         speakerguardd-sleep.service; do
+         speakerguardd-ready.service speakerguardd-sleep.service; do
     rename_units packaging/systemd/$u > ${u/speakerguardd/speakerguardd-v2}
 done
 # Each rewrite must have taken, and no unit may chain to another daemon.
@@ -159,6 +163,9 @@ grep -qx "ExecStart=$lx/speakerguardd-provision seat --unit speakerguardd-v2.ser
 grep -qx 'Unit=speakerguardd-v2-seat.service' speakerguardd-v2-seat.path
 grep -qx "ExecCondition=$lx/speakerguardd-provision is-seat" speakerguardd-v2-session.service
 grep -q "^ExecStart=$lx/speakerguardd-session " speakerguardd-v2-session.service
+# The first desktop waits briefly while first-boot setup runs (speakerguardd#498).
+grep -qx "ExecStart=$lx/speakerguardd-provision wait-ready --timeout 3" speakerguardd-v2-ready.service
+grep -qx 'WantedBy=graphical-session-pre.target' speakerguardd-v2-ready.service
 grep -qx 'Before=sleep.target' speakerguardd-v2-sleep.service
 grep -qx "ExecStart=$lx/speakerguardd-provision sleep --unit speakerguardd-v2.service" speakerguardd-v2-sleep.service
 grep -qx "ExecStop=$lx/speakerguardd-provision wake --unit speakerguardd-v2.service" speakerguardd-v2-sleep.service
@@ -186,8 +193,17 @@ for u in speakerguardd-v2.service speakerguardd-v2-provision.service speakerguar
          speakerguardd-v2-switchtest.service speakerguardd-v2-seat.service speakerguardd-v2-seat.path speakerguardd-v2-sleep.service; do
     install -Dm644 $u %{buildroot}%{_unitdir}/$u
 done
-for u in speakerguardd-v2-session.service speakerguardd-v2-graph.service; do
+for u in speakerguardd-v2-session.service speakerguardd-v2-graph.service speakerguardd-v2-ready.service; do
     install -Dm644 $u %{buildroot}%{_userunitdir}/$u
+done
+# Enabled by the package itself: presets run on a first install only, and Macs
+# that update need the unit too. It does nothing once the speakers are set up.
+install -d %{buildroot}%{_userunitdir}/graphical-session-pre.target.wants
+ln -s ../speakerguardd-v2-ready.service %{buildroot}%{_userunitdir}/graphical-session-pre.target.wants/speakerguardd-v2-ready.service
+# Real-time limits for the user manager and for the programs that need them.
+install -Dpm644 packaging/systemd/user@.service.d/50-speakerguardd-rt.conf %{buildroot}%{_unitdir}/user@.service.d/50-speakerguardd-rt.conf
+for d in pipewire.service.d wireplumber.service.d; do
+    install -Dpm644 packaging/systemd/$d/50-speakerguardd-rt.conf %{buildroot}%{_userunitdir}/$d/50-speakerguardd-rt.conf
 done
 # No other speaker daemon exists to gate: upstream's legacy-gate.conf (in
 # trees older than its removal) is not installed.
@@ -248,6 +264,15 @@ fi
 %{_unitdir}/speakerguardd-v2-sleep.service
 %{_userunitdir}/speakerguardd-v2-session.service
 %{_userunitdir}/speakerguardd-v2-graph.service
+%{_userunitdir}/speakerguardd-v2-ready.service
+%dir %{_userunitdir}/graphical-session-pre.target.wants
+%{_userunitdir}/graphical-session-pre.target.wants/speakerguardd-v2-ready.service
+%dir %{_unitdir}/user@.service.d
+%{_unitdir}/user@.service.d/50-speakerguardd-rt.conf
+%dir %{_userunitdir}/pipewire.service.d
+%{_userunitdir}/pipewire.service.d/50-speakerguardd-rt.conf
+%dir %{_userunitdir}/wireplumber.service.d
+%{_userunitdir}/wireplumber.service.d/50-speakerguardd-rt.conf
 %{_presetdir}/50-speakerguardd-v2.preset
 %{_userpresetdir}/50-speakerguardd-v2.preset
 
@@ -256,6 +281,64 @@ fi
 %ghost %verify(not md5 size mode mtime) %{_sharedstatedir}/selinux/%{selinuxtype}/active/modules/200/%{modulename}
 
 %changelog
+* Tue Dec 29 2026 Ryan Murray <ryan@aurorasilicon.org> - 1.0.0~alpha.2-0.97.20261229gitaada1a356c87
+- Serialize first-boot speaker preparation between aurora-speaker-upgrade and
+  speakerguardd-v2-provision, resolve the packaged speakerguardd-v2-graph.service
+  unit in every session restart path, and retry cannot-run self-checks in the
+  same session (speakerguardd#522).
+
+* Thu Dec 24 2026 Ryan Murray <ryan@aurorasilicon.org> - 1.0.0~alpha.2-0.96.20261224git2be6c1831cd5
+- The speakers are ready before the first desktop after setup appears
+  (speakerguardd#498).
+- The sound programs run with real-time priority in every session.
+
+* Thu Dec 24 2026 Ryan Murray <ryan@aurorasilicon.org> - 1.0.0~alpha.2-0.95.20261224git44cb645c152a
+- Speakers keep playing after a short stall of the sound stream
+  (speakerguardd#488). The speakers work in the first session after setup,
+  without logging in again (speakerguardd#494).
+
+* Wed Dec 23 2026 Ryan Murray <ryan@aurorasilicon.org> - 1.0.0~alpha.2-0.94.20261223gitf0fb8c1485c0
+- Switch the speakers on again when "Speaker Switch" is off, before protection
+  is granted. Speakers that went silent after headphones were used come back
+  by themselves (speakerguardd#489).
+
+* Wed Dec 23 2026 Ryan Murray <ryan@aurorasilicon.org> - 1.0.0~alpha.2-0.93.20261223git2bf3e5ed9dc9
+- Use only the controls that the sound driver created (speakerguardd#485).
+
+* Wed Dec 23 2026 Ryan Murray <ryan@aurorasilicon.org> - 1.0.0~alpha.2-0.92.20261223gitdf588214db03
+- Hold and ramp the speakers back in when protection is granted again in the
+  middle of playback, instead of resuming abruptly (speakerguardd#459).
+- Notice a login that becomes active while the session follower runs
+  (speakerguardd#477).
+
+* Wed Dec 23 2026 Ryan Murray <ryan@aurorasilicon.org> - 1.0.0~alpha.2-0.91.20261223git476fea54b0df
+- The volume controls behind the speaker protection stay at 100 %, and the
+  speakers are released only while they do (speakerguardd#479).
+
+* Mon Dec 21 2026 Ryan Murray <ryan@aurorasilicon.org> - 1.0.0~alpha.2-0.90.20261221git8fda6b077471
+- Self-check: accept Macs whose speaker graph has no sense node, and add
+  verify --before-start for the upgrade helper (speakerguardd#463).
+- Do not hold the login screen for 35 s when a sound card is missing
+  (speakerguardd#462).
+
+* Mon Dec 21 2026 Ryan Murray <ryan@aurorasilicon.org> - 1.0.0~alpha.2-0.89.20261221gitbc6e92f3bdb4
+- Make the speakers the default sink when no usable sink is chosen
+  (speakerguardd#455; also #447, #448, #449, #450, #456, #457).
+
+* Sun Dec 20 2026 Ryan Murray <ryan@aurorasilicon.org> - 1.0.0~alpha.2-0.88.20261220git6fd616d16ca2
+- With no user yet (a fresh install's first boot), speaker provisioning is deferred instead of failed: nothing is granted, and the first login completes it (speakerguardd#451; also #442, #444, #445).
+
+* Sun Dec 20 2026 DjDeveloperr <43033058+DjDeveloperr@users.noreply.github.com> - 1.0.0~alpha.2-0.87.20261220gitd08c18e319de
+- Restore named microphone streams when the lid reopens.
+- Keep the start of a sound when PreRoll wakes partway through a held block.
+
+* Sat Dec 19 2026 DjDeveloperr <43033058+DjDeveloperr@users.noreply.github.com> - 1.0.0~alpha.2-0.86.20261219gitea155558d597
+- Check real-time scheduling and catch new protection grants during live verification.
+- Isolate self-check tests from the build host sound card.
+
+* Sat Dec 19 2026 DjDeveloperr <43033058+DjDeveloperr@users.noreply.github.com> - 1.0.0~alpha.2-0.85.20261219git92a20075735c
+- Retry incomplete audio handovers, withhold grants on sink errors and require fresh xrun counters.
+
 * Fri Dec 18 2026 Ryan Murray <ryan@aurorasilicon.org> - 1.0.0~alpha.2-0.84.20261218gitc6a228dbda0b
 - Track aurora-silicon/speakerguardd main at c6a228dbda0b: make sgv2.hold.<m> the
   priority-0 timer driver in sgv2.pregrant.<m> so the pre-grant/withdrawal

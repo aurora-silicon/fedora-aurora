@@ -1,10 +1,10 @@
-%global commit d0b3b71d2f1f387edb196a13b6dda0f2f8fa524e
+%global commit 8d200571a43064aa2e970727745671205d654729
 %global shortcommit %{lua:print(string.sub(rpm.expand("%{commit}"), 1, 12))}
-%global snapdate 20261215
+%global snapdate 20261221
 
 Name: aurora-wifi-firmware
 Version: 0.3
-Release: 9.%{snapdate}git%{shortcommit}%{?dist}
+Release: 12.%{snapdate}git%{shortcommit}%{?dist}
 Summary: Keep the Wi-Fi and Bluetooth firmware on the stub firmware's restore image
 License: MIT
 URL: https://github.com/aurora-silicon/aurora-installer/tree/main/tools/wifi-firmware
@@ -59,6 +59,15 @@ install -Dm644 %{SOURCE1} %{buildroot}%{_presetdir}/80-aurora-wifi-firmware.pres
 %{_presetdir}/80-aurora-wifi-firmware.preset
 
 %changelog
+* Mon Dec 21 2026 Ryan Murray <ryan@aurorasilicon.org> - 0.3-12.20261221git8d200571a430
+- Leave update-aura's temporary ESP mount to its owner.
+
+* Sat Dec 19 2026 DjDeveloperr <43033058+DjDeveloperr@users.noreply.github.com> - 0.3-11.20261219git0f75fbea9d03
+- Wait for the network only for restore image reads and pending association checks.
+
+* Fri Dec 18 2026 Ryan Murray <ryan@aurorasilicon.org> - 0.3-10.20261218gitde421065cb69
+- Ignore AppleDouble and Finder metadata when converting firmware.
+
 * Tue Dec 15 2026 Ryan Murray <ryan@aurorasilicon.org> - 0.3-9.20261215gitd0b3b71d2f1f
 - Refresh aurora-wifi-firmware pin to aurora-silicon/aurora-installer d0b3b71d2f (faster AEA/IPSW firmware extraction).
 

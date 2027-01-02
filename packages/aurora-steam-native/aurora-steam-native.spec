@@ -1,11 +1,11 @@
 # Aurora's Steam: the aurora-steam-native launcher for Valve's native ARM64
 # Linux client, plus `steam` so that `dnf install steam` installs it. Valve's
 # client is downloaded per user on the first start; nothing from Valve ships.
-%global commit 5f0eff14ef8038a1807f3fc5814623f54cbe5006
+%global commit 4d4e948f9119ecaa68b72e6b72b6597bbda318fb
 %global lib %{_libexecdir}/aurora-steam-native
 Name: aurora-steam-native
 Version: 0
-Release: 10.git5f0eff1%{?dist}
+Release: 25.git4d4e948f%{?dist}
 Summary: Valve's native ARM64 Steam client in a 4 KiB page process tree
 License: MIT
 URL: https://github.com/aurora-silicon/aurora-steam-native
@@ -18,16 +18,25 @@ Source5: test-play.py
 Source6: test-installer.py
 Source7: prepare-proton
 Patch0: native-proton.patch
-BuildArch: noarch
+Patch1: disable-ten-core-topology.patch
+ExclusiveArch: aarch64
+BuildRequires: gcc make pkgconf-pkg-config binutils
+BuildRequires: pkgconfig(libavcodec) pkgconfig(libavutil) pkgconfig(libva) pkgconfig(gbm)
 BuildRequires: python3 desktop-file-utils
 Requires: aurora-userpages
 Requires: python3
 # Optional: Steam and Play prepare it only when it is installed (~620 MiB
 # download and ~2 GiB per user on first launch).
 Recommends: aurora-proton
+# Remote Play needs FFmpeg's native VA-API H.264 decoder.
+Recommends: aurora-avd-codecs
 Requires: python3-gobject gtk4 libadwaita
 # Steam's UI modules link against GTK 2 and OpenAL (vgui2_s.so -> libopenal.so.1).
+# steamrtarm64/steam and steamui.so also dlopen libappindicator.so.1 (GTK 2) for
+# the StatusNotifierItem system tray icon and menu; Valve's runtime bundles it,
+# so the host supplies it here.
 Requires: gtk2
+Requires: libappindicator
 Requires: openal-soft
 # Valve's runtime carries libibus and lsof for x86 only; the ARM64 client takes
 # them from the host (steamwebhelper links libibus-1.0.so.5, the client runs
@@ -39,7 +48,9 @@ Requires: util-linux-core
 # x86 Linux titles run through FEX; their GPU driver is the guest Mesa.
 Requires: fex-emu
 Recommends: fex-emu-thunks
-Recommends: mesa-aurora-fex-guest
+# DNF skips previously unmet recommendations on upgrade. Steam needs the
+# guest driver for native x86 games when the host uses Aurora Mesa.
+Requires: (mesa-aurora-fex-guest if mesa-aurora-dri-drivers)
 Recommends: mesa-vulkan-drivers
 # Aurora Play
 Recommends: mangohud
@@ -59,6 +70,10 @@ Requires: %{name} = %{version}-%{release}
 # aurora-gamemode brings gamemoded and Aurora's settings.
 # AURORA_STEAM_GAMEMODE=0 turns it off.
 Recommends: aurora-gamemode
+# Valve's udev rules give the logged-in user /dev/uinput, where Steam Input makes
+# its virtual gamepads, and the hidraw nodes of the controllers Steam drives itself.
+Requires: steam-devices
+Requires(post): steam-devices kmod systemd systemd-udev
 
 %description -n steam
 `steam` for Aurora on Apple Silicon. The first start installs Valve's native
@@ -77,12 +92,23 @@ sed 's|@LIBDIR@|%{lib}|g' %{SOURCE3} > aurora-play
 sed 's|@PROTON@|%{_datadir}/aurora-proton/current|g' %{SOURCE7} > prepare-proton
 
 %build
+%make_build -C remote-play
+%make_build -C shader-cache
 
 %install
+# Keep the backend's system library path ahead of Steam's bundled FFmpeg.
+# Permit only the standard-directory warning from check-rpaths.
+export QA_RPATHS=0x0001
+make -C remote-play install DESTDIR=%{buildroot} libexecdir=%{lib}/libexec
+make -C shader-cache install DESTDIR=%{buildroot} libexecdir=%{lib}/libexec
 install -Dm755 install-steam-arm64.py %{buildroot}%{lib}/install-steam-arm64.py
 install -Dm755 bin/steam-native4k %{buildroot}%{lib}/bin/steam-native4k
 install -Dm755 bin/aurora-play %{buildroot}%{lib}/bin/aurora-play
+install -Dm755 bin/aurora-fex-vk %{buildroot}%{lib}/bin/aurora-fex-vk
+install -Dm755 bin/aurora-core-pin %{buildroot}%{lib}/bin/aurora-core-pin
 install -Dm755 libexec/steam-native4k-launch-loop.sh %{buildroot}%{lib}/libexec/steam-native4k-launch-loop.sh
+install -Dm755 libexec/aurora-cpu-topology %{buildroot}%{lib}/libexec/aurora-cpu-topology
+install -Dm755 libexec/aurora-core-pinner %{buildroot}%{lib}/libexec/aurora-core-pinner
 # The installer copies these next to itself when it sets up a user.
 install -Dm644 share/applications/steam-native-arm64.desktop %{buildroot}%{lib}/share/applications/steam-native-arm64.desktop
 install -Dm644 share/applications/org.aurorasilicon.Play.desktop %{buildroot}%{lib}/share/applications/org.aurorasilicon.Play.desktop
@@ -90,6 +116,8 @@ install -Dm644 share/icons/hicolor/scalable/apps/org.aurorasilicon.Play.svg %{bu
 install -Dm755 steam %{buildroot}%{_bindir}/steam
 mkdir -p %{buildroot}%{_bindir}
 install -Dm755 aurora-play %{buildroot}%{_bindir}/aurora-play
+ln -s ../libexec/aurora-steam-native/bin/aurora-fex-vk %{buildroot}%{_bindir}/aurora-fex-vk
+ln -s ../libexec/aurora-steam-native/bin/aurora-core-pin %{buildroot}%{_bindir}/aurora-core-pin
 install -Dm644 %{SOURCE4} %{buildroot}%{lib}/proton-env
 install -Dm755 prepare-proton %{buildroot}%{lib}/prepare-proton
 install -Dm644 %{SOURCE2} %{buildroot}%{_datadir}/applications/steam.desktop
@@ -97,6 +125,12 @@ install -Dm644 share/applications/org.aurorasilicon.Play.desktop %{buildroot}%{_
 install -Dm644 share/icons/hicolor/scalable/apps/org.aurorasilicon.Play.svg %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/org.aurorasilicon.Play.svg
 
 %check
+make -C remote-play check
+make -C shader-cache check
+test -x %{buildroot}%{lib}/libexec/remote-play.so
+test -x %{buildroot}%{lib}/libexec/steam-shader-cache.so
+test -x %{buildroot}%{lib}/libexec/aurora-cpu-topology
+readelf -d %{buildroot}%{lib}/libexec/remote-play-va.so | grep '(RPATH)' | grep -F '[%{_libdir}/ffmpeg:%{_libdir}]'
 desktop-file-validate %{buildroot}%{_datadir}/applications/steam.desktop
 desktop-file-validate %{buildroot}%{_datadir}/applications/org.aurorasilicon.Play.desktop
 bash -n %{buildroot}%{_bindir}/steam
@@ -107,17 +141,33 @@ done
 bash -n %{buildroot}%{lib}/proton-env
 grep -q '^userpages=${AURORA_USERPAGES_LAUNCHER:-%{_bindir}/userpages}$' %{buildroot}%{_bindir}/steam
 grep -q '^lib=%{lib}$' %{buildroot}%{_bindir}/steam
-for t in tests/test-steam-native4k-launch-env.py tests/test-offline-installer.py tests/test-aurora-play-settings.py; do
+for t in tests/test-steam-native4k-launch-env.py tests/test-offline-installer.py tests/test-steam-helper-modes.py tests/test-aurora-play-settings.py tests/test-aurora-core-pinner.py tests/test-aurora-fex-vk.py tests/test-steam-default-proton.py tests/test-cpu-topology.py; do
   python3 -I "$t"
 done
+test -x %{buildroot}%{_bindir}/aurora-fex-vk
+test -x %{buildroot}%{_bindir}/aurora-core-pin
+%{buildroot}%{_bindir}/aurora-fex-vk --help >/dev/null
+%{buildroot}%{_bindir}/aurora-core-pin --help >/dev/null
 python3 %{SOURCE5} bin/aurora-play
 python3 %{SOURCE6} install-steam-arm64.py
 
+%post -n steam
+# Until its module loads, /dev/uinput is a static node, whose permissions udev
+# sets only when it starts. Load it under the new rules, so that controllers
+# work before the next boot.
+if [ -S /run/udev/control ] && ! systemd-detect-virt -q --chroot; then
+  udevadm control --reload >/dev/null 2>&1 || :
+  modprobe -q uinput || :
+  udevadm trigger --sysname-match=uinput >/dev/null 2>&1 || :
+fi
+
 %files
 %license LICENSES/MIT.txt
-%doc README.md
+%doc README.md docs/cpu-topology.md docs/fex-vulkan-thunks.md docs/heterogeneous-core-pinner.md
 %{lib}/
 %{_bindir}/aurora-play
+%{_bindir}/aurora-fex-vk
+%{_bindir}/aurora-core-pin
 %{_datadir}/applications/org.aurorasilicon.Play.desktop
 %{_datadir}/icons/hicolor/scalable/apps/org.aurorasilicon.Play.svg
 
@@ -126,6 +176,68 @@ python3 %{SOURCE6} install-steam-arm64.py
 %{_datadir}/applications/steam.desktop
 
 %changelog
+* Wed Dec 30 2026 Ryan Murray <ryan@aurorasilicon.org> - 0-25.git4d4e948f
+- Install the FEX guest driver on Steam upgrades with Aurora Mesa.
+
+* Tue Dec 29 2026 Ryan Murray <ryan@aurorasilicon.org> - 0-24.git4d4e948f
+- Disable the ten-core Cyberpunk 2077 topology rule (#98) until patched GameMode ships on Fedora.
+
+* Tue Dec 29 2026 Ryan Murray <ryan@aurorasilicon.org> - 0-23.git4d4e948f
+- Bump aurora-steam-native to 4d4e948f9119 (#102: keep Proton on X11 by default until Wayland pacing matches).
+
+* Mon Dec 28 2026 DjDeveloperr <hey@djdev.me> - 0-22.git4cdbcf76
+- Bump aurora-steam-native to 4cdbcf763c35 (#97 GE-Proton11-9 Wine lock patches, #98 10-core Cyberpunk topology).
+
+* Mon Dec 28 2026 DjDeveloperr <hey@djdev.me> - 0-21.git4cdbcf76
+- Bump aurora-steam-native to 4cdbcf763c35: ship libexec/aurora-cpu-topology
+  for Cyberpunk 2077 single-cluster performance-core topology on >8-core Macs
+  (#83, #92), fix the core-pinner SIGTERM test on homogeneous runners (#80),
+  default PROTON_ENABLE_WAYLAND=1 in steam-native4k launch loop (#85), sync
+  GE-Proton11-9 ntdll patches (#63) and wine-arm64-fast-emulation-return.patch
+  (#84), plus #87 full-disk start, #89 ~/.steam link check, #91 alert-spin
+  setup wait, and #93/#96 root %%check fixes.
+
+* Sun Dec 27 2026 DjDeveloperr <hey@djdev.me> - 0-19.git7bec4f5
+- Require libappindicator: steamrtarm64/steam and steamui.so dlopen
+  libappindicator.so.1 (GTK 2) to register Steam's StatusNotifierItem tray icon
+  and menu when the main window is closed.
+
+* Tue Dec 22 2026 DjDeveloperr <hey@djdev.me> - 0-18.git7bec4f5
+- Use Aurora Proton for Windows games unless another tool is chosen in Steam.
+- Link the x86 Steam SDK directories before each start, for native x86 games.
+- Start host programs such as xdg-open without the client's libraries.
+- Give Steam the caller's umask and cut its console log to 8 MiB at each start.
+
+* Mon Dec 21 2026 DjDeveloperr <hey@djdev.me> - 0-17.git048670c
+- steam: require steam-devices, so that Steam Input's virtual gamepads and the
+  controllers Steam drives itself (DualSense, Switch Pro, 8BitDo, Steam
+  Controller) work for the logged-in user, without a reboot after installing.
+
+* Sun Dec 20 2026 DjDeveloperr <hey@djdev.me> - 0-16.git048670c
+- Restore executable shader helpers on existing Steam installations.
+
+* Sun Dec 20 2026 DjDeveloperr <hey@djdev.me> - 0-15.git3c5f21f
+- Enable Steam Vulkan shader pre-caching for Borealis and preserve runtime symlinks.
+
+* Sat Dec 19 2026 DjDeveloperr <hey@djdev.me> - 0-14.gitb7ab8f1
+- Ship the native Remote Play H.264 adapter for Apple AVD.
+
+* Sat Dec 19 2026 DjDeveloperr <hey@djdev.me> - 0-13.git44e9365
+- Align the shared source with aurora-proton's GE-Proton11-9 ntdll patches.
+
+* Sat Dec 19 2026 DjDeveloperr <hey@djdev.me> - 0-12.git88e471c
+- Refresh aurora-steam-native pin to aurora-silicon/aurora-steam-native 88e471cfc8
+  (PRs #58-#60: Debian ICD support in aurora-fex-vk, win32u Vulkan VR NULL
+  guard patch for aurora-proton, and ~/.steam/bin32/bin64 + arm64 overlay layer
+  registration in steam-native4k).
+
+* Sat Dec 19 2026 DjDeveloperr <hey@djdev.me> - 0-11.gite5b26ca
+- Refresh aurora-steam-native pin to aurora-silicon/aurora-steam-native e5b26cafd8
+  (PRs #53-#57: aurora-fex-vk, aurora-core-pin/aurora-core-pinner, Apple Silicon
+  UMA/SLR4/Proton launch defaults, and updated Borealis vkd3d-desc-gather patch).
+- Install aurora-fex-vk, aurora-core-pin, and aurora-core-pinner, expose
+  aurora-fex-vk and aurora-core-pin on PATH, and run their upstream test suites in %%check.
+
 * Tue Dec 15 2026 Ryan Murray <ryan@aurorasilicon.org> - 0-10.git5f0eff1
 - Refresh aurora-steam-native pin to aurora-silicon/aurora-steam-native 5f0eff14ef (stable linuxarm64 default and sdk64 check).
 

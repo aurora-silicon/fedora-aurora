@@ -1,8 +1,8 @@
-%global commit 95c98aad346f0e4bd5719c03530b5db0550f55a4
+%global commit b881c78738bfc86b70929f3ac7a5fef04665609d
 %global selinuxtype targeted
 Name: aurora-firstboot
 Version: 0.1.13
-Release: 18%{?dist}
+Release: 26%{?dist}
 Summary: Aurora per-install root encryption and Linux account setup
 License: MIT
 URL: https://github.com/aurora-silicon/aurora-platform
@@ -74,6 +74,24 @@ Boot variable seed, moves the Stage 2 key the installer left on the EFI
 partition into the encrypted root, and reports the state of the boot chain.
 Use aurora-dma-audit to check DMA isolation on the running system.
 
+%package -n aurora-attestation-client
+Summary: On-demand Aurora SEP and TPM attestation quote collector
+Requires: python3 >= 3.11
+Suggests: tpm2-tools
+
+%description -n aurora-attestation-client
+Opt-in attestation collector tools (aurora-attest-collect and aurora-quote).
+Does not enable a TPM, enroll keys, install boot hooks, or change boot policy.
+
+%package -n aurora-attestation-verifier
+Summary: Aurora reference attestation verifier, CoRIM, and Keylime policy tools
+Requires: python3 >= 3.11 python3-cbor2 python3-cryptography openssl
+
+%description -n aurora-attestation-verifier
+Opt-in reference verification library and loopback WSGI services for Aurora
+measured-boot quotes, SEP CSR logs, CoRIM reference values, and Keylime
+measured-boot policy evaluation. Does not start any service by default.
+
 %prep
 %autosetup -p1 -n aurora-platform-%{commit}
 
@@ -82,6 +100,18 @@ make selinux/aurora_firstboot.pp selinux/aurora_secboot.pp
 
 %install
 make install-common install-dracut install-selinux DESTDIR=%{buildroot} PREFIX=%{_prefix}
+# From aurora-platform#163; drop this once the pinned commit contains it.
+install -Dm644 /dev/stdin %{buildroot}%{_unitdir}/plasmalogin.service.d/aurora-notch.conf <<'EOF'
+[Service]
+# KWin does not know about the camera notch: title bars and fullscreen windows
+# would end up behind it and the rounded corners. Give Plasma the picture that
+# starts below the notch (the kernel keeps the rows beside it black). Macs
+# without a notch have no such file. To keep the full panel, run
+# 'aurora-control notch on': its saved choice is applied before the login
+# screen, and the panel is then not switched here and back again. Every write
+# is a display commit, so a notch that is hidden already is left alone.
+ExecStartPre=-+/bin/sh -c 'if [ "$(cat /var/lib/aurora/control/notch 2>/dev/null)" = shown ]; then exit 0; fi; for f in /sys/class/drm/card*-eDP-*/notch; do if [ "$(cat "$f" 2>/dev/null)" = shown ]; then echo hidden > "$f"; fi; done'
+EOF
 install -Dm644 /dev/stdin %{buildroot}/usr/lib/systemd/system-preset/90-aurora-firstboot.preset <<'EOF'
 enable aurora-firstboot.service
 enable aurora-initrd-keymap.path
@@ -96,6 +126,7 @@ make install-secboot install-selinux-secboot DESTDIR=%{buildroot} PREFIX=%{_pref
 install -Dm644 /dev/stdin %{buildroot}/usr/lib/systemd/system-preset/90-aurora-secboot.preset <<'EOF'
 enable aurora-secboot-adopt.service
 EOF
+make install-attestation-client install-attestation-stage1 DESTDIR=%{buildroot} PREFIX=%{_prefix}
 
 %post -n aurora-power-budget
 %systemd_post aurora-power-budget.service aurora-power-modes.service
@@ -163,6 +194,7 @@ fi
 /usr/lib/aurora/
 /usr/lib/dracut/modules.d/97aurora-root/
 %{_unitdir}/aurora-firstboot.service
+%{_unitdir}/aurora-gpu-ready.service
 %{_unitdir}/aurora-disk-rekey.service
 %{_unitdir}/aurora-recovery-key.service
 %{_unitdir}/aurora-recovery-key-done.path
@@ -174,6 +206,11 @@ fi
 %{_unitdir}/aurora-initrd-keymap.path
 %{_unitdir}/aurora-initrd-keymap.service
 %{_unitdir}/display-manager.service.d/aurora-firstboot.conf
+%dir %{_unitdir}/greetd.service.d
+%{_unitdir}/greetd.service.d/aurora-gpu-ready.conf
+%dir %{_unitdir}/plasmalogin.service.d
+%{_unitdir}/plasmalogin.service.d/aurora-gpu-ready.conf
+%{_unitdir}/plasmalogin.service.d/aurora-notch.conf
 %{_unitdir}/getty@.service.d/aurora-firstboot.conf
 %{_unitdir}/kmsconvt@.service.d/aurora-firstboot.conf
 %{_unitdir}/kmscon.service.d/aurora-firstboot.conf
@@ -183,6 +220,7 @@ fi
 %{_unitdir}/plymouth-quit.service.d/aurora-firstboot.conf
 %{_unitdir}/systemd-growfs-root.service.d/aurora-growfs.conf
 %{_unitdir}/systemd-growfs@.service.d/aurora-growfs.conf
+%{_udevrulesdir}/85-aurora-hide-apple-partitions.rules
 /usr/lib/systemd/system-preset/90-aurora-firstboot.preset
 %{_datadir}/selinux/packages/%{selinuxtype}/aurora_firstboot.pp
 
@@ -218,7 +256,51 @@ fi
 %{_datadir}/doc/aurora-secboot/
 %{_datadir}/selinux/packages/%{selinuxtype}/aurora_secboot.pp
 
+%files -n aurora-attestation-client
+%license LICENSE
+%{_bindir}/aurora-quote
+%{_bindir}/aurora-attest-collect
+
+%files -n aurora-attestation-verifier
+%license LICENSE
+%{_prefix}/lib/aurora-attestation/
+%{_datadir}/doc/aurora-attestation/
+
 %changelog
+* Fri Dec 25 2026 Ryan Murray <ryan@aurorasilicon.org> - 0.1.13-26
+- Apple's own partitions on the built-in disk no longer show up as drives in
+  the file manager and the dock (aurora-platform#198).
+
+* Fri Dec 25 2026 Ryan Murray <ryan@aurorasilicon.org> - 0.1.13-25
+- Add opt-in aurora-attestation-client and aurora-attestation-verifier
+  subpackages from the pinned aurora-platform source. No change to default
+  images, presets, or boot hooks.
+* Tue Dec 22 2026 Ryan Murray <ryan@aurorasilicon.org> - 0.1.13-24
+- Do not hide the notch at login when 'aurora-control notch on' is saved, and
+  leave a notch that is hidden already alone.
+
+* Tue Dec 22 2026 Ryan Murray <ryan@aurorasilicon.org> - 0.1.13-23
+- Start Plasma below the camera notch, so title bars and fullscreen windows are
+  not hidden behind it (aurora-platform#163).
+
+* Mon Dec 21 2026 Ryan Murray <ryan@aurorasilicon.org> - 0.1.13-22
+- Refresh aurora-firstboot to aurora-platform 3ef4cd0df170. Include mktemp and
+  rmdir in the initrd, so a disk encryption interrupted by a power cut can
+  resume (#132). Warn when the console keyboard does not match a known variant,
+  such as Czech QWERTY (#126).
+
+* Sun Dec 20 2026 Ryan Murray <ryan@aurorasilicon.org> - 0.1.13-21
+- Refresh aurora-firstboot to aurora-platform 661f308941e2. Rebuild the initrd for the
+  install IDs after the greeter starts instead of before it (#129).
+
+* Sun Dec 20 2026 Dj <dj@aurorasilicon.org> - 0.1.13-20
+- Refresh aurora-firstboot to aurora-platform 8f0cabe3247b. Use btrfstune -M to set the Root UUID on first boot without rewriting every Btrfs tree block (#128).
+- Keep GRUB on the intended Boot partition during UUID changes (#123) and protect Stage 2 updates after enforcing enrolment (#124).
+
+* Sat Dec 19 2026 DjDeveloperr <hey@djdev.me> - 0.1.13-19
+- Refresh aurora-firstboot pin to aurora-platform 5d899997d352 (aurora-platform#121: prioritize Apple GPU probe and wait for render node before display manager via aurora-gpu-ready.service, plus per-install filesystem IDs #112 and power-modes EAS/battery-scoped balanced/opt-in secondary cluster offlining #111/#117).
+- Package aurora-gpu-ready.service, greetd.service.d/aurora-gpu-ready.conf, and plasmalogin.service.d/aurora-gpu-ready.conf (with directory ownership).
+
 * Wed Dec 16 2026 DjDeveloperr <hey@djdev.me> - 0.1.13-18
 - Refresh aurora-firstboot pin to aurora-platform 95c98aad346f (initrd-root refuses to boot when the boot disk holds two partitions with this image's ESP serial, Boot UUID or Root UUID, and names them).
 

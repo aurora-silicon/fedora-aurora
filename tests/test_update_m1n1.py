@@ -490,7 +490,7 @@ class Recipes(unittest.TestCase):
         for line, value, ok in (('CONFIG_ARM64_CTXR_EXECMEM=y', 1, True), ('', 0, True),
                                 ('CONFIG_ARM64_CTXR_EXECMEM=y', 0, False), ('', 1, False)):
             with self.subTest(line=line, value=value), tempfile.TemporaryDirectory() as temporary:
-                (Path(temporary) / '.config').write_text(line + '\n')
+                (Path(temporary) / 'config').write_text(line + '\n')
                 result = subprocess.run(['sh', '-ec', check.replace('%{ctxr_execmem}', str(value))],
                                         cwd=temporary, capture_output=True, text=True)
                 self.assertEqual(result.returncode == 0, ok, result.stderr)
@@ -541,8 +541,12 @@ class Recipes(unittest.TestCase):
                 if booted:
                     (root / 'run/systemd/system').mkdir(parents=True)
                 log = root / 'calls'
-                for tool in (root / 'bin/systemctl', root / 'libexec/aurora/kernel-install-repair'):
-                    tool.write_text(f'#!/bin/sh\necho "$(basename "$0") $*" >> {log}\n')
+                # A finished repair clears its marker. In an image build it is due again on the
+                # Mac's first boot, where the machine ID is a different one.
+                for tool, body in ((root / 'bin/systemctl', ''),
+                                   (root / 'libexec/aurora/kernel-install-repair',
+                                    f'rm {root / "state/repair-pending"}\n')):
+                    tool.write_text(f'#!/bin/sh\necho "$(basename "$0") $*" >> {log}\n{body}')
                     tool.chmod(0o755)
                 script = posttrans.replace('/run/systemd/system', str(root / 'run/systemd/system'))
                 script = script.replace('/run/update-aura', str(root / 'run-update-aura'))
@@ -830,7 +834,6 @@ class Recipes(unittest.TestCase):
                 script.replace('/run/systemd/system', str(root / 'no-systemd'))
                 .replace('/etc/sysconfig/.update-m1n1.aurora-migrate', str(root / 'etc/sysconfig/.update-m1n1.aurora-migrate'))
                 .replace('/etc/sysconfig/update-m1n1', str(legacy))
-                .replace('/etc/sysconfig/update-aura.legacy', str(legacy.parent / 'update-aura.legacy'))
                 .replace('%{_libexecdir}', str(root / 'libexec'))
                 .replace('%{_sysconfdir}', str(root / 'etc'))
                 .replace('/var/lib/update-aura', str(root / 'state'))
@@ -887,12 +890,10 @@ class Recipes(unittest.TestCase):
                         legacy.unlink()
                 r = subprocess.run(['sh', '-c', render(posttrans, root, legacy)], env=env, capture_output=True, text=True)
                 self.assertEqual(r.returncode, 0, r.stderr)
-                self.assertFalse(legacy.exists())
                 if expect_active is None:
-                    self.assertFalse((legacy.parent / 'update-aura.legacy').exists())
+                    self.assertFalse(legacy.exists())
                 else:
-                    self.assertEqual((legacy.parent / 'update-aura.legacy').read_text(), expect_active)
-                    self.assertEqual(Path(str(legacy) + '.aurora-backup').read_text(), expect_active)
+                    self.assertEqual(legacy.read_text(), expect_active)
                 if expect_rpmsave is None:
                     self.assertFalse(rpmsave.exists())
                 else:
@@ -934,7 +935,7 @@ class Recipes(unittest.TestCase):
                 legacy.rename(rpmsave)
                 # Place conflict at active destination before %posttrans.
                 if conflict_kind == 'file':
-                    legacy.write_text('CONFLICT_FILE\n')
+                    legacy.write_text('M1N1_UPDATE_DISABLED=1\n')
                 elif conflict_kind == 'dir':
                     legacy.mkdir()
                 else:
@@ -947,6 +948,8 @@ class Recipes(unittest.TestCase):
                 self.assertEqual((mdir / 'prior-rpmsave').read_text(), 'OLD_BACKUP=1\n')
                 self.assertTrue((mdir / 'enabled-units').is_file())
                 self.assertEqual(rpmsave.read_text(), 'MODIFIED_ACTIVE=1\n')
+                if conflict_kind == 'file':
+                    self.assertEqual(legacy.read_text(), 'M1N1_UPDATE_DISABLED=1\n')
                 # Operator clears conflict and reinstalls -> %pre preserves state, %posttrans recovers all!
                 if conflict_kind == 'dir':
                     legacy.rmdir()

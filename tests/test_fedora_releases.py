@@ -9,6 +9,7 @@ import os
 import re
 import tarfile
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -58,7 +59,7 @@ def plan_fixture(resolver, fedora=44):
                  for f in (44, 45) for i, n in enumerate(names, start=f)}
     with patch.object(resolver, 'packages', return_value=names), \
          patch.object(resolver, 'eligible_packages', return_value=set(names)), \
-         patch.object(resolver, 'changed_snapshot_recipes', return_value=set()), \
+         patch.object(resolver, 'changed_snapshot_recipes', return_value=set(names)), \
          patch.object(resolver.lib, 'git', return_value='1' * 40):
         args = {} if fedora == 44 else {'fedora': fedora}
         plan = resolver.resolve(ROOT, 'aurora-silicon/fedora-aurora', [{'id': 123, 'head_sha': '2' * 40}],
@@ -121,6 +122,8 @@ def pages_fixture(site):
             target = destination / f'{release}/{channel}/aarch64'
             target.mkdir(parents=True)
             (target / 'repomd.fixture').write_text(tag)
+            (target / 'repodata').mkdir()
+            (target / 'repodata/repomd.xml').write_text('<repomd/>')
             return 'verified'
 
         output = io.StringIO()
@@ -160,13 +163,27 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(updatelib.next_snapshot_tag(tags, fedoralib.prefix(44), '20261102'), 'testing-20261102.8')
         self.assertEqual(updatelib.next_snapshot_tag(tags, fedoralib.prefix(45), '20261102'), 'testing-f45-20261102.100')
 
+    def test_fedora_44_keeps_the_kernel_series_it_was_frozen_with(self):
+        old, new = (fedoralib.sources(ROOT, release)['kernel-aurora'] for release in (44, 45))
+        self.assertEqual(old['version'], '7.3.0')
+        self.assertNotIn('payload_release', old)
+        self.assertIn('payload_release', new)
+        for release, pin in ((44, old), (45, new)):
+            spec = fedoralib.recipe_files(ROOT, 'kernel-aurora', release)['kernel-aurora.spec'].read_text()
+            self.assertIn(f"%global commit {pin['commit']}\n", spec)
+            self.assertIn(f"\nVersion: {pin['version']}\n", spec)
+        # The newer recipe must not pick up anything from the older one.
+        self.assertFalse([path for path in fedoralib.recipe_files(ROOT, 'kernel-aurora', 45).values()
+                          if path.parent.name == 'f44'])
+
     def test_fedora45_uses_existing_graphics_and_mutter_sources_without_changing_44(self):
         old, new = fedoralib.sources(ROOT, 44), fedoralib.sources(ROOT, 45)
-        self.assertEqual(old, json.loads((ROOT / 'sources.json').read_text()))
+        root = json.loads((ROOT / 'sources.json').read_text())
+        self.assertEqual({name for name in root if old[name] != root[name]}, {'kernel-aurora'})
         # Fedora 45 Mesa tracks the same aurora-wip pin as Fedora 44.
         self.assertEqual(new['mesa-aurora'], old['mesa-aurora'])
         self.assertEqual(new['mesa-aurora'], new['mesa-aurora-fex-guest'])
-        self.assertEqual(new['mutter']['version'], '51.1')
+        self.assertEqual(new['mutter']['version'], '51.2')
         for name in fedoralib.package_names(ROOT):
             spec = fedoralib.recipe_files(ROOT, name, 45)[name + '.spec']
             record = new.get(name)
@@ -237,11 +254,39 @@ class ReleaseTests(unittest.TestCase):
                         self.assertNotRegex(text, floor)
                         old = ('0', version, previous.replace('.fc45', '.fc44'))
                         self.assertGreaterEqual(evr.vercmp_evr(candidate, old), 0)
+                        if name == 'kwin':
+                            self.assertGreater(evr.vercmp_evr(candidate, ('0', '6.8.4', '3.fc44')), 0)
+                        elif name == 'kinfocenter':
+                            self.assertGreater(evr.vercmp_evr(candidate, ('0', '6.8.4', '1.fc44')), 0)
                         continue
                     self.assertRegex(text, floor)
                     self.assertGreater(evr.vercmp_evr(candidate, ('0', version, previous)), 0)
                     if name == 'gstreamer1-plugins-good':
-                        self.assertGreater(evr.vercmp_evr(candidate, ('0', '1.28.9', '2.fc45')), 0)
+                        self.assertGreater(evr.vercmp_evr(candidate, ('0', '1.28.10', '2.fc45')), 0)
+                    elif name == 'kwin':
+                        self.assertGreater(evr.vercmp_evr(candidate, ('0', '6.8.4', '3.fc45')), 0)
+                    elif name == 'kinfocenter':
+                        self.assertGreater(evr.vercmp_evr(candidate, ('0', '6.8.4', '2.fc45')), 0)
+
+    def test_multimedia_recipes_outrank_fedora_updates(self):
+        evr = module('check-published-evr')
+        floors = (
+            ('ffmpeg', 44, ('0', '8.1.4', '1.fc44')),
+            ('pipewire', 44, ('0', '1.6.12', '1.fc44')),
+            ('pipewire', 45, ('0', '1.6.12', '1.fc45')),
+            ('gstreamer1-plugins-base', 44, ('0', '1.28.10', '1.fc44')),
+            ('gstreamer1-plugins-base', 45, ('0', '1.28.10', '1.fc45')),
+            ('gstreamer1-plugins-good', 44, ('0', '1.28.10', '1.fc44')),
+            ('gstreamer1-plugins-good', 45, ('0', '1.28.10', '2.fc45')),
+            ('gstreamer1-plugins-bad-free', 44, ('0', '1.28.10', '1.fc44')),
+            ('gstreamer1-plugins-bad-free', 45, ('0', '1.28.10', '1.fc45')),
+            ('ffmpeg', 45, ('0', '9.0.3', '1.fc45')),
+        )
+        for name, fedora, upstream in floors:
+            with self.subTest(name=name, fedora=fedora):
+                spec = fedoralib.recipe_files(ROOT, name, fedora)[f'{name}.spec']
+                candidate = evr.spec_evr(spec, fedora)
+                self.assertGreater(evr.vercmp_evr(candidate, upstream), 0)
 
     def test_kernel_requires_the_avd_firmware_that_fits_the_t8122_sram_window(self):
         # linux#2586 maps the T8122 (M3) CM3 SRAM at +0x90000, which only the
@@ -268,7 +313,7 @@ class ReleaseTests(unittest.TestCase):
         site = module('channel-site')
         state = updatelib.empty_channels('aurora-silicon/fedora-aurora')
         for key, tag in [('testing', 'testing-old.1'), ('stable', 'testing-old.1'), ('45/testing', 'testing-f45-old.1'),
-                         ('edge', 'edge-20261121.1'), ('45/edge', 'edge-f45-20261121.1')]:
+                         ('45/stable', 'testing-f45-old.1'), ('edge', 'edge-20261121.1'), ('45/edge', 'edge-f45-20261121.1')]:
             state = updatelib.record_channel(state, key, {'tag': tag})
         for fedora in (44, 45):
             with self.subTest(fedora=fedora), tempfile.TemporaryDirectory() as temporary:
@@ -282,6 +327,8 @@ class ReleaseTests(unittest.TestCase):
                     target = destination / f'{release}/{channel}/aarch64'
                     target.mkdir(parents=True)
                     (target / 'repomd.fixture').write_text(tag)
+                    (target / 'repodata').mkdir()
+                    (target / 'repodata/repomd.xml').write_text('<repomd/>')
                     return 'verified'
 
                 with patch.object(site.lib, 'load_channels', return_value=state), \
@@ -294,11 +341,110 @@ class ReleaseTests(unittest.TestCase):
                 for key, (release, channel) in site.SLOTS.items():
                     tag = args.tag if key == site.channel_key('testing', fedora) else state['channels'][key]['tag']
                     self.assertEqual((root / f'site/{release}/{channel}/aarch64/repomd.fixture').read_text(), tag)
-                self.assertFalse((root / 'site/45/stable').exists())
                 result = json.loads((root / 'state').read_text())
-                self.assertEqual(result['channels']['stable'], state['channels']['stable'])
-        with self.assertRaises(ValueError):
-            site.channel_key('stable', 45)
+                for key in ('stable', '45/stable'):
+                    self.assertEqual(result['channels'][key], state['channels'][key])
+
+    def test_stable_promotes_what_the_same_release_served_on_testing(self):
+        site = module('channel-site')
+        state = updatelib.empty_channels('aurora-silicon/fedora-aurora')
+        for key, tag in (('testing', 'testing-new.1'), ('45/testing', 'testing-f45-old.1'),
+                         ('45/testing', 'testing-f45-new.1')):
+            state = updatelib.record_channel(state, key, {'tag': tag, 'deployed_at': '2026-12-01T00:00:00Z'})
+
+        def fetch(repository, tag, channel, destination, work, home, fingerprint, release=44):
+            target = destination / f'{release}/{channel}/aarch64'
+            (target / 'repodata').mkdir(parents=True)
+            (target / 'repodata/repomd.xml').write_text('<repomd/>')
+            (target / 'tag').write_text(tag)
+            return 'verified'
+
+        def promote(root, tag):
+            args = SimpleNamespace(repository=state['repository'], fedora_release=45, channel='stable', tag=tag,
+                                   min_soak_hours=0, site=str(root / 'site'), work=str(root / 'work'),
+                                   state_out=str(root / 'state'), site_url='https://example.invalid',
+                                   allow_downgrade=False)
+            with patch.object(site.lib, 'load_channels', return_value=state), \
+                 patch.object(site, 'keyring', return_value=(root, 'fingerprint')), \
+                 patch.object(site, 'fetch_snapshot', side_effect=fetch), \
+                 patch.object(site, 'live_repository', return_value=None), \
+                 patch.object(site.lib, 'gh_api', return_value={'target_commitish': 'main', 'created_at': 'fixture'}), \
+                 contextlib.redirect_stdout(io.StringIO()):
+                site.assemble(args)
+            return json.loads((root / 'state').read_text())['channels']
+
+        for asked, promoted in (('', 'testing-f45-new.1'), ('testing-f45-old.1', 'testing-f45-old.1')):
+            with self.subTest(asked=asked), tempfile.TemporaryDirectory() as temporary:
+                channels = promote(Path(temporary), asked)
+                self.assertEqual(channels['45/stable']['tag'], promoted)
+                self.assertEqual((Path(temporary) / 'site/45/stable/aarch64/tag').read_text(), promoted)
+                self.assertNotIn('stable', channels)
+                self.assertFalse((Path(temporary) / 'site/44/stable').exists())
+        # Fedora 44's Testing snapshot was never on Fedora 45 Testing.
+        for tag in ('testing-new.1', 'testing-f45-unserved.1'):
+            with self.subTest(tag=tag), tempfile.TemporaryDirectory() as temporary, \
+                    self.assertRaisesRegex(SystemExit, 'never been served on 45/testing'):
+                promote(Path(temporary), tag)
+
+    def test_workflows_install_and_promote_fedora_45(self):
+        # publish-payload.yml takes any successful images.yml run on main and can't tell its Fedora
+        # release, so a Fedora 44 image run reached the installer catalogs (19 December 2026).
+        workflows = ROOT / '.github/workflows'
+        images = (workflows / 'images.yml').read_text()
+        choice = images.split('      fedora-release:\n', 1)[1].split('permissions:', 1)[0]
+        self.assertIn("options: ['45']\n", choice)
+        self.assertIn("default: '45'\n", choice)
+        guard, = [line.strip() for line in images.splitlines() if line.strip().startswith('[[ $FEDORA_RELEASE ==')]
+        for release, accepted in (('45', True), ('44', False), ('', False)):
+            result = subprocess.run(['bash', '-ec', guard], env=dict(os.environ, FEDORA_RELEASE=release),
+                                    capture_output=True, text=True)
+            self.assertEqual(result.returncode == 0, accepted, release)
+        for name in ('deploy-snapshot.yml', 'publish-edge.yml', 'images.yml', 'auto-chain-rollout.yml'):
+            text = (workflows / name).read_text()
+            self.assertNotIn("default: '44'", text, name)
+            self.assertNotIn("|| '44'", text, name)
+        promote = (workflows / 'promote.yml').read_text()
+        self.assertIn("      channel: stable\n      fedora-release: '45'\n", promote)
+
+    def test_a_withdrawn_previous_snapshot_does_not_block_its_replacement(self):
+        site = module('channel-site')
+        state = updatelib.record_channel(updatelib.empty_channels('aurora-silicon/fedora-aurora'), 'testing',
+                                         {'tag': 'testing-old.1'})
+
+        def assemble(root, error):
+            args = SimpleNamespace(repository=state['repository'], fedora_release=44, channel='testing',
+                                   tag='testing-new.1', min_soak_hours=0, site=str(root / 'site'),
+                                   work=str(root / 'work'), state_out=str(root / 'state'),
+                                   site_url='https://example.invalid', allow_downgrade=False)
+
+            def fetch(repository, tag, channel, destination, work, home, fingerprint, release=44):
+                if tag == 'testing-old.1':
+                    raise error
+                target = destination / f'{release}/{channel}/aarch64'
+                (target / 'repodata').mkdir(parents=True)
+                (target / 'repodata/repomd.xml').write_text('<repomd/>')
+                return 'verified'
+
+            output = io.StringIO()
+            with patch.object(site.lib, 'load_channels', return_value=state), \
+                 patch.object(site, 'keyring', return_value=(root, 'fingerprint')), \
+                 patch.object(site, 'fetch_snapshot', side_effect=fetch), \
+                 patch.object(site, 'live_repository', return_value=None), \
+                 patch.object(site.lib, 'gh_api', return_value={'target_commitish': 'main', 'created_at': 'fixture'}), \
+                 contextlib.redirect_stdout(output):
+                site.assemble(args)
+            return output.getvalue()
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            printed = assemble(root, RuntimeError('gh release download testing-old.1 failed: release not found'))
+            self.assertIn('::warning::testing-old.1 could not be downloaded', printed)
+            self.assertTrue((root / 'site/44/testing/aarch64/repodata/repomd.xml').is_file())
+            self.assertEqual(json.loads((root / 'state').read_text())['channels']['testing']['tag'], 'testing-new.1')
+        for error in (ValueError('metadata is not signed'), subprocess.CalledProcessError(2, ['gpg'])):
+            with self.subTest(error=error), tempfile.TemporaryDirectory() as temporary, \
+                    self.assertRaises(type(error)):
+                assemble(Path(temporary), error)
 
     def test_f45_history_does_not_evict_the_f44_promotion_history(self):
         state = updatelib.empty_channels('aurora-silicon/fedora-aurora')

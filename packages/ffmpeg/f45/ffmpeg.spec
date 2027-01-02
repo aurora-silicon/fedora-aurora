@@ -99,8 +99,8 @@
 Name:           ffmpeg
 %global pkg_name %{name}%{?pkg_suffix}
 
-Version:        9.0.2
-Release:        4%{?dist}.aurora5
+Version:        9.0.3
+Release:        1%{?dist}.aurora6
 Summary:        A complete solution to record, convert and stream audio and video
 License:        GPL-3.0-or-later
 URL:            https://ffmpeg.org/
@@ -113,8 +113,11 @@ Source20:       enable_decoders
 Source21:       enable_encoders
 Source22:       ffmpeg-first-packet-headers.patch
 Source23:       ffmpeg-v4l2-early-eof.patch
-Source24:       ffmpeg-upstream-empty-flush.patch
-Source25:       ffmpeg-v4l2-output-color.patch
+Source24:       ffmpeg-v4l2-output-color.patch
+Source25:       ffmpeg-v4l2-mjpeg-decoder.patch
+Source26:       ffmpeg-v4l2-mjpeg-encoder.patch
+Source27:       ffmpeg-v4l2-mjpeg-size-change.patch
+Source28:       ffmpeg-v4l2-hevc-p010.patch
 
 # Fixes for reduced codec selection on free build
 Patch1:         ffmpeg-codec-choice.patch
@@ -131,8 +134,6 @@ Patch5:         https://code.ffmpeg.org/FFmpeg/FFmpeg/commit/883e8a6336b2651f7be
 # fix H.264/HEVC streamcopy timestamps without native decoders
 # https://bugzilla.redhat.com/show_bug.cgi?id=2483137
 Patch6:         https://code.ffmpeg.org/FFmpeg/FFmpeg/pulls/24968.patch#/ffmpeg-fix-streamcopy-pts.patch
-# fix build with openapv >= 1.1
-Patch7:         https://code.ffmpeg.org/FFmpeg/FFmpeg/commit/a7502e5ff39ef53d475b9ee7dd6d4aeb48f047e6.patch#/ffmpeg-openapv1.1.patch
 
 # Aurora: V4L2 mem2mem ProRes decoder and encoder (prores_v4l2m2m) for the
 # ProRes engine of Apple silicon Macs, with the stride and raw format fixes it
@@ -141,6 +142,12 @@ Patch900:       0001-avcodec-v4l2_buffers-use-the-driver-s-strides-for-si.patch
 Patch901:       0002-avcodec-v4l2_context-pick-the-raw-V4L2-format-the-dr.patch
 Patch902:       0003-avcodec-v4l2_m2m-add-ProRes-decoder-and-encoder.patch
 Patch903:       0004-avcodec-v4l2_m2m-pass-ProRes-encoder-colour-tags.patch
+
+# FFmpeg 9.0 uses build-time Vulkan shaders. Backport upstream's mirror and
+# transpose fixes, including landscape passthrough for legacy directions 4–7.
+Patch910:       ffmpeg-vulkan-flip.patch
+Patch911:       ffmpeg-vulkan-transpose.patch
+Patch912:       ffmpeg-vulkan-legacy-directions.patch
 
 # Add first_dts getter to libavformat for Chromium
 # See: https://bugzilla.redhat.com/show_bug.cgi?id=2240127
@@ -715,6 +722,9 @@ This build includes native H.264 and HEVC decoding and Aurora's V4L2 codecs.
 %{__patch} -p1 --fuzz=0 --no-backup-if-mismatch < %{SOURCE23}
 %{__patch} -p1 --fuzz=0 --no-backup-if-mismatch < %{SOURCE24}
 %{__patch} -p1 --fuzz=0 --no-backup-if-mismatch < %{SOURCE25}
+%{__patch} -p1 --fuzz=0 --no-backup-if-mismatch < %{SOURCE26}
+%{__patch} -p1 --fuzz=0 --no-backup-if-mismatch < %{SOURCE27}
+%{__patch} -p1 --fuzz=0 --no-backup-if-mismatch < %{SOURCE28}
 install -m 0644 %{SOURCE20} enable_decoders
 install -m 0644 %{SOURCE21} enable_encoders
 # fix -O3 -g in host_cflags
@@ -980,9 +990,10 @@ for i in H264 HEVC; do
     done
 done
 %endif
-# Aurora: the ProRes V4L2 mem2mem codecs (Patch902) are built
+# Aurora: the ProRes and MJPEG V4L2 mem2mem codecs (Patch902, Source25-26) are built
 for i in DECODER ENCODER; do
     grep -q "#define CONFIG_PRORES_V4L2M2M_${i} 1" config_components.h
+    grep -q "#define CONFIG_MJPEG_V4L2M2M_${i} 1" config_components.h
 done
 %if %{with freeworld_lavc} || %{without all_codecs}
 (
@@ -996,6 +1007,7 @@ done
     done
     for direction in DECODER ENCODER; do
         grep -q "#define CONFIG_PRORES_V4L2M2M_${direction} 1" config_components.h
+        grep -Fxq "#define CONFIG_MJPEG_V4L2M2M_${direction} 1" config_components.h
     done
 )
 %endif
@@ -1039,6 +1051,30 @@ rm -rf %{buildroot}%{_datadir}
 
 
 %changelog
+* Mon Dec 28 2026 Ben Gubler <git@bgub.dev> - 9.0.3-1.aurora6
+- Fix MJPEG size-change SOF parsing, failed-restart cleanup, and drain edge cases.
+
+* Mon Dec 28 2026 Ben Gubler <git@bgub.dev> - 9.0.3-1.aurora5
+- Clamp v4l2_buffers plane copy height to frame->height to prevent heap over-read.
+
+* Mon Dec 28 2026 Ben Gubler <git@bgub.dev> - 9.0.3-1.aurora4
+- Add 10-bit P010 input and HEVC Main 10 profile support for hevc_v4l2m2m.
+
+* Mon Dec 28 2026 David Tal <95068538+tuxpepe1893@users.noreply.github.com> - 9.0.3-1.aurora3
+- Require both CONFIG_MJPEG_V4L2M2M_DECODER and CONFIG_MJPEG_V4L2M2M_ENCODER
+  in the secondary freeworld/codec_source verification check on Fedora 45.
+
+* Thu Dec 24 2026 BL3IP <230514768+BL3IP@users.noreply.github.com> - 9.0.3-1.aurora2
+- Add the mjpeg_v4l2m2m decoder and encoder for the JPEG engines.
+
+* Tue Dec 22 2026 DjDeveloperr <hey@djdev.me> - 9.0.3-1.aurora1
+- Rebase onto Fedora's ffmpeg-9.0.3-1 security update, retaining the Aurora
+  V4L2, ProRes, muxing and Vulkan patches.
+- Drop the OpenAPV 1.1 and empty hardware encoding job patches merged upstream.
+
+* Mon Dec 21 2026 tuxpepe1893 <95068538+tuxpepe1893@users.noreply.github.com> - 9.0.2-4.aurora6
+- Backport upstream Vulkan flip and transpose fixes for all directions.
+
 * Sat Dec 12 2026 Ryan Murray <ryan@aurorasilicon.org> - 9.0.2-4.aurora5
 - Pass color metadata to V4L2 encoders before setting the output format.
 

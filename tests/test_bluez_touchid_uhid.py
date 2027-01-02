@@ -25,12 +25,15 @@ class BluezTouchIdUhidTests(unittest.TestCase):
         spec = (BLUEZ_DIR / "bluez.spec").read_text()
         self.assertRegex(spec, r"(?m)^Name:\s+bluez$")
         self.assertRegex(spec, r"(?m)^Version:\s+5\.88$")
-        self.assertRegex(spec, r"(?m)^Release:\s+1%\{\?dist\}\.aurora2$")
+        self.assertRegex(spec, r"(?m)^Release:\s+1%\{\?dist\}\.aurora5$")
         self.assertRegex(spec, rf"(?m)^Patch0:\s+{re.escape(PATCH_NAME)}$")
         self.assertRegex(spec, r"(?m)^Source1:\s+test-bluez-set-protocol\.c$")
         early = "0002-input-preserve-early-keyboard-reports.patch"
         self.assertRegex(spec, rf"(?m)^Patch1:\s+{re.escape(early)}$")
         self.assertTrue((BLUEZ_DIR / early).is_file())
+        detach = "0003-input-detach-Touch-ID-keyboards-on-disconnect.patch"
+        self.assertRegex(spec, rf"(?m)^Patch2:\s+{re.escape(detach)}$")
+        self.assertTrue((BLUEZ_DIR / detach).is_file())
         self.assertIn("%autosetup -p1", spec)
         self.assertIn("%check", spec)
         self.assertIn("./test-bluez-set-protocol", spec)
@@ -40,6 +43,30 @@ class BluezTouchIdUhidTests(unittest.TestCase):
         self.assertFalse((BLUEZ_DIR / "input.conf").exists())
         self.assertTrue((BLUEZ_DIR / PATCH_NAME).is_file())
         self.assertTrue((BLUEZ_DIR / "test-bluez-set-protocol.c").is_file())
+
+    def test_released_audio_streams_complete_both_service_roles(self):
+        name = "0004-audio-complete-released-stream.patch"
+        spec = (BLUEZ_DIR / "bluez.spec").read_text()
+        self.assertRegex(spec, rf"(?m)^Patch3:\s+{re.escape(name)}$")
+        patch = (BLUEZ_DIR / name).read_text()
+        for role in ("source", "sink"):
+            with self.subTest(role=role):
+                self.assertIn(f"+++ b/profiles/audio/{role}.c", patch)
+                self.assertIn(f"btd_service_connecting_complete({role}->service, -EAGAIN);", patch)
+
+    def test_config_directory_mode_matches_bluetooth_service(self):
+        spec = (BLUEZ_DIR / "bluez.spec").read_text()
+        files = spec.split("%files\n", 1)[1].split("%changelog", 1)[0]
+        self.assertRegex(
+            files,
+            r"(?m)^%attr\(0755,\s*root,\s*root\)\s+%dir\s+%\{_sysconfdir\}/bluetooth$",
+        )
+        self.assertNotRegex(
+            files,
+            r"(?m)^%attr\(0555,\s*root,\s*root\)\s+%dir\s+%\{_sysconfdir\}/bluetooth$",
+        )
+        check = spec.split("%check\n", 1)[1].split("%ldconfig_scriptlets", 1)[0]
+        self.assertIn("ConfigurationDirectoryMode=0755", check)
 
     def test_patch_covers_all_apple_touch_id_keyboards_on_uhid_path(self):
         patch = (BLUEZ_DIR / PATCH_NAME).read_text()

@@ -4,7 +4,7 @@
 # fex-emu.spec (f44, FEX 2604); the sysroot, its macros and the toolchain files
 # are Fedora's. The fork's submodules are pinned as extra sources in
 # sources.json at the gitlinks of %%{commit}.
-%global commit 5c4878c282216b257dfb6abf541c895973fe99b8
+%global commit 5e6559c6aaba71e11df2e2c3761b1c4adea4eb09
 %global shortcommit %(c=%{commit}; echo ${c:0:7})
 %global fex_describe FEX-%{version}-aurora-g%{shortcommit}
 %global steamtool %{_datadir}/steam/compatibilitytools.d/fex-aurora
@@ -19,7 +19,7 @@
 
 Name:       fex-emu
 Version:    2610
-Release: 15%{?dist}.aurora
+Release: 32%{?dist}.aurora
 Summary:    Fast usermode x86 and x86-64 emulator for ARM64
 
 # FEX itself is MIT, see below for the bundled libraries
@@ -153,9 +153,9 @@ Obsoletes:      fex-emu-gdb < 2409-4
 Provides:       fex-emu-gdb = %{version}-%{release}
 
 # Do not check guest thunks for requires, since these are x86-64 binaries that link against libs in the FEX RootFS.
-%global __requires_exclude_from ^%{_datadir}/fex-emu/GuestThunks.*$
+%global __requires_exclude_from ^(%{_datadir}/fex-emu/GuestThunks.*|%{_datadir}/fex-emu/GuestCompat/.*|%{steamtool}/usr/share/fex-emu/GuestCompat/.*|%{steamtool}/usr/share/fex-emu/GuestThunks.*)$
 # Do not check guest and host thunks for provides, since these are not general system libraries on the host.
-%global __provides_exclude_from ^(%{_datadir}/fex-emu/GuestThunks.*|%{_libdir}/fex-emu/HostThunks.*)$
+%global __provides_exclude_from ^(%{_datadir}/fex-emu/GuestThunks.*|%{_datadir}/fex-emu/GuestCompat/.*|%{steamtool}/usr/share/fex-emu/GuestCompat/.*|%{_libdir}/fex-emu/HostThunks.*|%{steamtool}/usr/share/fex-emu/GuestThunks.*|%{steamtool}/usr/lib/aarch64-linux-gnu/fex-emu/HostThunks.*)$
 
 %description
 FEX runs x86 and x86-64 Linux programs on an AArch64 host. This build comes
@@ -234,6 +234,7 @@ sed -i "s,%%CPPINC%%,$CPPINC,g" toolchain_*.cmake
 # which crashes with SIGILL on Apple CPUs when CI builds on Neoverse.
 %cmake -G Ninja \
     -DCMAKE_BUILD_TYPE=release \
+    -DUSE_LINKER=lld \
     -DENABLE_OFFLINE_TELEMETRY=OFF \
     -DENABLE_CCACHE=OFF \
     -DTUNE_CPU=none \
@@ -255,7 +256,7 @@ sed -i "s,%%CPPINC%%,$CPPINC,g" toolchain_*.cmake
 cmake -S . -B steam-build -G Ninja \
     -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
     -DCMAKE_C_FLAGS="%{build_cflags}" -DCMAKE_CXX_FLAGS="%{build_cxxflags}" \
-    -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr \
+    -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr -DUSE_LINKER=lld \
     -DBUILD_STEAM_SUPPORT=ON -DBUILD_THUNKS=OFF -DBUILD_TESTING=OFF -DBUILD_FEXCONFIG=OFF \
     -DENABLE_OFFLINE_TELEMETRY=OFF -DENABLE_CCACHE=OFF -DTUNE_CPU=none \
     -DOVERRIDE_VERSION=%{fex_describe} -DOVERRIDE_HASH=%{commit}
@@ -283,6 +284,17 @@ install -d %{buildroot}%{_datadir}/guestos/fex-mesa
 install -Dm755 %{SOURCE11} %{buildroot}%{_libexecdir}/fex-emu/aurora-fex-provider-up
 install -Dm755 %{SOURCE14} %{buildroot}%{_libexecdir}/fex-emu/aurora-fex-rootfs
 DESTDIR=%{buildroot}%{steamtool} cmake --install steam-build
+%if %{with thunks}
+# SteamLinuxRuntime_4 bind-mounts the tool directory with FEX_PORTABLE=1, so
+# symlinks outside it break inside the container; copy the host and guest
+# thunks directly to ConfigTemplate.json's ThunkHostLibs and ThunkGuestLibs paths.
+install -d %{buildroot}%{steamtool}/usr/lib/aarch64-linux-gnu/fex-emu
+install -d %{buildroot}%{steamtool}/usr/share/fex-emu
+cp -a %{buildroot}%{_libdir}/fex-emu/HostThunks %{buildroot}%{_libdir}/fex-emu/HostThunks_32 \
+  %{buildroot}%{steamtool}/usr/lib/aarch64-linux-gnu/fex-emu/
+cp -a %{buildroot}%{_datadir}/fex-emu/GuestThunks %{buildroot}%{_datadir}/fex-emu/GuestThunks_32 \
+  %{buildroot}%{steamtool}/usr/share/fex-emu/
+%endif
 install -Dm644 %{SOURCE12} %{buildroot}%{steamtool}/compatibilitytool.vdf
 install -Dm644 %{SOURCE13} %{buildroot}%{_datadir}/fex-emu/Config.json
 # toolmanifest.vdf starts /fex-compat-tool in the tool's root.
@@ -293,6 +305,28 @@ for f in FEXCompatTool usr/bin/FEX usr/bin/FEXServerManager toolmanifest.vdf emu
   test -e %{buildroot}%{steamtool}/$f
 done
 grep -q '%{fex_describe}' %{buildroot}%{steamtool}/VERSIONS.txt
+%if %{with thunks}
+test -f %{buildroot}%{steamtool}/usr/share/fex-emu/ThunksDB.json
+test -f %{buildroot}%{steamtool}/usr/lib/aarch64-linux-gnu/fex-emu/HostThunks/libvulkan-host.so
+test -f %{buildroot}%{steamtool}/usr/share/fex-emu/GuestThunks/libvulkan-guest.so
+test -d %{buildroot}%{steamtool}/usr/lib/aarch64-linux-gnu/fex-emu/HostThunks_32
+test -d %{buildroot}%{steamtool}/usr/share/fex-emu/GuestThunks_32
+python3 - %{buildroot}%{steamtool} <<'PY'
+import json, pathlib, sys
+root = pathlib.Path(sys.argv[1])
+cfg = json.loads((root / 'ConfigTemplate.json').read_text())['Config']
+host = pathlib.Path(cfg['ThunkHostLibs'].replace('@FEX_COMPAT_TOOL@', str(root)))
+guest = pathlib.Path(cfg['ThunkGuestLibs'].replace('@FEX_COMPAT_TOOL@', str(root)))
+assert host == root / 'usr/lib/aarch64-linux-gnu/fex-emu/HostThunks', host
+assert guest == root / 'usr/share/fex-emu/GuestThunks', guest
+for p in (host / 'libvulkan-host.so', guest / 'libvulkan-guest.so'):
+    assert p.is_file() and not p.is_symlink(), p
+PY
+%endif
+# FEX's x86 Xwayland keyboard shims, for the system FEX and the Steam tool.
+for d in %{buildroot}%{_datadir}/fex-emu %{buildroot}%{steamtool}/usr/share/fex-emu; do
+  for a in x86_64 i386; do test -f $d/GuestCompat/$a/libfex_xkb_compat.so; done
+done
 # The installed tools report the fork's identity.
 LD_LIBRARY_PATH=%{buildroot}%{_libdir} %{buildroot}%{_bindir}/FEXGetConfig --version | tee version.txt
 grep -qx '%{fex_describe}' version.txt
@@ -340,6 +374,8 @@ fi
 %{_binfmtdir}/FEX-x86.conf
 %{_binfmtdir}/FEX-x86_64.conf
 %{_datadir}/fex-emu/AppConfig/
+# x86 guest libraries that FEX loads into Xwayland clients (fex#134).
+%{_datadir}/fex-emu/GuestCompat/
 %config(noreplace) %{_datadir}/fex-emu/Config.json
 %{_mandir}/man1/FEX.1*
 %{_libexecdir}/fex-emu/
@@ -382,6 +418,84 @@ fi
 %endif
 
 %changelog
+* Tue Dec 29 2026 Ryan Murray <ryan@aurorasilicon.org> - 2610-32.aurora
+- Bump aurora-silicon/fex to 5e6559c6aaba (aligns Update 2 across all five distros; includes #564-#570).
+
+* Mon Dec 28 2026 DjDeveloperr <hey@djdev.me> - 2610-31
+- Bump aurora-silicon/fex to c6ff9e8937ea (#333 code-cache validation + R4/R5 JIT/WinRT/DiskCache/AFP fixes).
+
+* Sat Dec 26 2026 DjDeveloperr <hey@djdev.me> - 2610-30.aurora
+- Bump aurora-silicon/fex to c6ff9e8937ea (+138 commits incl. #347, #362,
+  #406, #409, #410, #411, #413, #417, #420, #422, #425, #467).
+
+* Fri Dec 25 2026 DjDeveloperr <hey@djdev.me> - 2610-29.aurora
+- Bump aurora-silicon/fex to 125e8f237115 (+80 commits incl. #366, #371, #372,
+  #374, #375, #376, #377, #379, #381, #383, #386, #390, #391, #392, #393, #394, #395, #396, #397, #398, #400, #401, #402, #403, #404, #405, #407).
+
+* Fri Dec 25 2026 DjDeveloperr <hey@djdev.me> - 2610-28.aurora
+- Bump aurora-silicon/fex to 490e05937947: incremental CodeBuffer turnover (#359),
+  inline ARM64 ClearICache (#380), rare x86 fixes (#361), ARM64EC fast exception
+  guard and direct dispatch (#382, #384), AVX high-loop promotion (#385), Windows
+  SMC host page size fix (#387), and inline SIMD leaf calls (#388).
+
+* Fri Dec 25 2026 DjDeveloperr <hey@djdev.me> - 2610-27.aurora
+- Bump aurora-silicon/fex to 22fc93e530a5: fast lock-free LookupCache invalidation
+  (#368), ARM64EC wait-free LSE WritePriorityMutex / DispatcherLoopTop L1 probe /
+  direct entry-thunk dispatch (#370), and fork/copy-block/native-exit/split-atomic
+  fixes (#350-#354, #358).
+
+* Thu Dec 24 2026 DjDeveloperr <hey@djdev.me> - 2610-26.aurora
+- Update to FEX 7f2380347e: isolate FEX WinAPI last-error state from guest
+  TEB->LastErrorValue (#365), plus unaligned atomic fault, DiskCache, L1 cache,
+  x87, FPCR and stale code address fixes.
+
+* Thu Dec 24 2026 Aurora Silicon <hey@djdev.me> - 2610-25.aurora
+- Update to FEX aa9bc3c500: x86 programs built on Chromium (Electron,
+  Chrome) no longer crash when a page starts web workers.
+
+* Wed Dec 23 2026 DjDeveloperr <hey@djdev.me> - 2610-24.aurora
+- Update to FEX 3ad7fcdbd2 (includes #301 upper-half clear / Wine DLL fix,
+  #296 register allocation, #295/#306/#307, plus self-selected 4 KiB pages).
+
+* Thu Dec 24 2026 Ryan Murray <ryan@aurorasilicon.org> - 2610-23.aurora
+- Return to FEX c6eaff90bd: the updates in 2610-21 and 2610-22 abort x86-64
+  programs such as Blender and Spotify while translating their code.
+
+* Wed Dec 23 2026 DjDeveloperr <hey@djdev.me> - 2610-22.aurora
+- Update to FEX cf17d0d9a7: FEX starts in 4 KiB pages by itself on 16K kernels,
+  programs that clone processes or end threads after a fork no longer crash or
+  hang, and programs with a current libuv (Node.js 20) no longer abort.
+- README.aurora: FEX no longer needs `userpages 4k` in front of it.
+
+* Tue Dec 22 2026 Isaac Duarte <isaac.duarte@live.com> - 2610-21.aurora
+- Update to FEX 9406b79bad (2-way L1 + NoFP L3 lookup, scalar FP/x87 and
+  instruction-decoding speedups, fork/fault/signal fixes, and x86-64 retpoline
+  lowering).
+- Refresh Patch0 (0001-FEXInterpreter-name-the-distribution-RootFS-package.patch)
+  context for CMakeLists.txt Catch2 discovery changes.
+
+* Tue Dec 22 2026 Ryan Murray <ryan@aurorasilicon.org> - 2610-20.aurora
+- Update to FEX c6eaff90bd (DiskCache, JIT/IR, Linux emulation and FEXServer fixes,
+  host page alignment for 16K pages).
+- Package FEX's new x86 Xwayland keyboard shims (GuestCompat); RPM does not
+  scan them for dependencies, like the guest thunks.
+
+* Sun Dec 20 2026 DjDeveloperr <hey@djdev.me> - 2610-19.aurora
+- Update to FEX 735512b558 for code buffer turnover, JIT and IR improvements.
+
+* Sun Dec 20 2026 DjDeveloperr <hey@djdev.me> - 2610-18.aurora
+- Refresh fex-emu pin to aurora-silicon/fex 8b49597931
+  (PRs #107, #108, #109, #114, #115 and #120).
+
+* Sat Dec 19 2026 DjDeveloperr <hey@djdev.me> - 2610-17.aurora
+- fex-emu-steam: copy HostThunks{,_32} and GuestThunks{,_32} directly into the
+  Steam compatibility tool root at ConfigTemplate.json's ThunkHostLibs and
+  ThunkGuestLibs paths so FEX Vulkan thunks are available inside
+  SteamLinuxRuntime_4's bind-mounted tool directory.
+
+* Sat Dec 19 2026 DjDeveloperr <hey@djdev.me> - 2610-16
+- Refresh fex-emu pin to aurora-silicon/fex d1e30b9a90 (PRs #100-#106).
+
 * Mon Dec 14 2026 DjDeveloperr <hey@djdev.me> - 2610-15
 - Refresh fex-emu pin to aurora-silicon/fex 5c4878c282 (includes #99 ARM64EC perf).
 

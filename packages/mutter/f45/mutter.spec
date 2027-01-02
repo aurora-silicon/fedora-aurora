@@ -19,8 +19,8 @@
 %global tarball_version %{version}
 
 Name:          mutter
-Version:       51.1
-Release:       34%{?dist}.aurora
+Version:       51.2
+Release:       9%{?dist}.aurora
 Summary:       Window and compositing manager based on Clutter
 
 # Automatically converted from old format: GPLv2+ - review is highly recommended.
@@ -33,7 +33,6 @@ Source0:       http://download.gnome.org/sources/%{name}/%{major_version}/%{name
 %{error:This recipe requires Fedora 45 or newer}
 %endif
 
-Patch0:        0001-wayland-touch-Do-not-crash-on-empty-focus-surface.patch
 Patch1:        0001-native-output-kms-Prefer-variable-refresh-rate-on-VRR-capable-outputs.patch
 Patch2:        0002-input-capture-disable-on-eis-disconnect.patch
 Patch3:        0003-x11-assign-frame-counters-on-actor-views.patch
@@ -92,8 +91,6 @@ Patch57:       0057-tests-Add-session-lock-capture-window-list-and-grab-.patch
 Patch58:       0058-backends-backlight-sysfs-Perceptual-CIE-1931-scale-for-linear-backlights.patch
 # Aurora: apply org.gnome.desktop.peripherals.touchpad scroll-speed to finger scrolling
 Patch59:       0059-backends-native-Apply-the-touchpad-scroll-speed-sett.patch
-# Upstream 5bdc78fd (MR !5432): ref-white backlight use-after-free on monitor hotplug
-Patch60:       0060-backlight-ref-white-Fix-use-after-free-on-monitor-hotplug.patch
 
 # Aurora: guard against outputs without a logical monitor during DRM lease reconfiguration
 Patch61:       0061-drm-lease-ignore-outputs-without-a-monitor.patch
@@ -113,6 +110,27 @@ Patch65:       0065-onscreen-native-Keep-VRR-on-and-hold-external-desktops-at-th
 
 # Reschedule deferred hardware cursor updates after an in-flight page flip completes.
 Patch66:       0066-kms-impl-device-Reschedule-deferred-cursor-updates-after-page-flip.patch
+
+# A redraw forced by a CTM change must not set the VRR cursor cadence.
+Patch67:       0067-kms-Keep-CTM-only-redraws-out-of-VRR-history.patch
+
+# Follow org.gnome.desktop.interface color-scheme in Wayland server-side decorations.
+Patch68:       0068-compositor-Follow-color-scheme-in-Wayland-server-sid.patch
+
+# Round top corners of floating Wayland server-side decoration titlebars.
+Patch69:       0069-compositor-Round-top-corners-of-floating-Wayland-SSD.patch
+
+# Add drop shadows to floating Wayland server-side decorated windows.
+Patch70:       0070-compositor-Add-drop-shadows-to-floating-Wayland-SSD-.patch
+
+# Match dark SSD outer border pixel to libadwaita.
+Patch71:       0071-compositor-Match-dark-SSD-outer-border-pixel-to-liba.patch
+
+# Aurora: fix YCbCr COLOR_RANGE property table index lookup in meta_kms_plane_update_set_color_range()
+Patch72:       0072-kms-plane-fix-ycbcr-color-range-prop-index.patch
+
+# Do not lock Wayland SSD title width across relayouts.
+Patch73:       0073-compositor-Do-not-lock-Wayland-SSD-title-width-acros.patch
 
 BuildRequires: cvt
 BuildRequires: desktop-file-utils
@@ -359,6 +377,42 @@ xvfb-run -a meson test -C %{_vpath_builddir} --no-rebuild --print-errorlogs --nu
 %{_libexecdir}/mutter-devkit
 
 %changelog
+* Mon Dec 28 2026 Cameron VanNatta <33290963+Noremacam@users.noreply.github.com> - 51.2-9.aurora
+- Stop locking Wayland SSD title width across relayouts so titles re-measure
+  instead of staying ellipsized after a shorter title or narrower window.
+
+* Sat Dec 26 2026 AxxzyWasTaken <axxzytte@gmail.com> - 51.2-8.aurora
+- Fix YCbCr COLOR_RANGE property index lookup in
+  meta_kms_plane_update_set_color_range() so LIMITED range is programmed.
+
+* Tue Dec 22 2026 Ryan Murray <ryan@aurorasilicon.org> - 51.2-7.aurora
+- Don't redraw without a pause while an external VRR display is off and an
+  animation runs.
+
+* Sun Dec 20 2026 Cameron VanNatta <33290963+Noremacam@users.noreply.github.com> - 51.2-6.aurora
+- Match dark SSD outer border pixel to libadwaita (rgba(0,0,0,0.27)
+  instead of rgba(255,255,255,0.14)).
+
+* Sun Dec 20 2026 Cameron VanNatta <33290963+Noremacam@users.noreply.github.com> - 51.2-5.aurora
+- Add libadwaita-style 9-slice drop shadows to floating Wayland SSD
+  windows (ambient + contact shadow, lighter in backdrop/light mode).
+
+* Sun Dec 20 2026 Cameron VanNatta <33290963+Noremacam@users.noreply.github.com> - 51.2-4.aurora
+- Round top corners of floating Wayland SSD titlebars (12 px radius,
+  4x4 supersampled corner textures) while keeping maximized and tiled
+  windows square.
+
+* Sun Dec 20 2026 Cameron VanNatta <33290963+Noremacam@users.noreply.github.com> - 51.2-3.aurora
+- Follow org.gnome.desktop.interface color-scheme in MetaWindowDecoration
+  so Wayland server-side titlebars switch live between light and dark mode.
+
+* Sat Dec 19 2026 DjDeveloperr <43033058+DjDeveloperr@users.noreply.github.com> - 51.2-2.aurora
+- Keep Ambient White Point redraws out of the VRR cursor timing history.
+
+* Sat Dec 19 2026 Ryan Murray <ryan@aurorasilicon.org> - 51.2-1.aurora
+- Update to 51.2. Drop the upstream touch and backlight fixes, refresh patch
+  context, and keep the deferred cursor reschedule patch.
+
 * Fri Dec 18 2026 Ryan Murray <ryan@aurorasilicon.org> - 51.1-34.aurora
 - Reschedule deferred hardware cursor updates when an in-flight page flip
   completes instead of stranding them until the next pointer event.

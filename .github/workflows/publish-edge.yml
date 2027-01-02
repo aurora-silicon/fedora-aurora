@@ -16,8 +16,8 @@ on:
       fedora-release:
         description: Fedora release of the signed Edge snapshot
         type: choice
-        options: ['44', '45']
-        default: '44'
+        options: ['45', '44']
+        default: '45'
       signing-run:
         description: Optional Fedora 44 legacy edge-f44-sign-rpms.yml run on main; leave empty to publish from the signed Testing snapshot
         default: ''
@@ -359,6 +359,9 @@ jobs:
             # The base keeps its other packages as they are, so an Edge kernel or Mesa
             # whose Requires they do not satisfy would be skipped by dnf: refuse it.
             bash scripts/check-repository-closure candidate/complete-rpms
+            # aurora-repos hides Fedora's build of every fork it lists: refuse a
+            # set that lacks one of them.
+            python3 -I scripts/check-fork-excludes check packages/aurora-repos/aurora-forks.repo candidate/complete-rpms
           '
           sudo chown -R "$(id -u):$(id -g)" candidate
           tar --sort=name --owner=0 --group=0 --numeric-owner --mtime=@0 -cf candidate.tar -C candidate .

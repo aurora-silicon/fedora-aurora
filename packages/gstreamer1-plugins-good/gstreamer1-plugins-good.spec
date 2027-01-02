@@ -34,11 +34,11 @@
 #global shortcommit %(c=%{gitcommit}; echo ${c:0:5})
 
 Name:           gstreamer1-plugins-good
-Version:        1.28.9
+Version:        1.28.10
 %if 0%{?fedora} >= 45
-Release:        2%{?dist}.aurora3
+Release:        2%{?dist}.aurora6
 %else
-Release:        1%{?dist}.aurora5
+Release:        1%{?dist}.aurora6
 %endif
 Summary:        GStreamer plugins with good code and licensing
 
@@ -75,6 +75,21 @@ Patch905:       0005-matroska-preserve-ProRes-profile-tags.patch
 # Aurora: decode ProRes 4444/XQ alpha planes (RDD 36) in v4l2proresdec so
 # hardware decoding preserves coded alpha (including mid-stream late alpha)
 Patch906:       0006-v4l2-decode-ProRes-alpha-planes.patch
+# Aurora: preserve multi-planar V4L2 OUTPUT plane memory boundaries so
+# NV12M/P010M encoders with macroblock-padded sizeimage do not map plane 1
+# into plane 0's GstMemory on non-mod-16 heights (1080p, 360p, etc.)
+Patch907:       0007-v4l2-preserve-mplane-output-plane-offsets.patch
+# Aurora: use the final ProRes coded size before configuring the capture pool.
+Patch908:       0008-v4l2proresenc-refresh-capture-size-after-output.patch
+# Aurora: v4l2proresdec packs planar 4:4:4 output from a row copy, because
+# sample loads from the uncached capture buffer take about 0.5 s per 1080p frame
+Patch909:       0009-v4l2-copy-ProRes-rows-out-of-the-capture-buffer-befo.patch
+# Preserve frame timing when the Matroska demuxer restores the ProRes header.
+Patch910:       0010-matroska-keep-prores-timing.patch
+# Aurora: block group-released resurrection during STREAMOFF to avoid a
+# self-deadlock on GST_OBJECT_LOCK when base release discards a padded capture
+# buffer (e.g. seeking 1080p ProRes with v4l2proresdec, #1272).
+Patch911:       0011-v4l2bufferpool-block-group-released-during-streamoff.patch
 
 BuildRequires:  meson >= 0.48.0
 BuildRequires:  gcc
@@ -402,6 +417,30 @@ find $RPM_BUILD_ROOT -name '*.la' -exec rm -fv {} ';'
 
 
 %changelog
+* Mon Dec 28 2026 Ben Gubler <git@bgub.dev> - 1.28.10-2.aurora6
+- v4l2bufferpool: block group-released handler during STREAMOFF to fix
+  self-deadlock when seeking in non-mod-16 V4L2 streams such as 1080p ProRes (#1272)
+
+* Mon Dec 28 2026 David Tal <95068538+tuxpepe1893@users.noreply.github.com> - 1.28.10-2.aurora5
+- Preserve timestamps and flags when rebuilding ProRes frames from Matroska
+
+* Thu Dec 24 2026 David Tal <95068538+tuxpepe1893@users.noreply.github.com> - 1.28.10-2.aurora4
+- Refresh the ProRes capture buffer size after selecting the raw input format
+
+* Tue Dec 22 2026 Niko <39303519+JoeKL@users.noreply.github.com> - 1.28.10-2.aurora3
+- v4l2proresdec: copy each row out of the uncached capture buffer before
+  packing planar 4:4:4 output, so 4444 with alpha no longer takes about
+  0.5 s per 1080p frame
+
+* Tue Dec 22 2026 Ryan Murray <ryan@aurorasilicon.org> - 1.28.10-2.aurora2
+- v4l2object: preserve multi-planar OUTPUT plane memory boundaries so
+  NV12M/P010M encoders (Apple AVE) do not SIGSEGV on non-mod-16 heights
+
+* Sat Dec 19 2026 DjDeveloperr <hey@djdev.me> - 1.28.10-1.aurora1
+- Rebase onto Fedora's gstreamer1-plugins-good-1.28.10-1 (F44) / 1.28.10-2
+  (F45), retaining all Aurora V4L2/ProRes/Matroska/P216/P416 patches and
+  the Fedora 45 Qt 6.12 private API floor.
+
 * Sun Dec 13 2026 Ryan Murray <ryan@aurorasilicon.org> - 1.28.9-2.aurora1
 - Rebuild for the Qt 6.12 private ABI on Fedora 45 (#774)
 

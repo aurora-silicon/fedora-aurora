@@ -1,36 +1,39 @@
-%global commit 87d21ba70286a32ecef3ab0d64bebcfa9a997ac1
-# APFS (aurora-silicon/apfs kmod/) is built with this kernel and installed
-# with its modules, so modules_install signs it with this build's key and
-# 'modprobe apfs' works on a stock install. Pinned in sources.json.
-%global apfs_commit ceffd9e0f3ac4c07498fd773531749d392705839
-%global krel %{version}-%{release}.aarch64
+# aurora-silicon/linux compiles the kernel once for every distribution
+# (.github/workflows/kernel-dist.yml there). This recipe packages that build:
+# uname -r, the modules and their signatures are the same on each of them.
+# The published build of this commit, dist-release-7.4.0-aurora29:
+%global commit 9a13b0f009c125d7077fddde33f5e1a4610bc32a
+%global krel 7.4.0-aurora29
 %global debug_package %{nil}
-# modules_install signs every module (CONFIG_MODULE_SIG_ALL) after
-# INSTALL_MOD_STRIP has stripped it. rpm's strip passes would rewrite each .ko
-# and drop the appended signature, so they are off; %%check verifies them.
+# rpm's strip passes would rewrite each .ko and drop its signature, so they are
+# off; %%check verifies the signatures.
 %global __brp_strip %{nil}
 %global __brp_strip_comment_note %{nil}
 %global __brp_strip_lto %{nil}
+# The headers are the shared build's files, unchanged.
+%global __brp_mangle_shebangs_exclude_from ^/usr/src/kernels/
 # 1 with a kernel pin whose configuration resolves CONFIG_ARM64_CTXR_EXECMEM=y
 # (aurora-silicon/linux#985), which keeps every kernel code page inside the CTXR
 # window an aura without the monitor moves the kernel into. kernel-aurora-core
-# then provides aurora-ctxr-execmem, which that aura requires. %%build checks it.
+# then provides aurora-ctxr-execmem, which that aura requires. %%prep checks it.
 %global ctxr_execmem 1
+# An RPM version holds one hyphen, so the name of a release candidate
+# (7.5.0-rc1-aurora1) cannot be a Provides.
+%global one_hyphen %{lua: print(select(2, rpm.expand("%{krel}"):gsub("%-", "")) == 1 and 1 or 0)}
 Name: kernel-aurora
-Version: 7.3.0
-Release: 74%{?dist}.aurora
+Version: 7.4.0
+# aurora<build>.<packaging>: the second number is this recipe's own.
+Release: aurora29.1%{?dist}
 Summary: Aurora kernel for Apple Silicon Macs
 License: GPL-2.0-only
 URL: https://github.com/aurora-silicon/linux
-Source0: kernel-aurora-%{commit}.tar.gz
-Source1: config
-Source4: fedora.config
-Source5: validate-config.py
+Source0: kernel-dist-%{krel}.tar.xz
+# The source the kernel was built from, for the source RPM and its licence.
+Source1: kernel-aurora-%{commit}.tar.gz
+Source2: required-config
 Source6: dtb-abi
-Source7: apfs-%{apfs_commit}.tar.gz
 ExclusiveArch: aarch64
-BuildRequires: make gcc gcc-c++ clang llvm lld rust rust-src rustfmt cargo bindgen-cli
-BuildRequires: bc bison flex dtc kmod openssl openssl-devel elfutils-libelf-devel dwarves cpio perl python3 patch
+BuildRequires: make gcc tar xz
 Requires: kernel-aurora-core = %{version}-%{release}
 Requires: kernel-aurora-modules-extra = %{version}-%{release}
 # Not versioned: older installed kernels must not hold back its updates.
@@ -40,11 +43,14 @@ Provides: installonlypkg(kernel)
 
 %description
 The Aurora kernel source and shared configuration for supported Apple Silicon
-Macs, including MacBook Neo. Matching DTBs and modules are built together.
+Macs, including MacBook Neo. Matching DTBs and modules are built together, once
+for every distribution.
 
 %package core
 Summary: Aurora kernel image and device trees
 Requires: coreutils kmod dracut grubby
+# Core runs kernel-install even if dnf skips the metapackage.
+Requires: kernel-aurora-modules-extra = %{version}-%{release}
 # A kernel-only upgrade must also restore the legacy speaker graphs.
 Requires: aurora-audio >= 4.1-12
 Requires: (aurora-platform-core >= 44-23 if aurora-platform-core)
@@ -59,13 +65,29 @@ Conflicts: aurora-fido < 0.2.0-2
 # The self-check of speakerguardd-v2 before 0.69 (without speakerguardd#269)
 # writes it that way and fails, and the speakers stay at the kernel's floor.
 Conflicts: speakerguardd-v2 < 1.0.0~alpha.2-0.69
+# drm/aurora drives M3 and newer GPUs by default. Older Mesa does not support
+# it, so updating only the kernel would leave the desktop without the GPU.
+# Fedora 45's Mesa has an epoch; a floor without it never matches there.
+%if 0%{?fedora} >= 45
+Conflicts: mesa-aurora-dri-drivers < 1:27.0.0-10
+Conflicts: mesa-aurora-vulkan-drivers < 1:27.0.0-10
+%else
+Conflicts: mesa-aurora-dri-drivers < 27.0.0-10
+Conflicts: mesa-aurora-vulkan-drivers < 27.0.0-10
+%endif
+# HDR is offered only on built-in panels where it was seen to work. An older
+# KWin keeps a saved "HDR on" there, and the panel stays at full brightness.
+%if 0%{?fedora} >= 45
+Conflicts: kwin < 6.8.4-3%{?dist}.aurora7
+%endif
 # SN012776 amp settings come from the DT that aura 1.0.0b5 fills in
 # (https://github.com/aurora-silicon/linux/pull/981,
 # https://github.com/aurora-silicon/aura/pull/75); under an older Stage 2
 # the speakers stay off. This pin's J473 device tree runs HDMI from the
 # primary display processor (linux#3405), which needs aura 1.0.0b18
-# (aura#544), so require it.
-Requires: aura >= 1.0.0~b18
+# (aura#544). The M5 Ultra's device tree (linux#7682) needs b18 as well, or a
+# monitor port goes dark. Ask for the release this kernel is tested with.
+Requires: aura >= 1.0.0~b23.1
 # apple-avd loads apple/avd-fw-v*.bin from /usr/lib/firmware; without the
 # images the decoder does not probe. Its queued transport needs queue ABI 2
 # with per-image codec VP pools (avd-fw 6756ca99), and the T8122 (M3) device
@@ -78,7 +100,9 @@ Requires: avd-fw >= 0.1-5
 %else
 Requires: avd-fw >= 0.1-4
 %endif
+%if %{one_hyphen}
 Provides: kernel-uname-r = %{krel}
+%endif
 %if %{ctxr_execmem}
 Provides: aurora-ctxr-execmem
 %endif
@@ -91,12 +115,35 @@ Aurora kernel image and device trees for Fedora's kernel-install boot pipeline.
 %package modules-extra
 Summary: Matching Aurora kernel modules
 Requires: kernel-aurora-core = %{version}-%{release}
+# USB Wi-Fi adapters with these chips do nothing without their firmware.
+# Recommends isn't enough: linux-firmware has long recommended both, and dnf
+# skips what an installed package already recommends in vain.
+Requires: mt7xxx-firmware realtek-firmware
+%if %{one_hyphen}
 Provides: kernel-modules-uname-r = %{krel}
+%endif
 Provides: installonlypkg(kernel)
 Provides: kernel-16k-modules-extra = %{version}-%{release}
 
 %description modules-extra
 Matching modules for the Aurora kernel.
+
+%package devel
+Summary: Headers and tools for building modules for the Aurora kernel
+# The kernel is built with clang, and DKMS calls clang for it: gcc rejects flags
+# of this configuration.
+Requires: clang lld llvm make dwarves elfutils-libelf openssl-libs zlib
+# Its scripts name interpreters and libraries that most module builds never use.
+AutoReqProv: no
+%if %{one_hyphen}
+Provides: kernel-devel-uname-r = %{krel}
+%endif
+Provides: installonlypkg(kernel)
+Provides: kernel-16k-devel = %{version}-%{release}
+
+%description devel
+Headers, configuration and build tools for compiling modules, for example with
+DKMS, against the Aurora kernel.
 
 %package -n aurora-userpages
 Summary: Run programs with 4K userspace pages on the Aurora kernel
@@ -110,60 +157,62 @@ prctl interface it uses. The kernel offers 4K userspace pages by default;
 user4k=off on the kernel command line turns them off.
 
 %prep
-%autosetup -p1 -n linux-%{commit}
-tar -xzf %{SOURCE7}
-cp %{SOURCE1} .config
-scripts/kconfig/merge_config.sh -m .config arch/arm64/configs/asahi.config %{SOURCE4}
-scripts/config --set-str LOCALVERSION '' --disable LOCALVERSION_AUTO --set-str SYSTEM_TRUSTED_KEYS '' --set-str SYSTEM_REVOCATION_KEYS ''
-
-%build
-export ARCH=arm64 RUSTC_BOOTSTRAP=1
-export RUST_LIB_SRC=/usr/lib/rustlib/src/rust/library
-# Build the pinned, corrected generator. It independently compiles its fixtures.
-python3 tools/aurora-bindgen/build.py --output-dir "$PWD/private-bindgen"
-export BINDGEN="$PWD/private-bindgen/rust-bindgen-0.73.2/target/release/bindgen"
-make LLVM=1 LOCALVERSION=-%{release}.aarch64 BINDGEN="$BINDGEN" olddefconfig
-python3 %{SOURCE5} arch/arm64/configs/asahi.config %{SOURCE4} .config
-ctxr=0
-if grep -qx 'CONFIG_ARM64_CTXR_EXECMEM=y' .config; then ctxr=1; fi
-if [ "$ctxr" != %{ctxr_execmem} ]; then
-  echo "kernel-aurora.spec: set ctxr_execmem to $ctxr, which this pin's configuration resolves to" >&2
+%setup -q -n kernel-dist-%{krel}
+tar -xzf %{SOURCE1} --strip-components=1 linux-%{commit}/COPYING
+# The archive is the build of the pinned commit, under the name packaged here.
+if [ "$(cat source.commit) $(cat kernel.release)" != "%{commit} %{krel}" ]; then
+  echo "kernel-aurora.spec: the archive holds $(cat kernel.release) from $(cat source.commit)" >&2
   exit 1
 fi
-make LLVM=1 LOCALVERSION=-%{release}.aarch64 BINDGEN="$BINDGEN" rustavailable
-make LLVM=1 LOCALVERSION=-%{release}.aarch64 BINDGEN="$BINDGEN" %{?_smp_mflags} Image modules dtbs
-[ "$(make -s LLVM=1 LOCALVERSION=-%{release}.aarch64 BINDGEN="$BINDGEN" kernelrelease)" = "%{krel}" ]
-# kmod/Makefile builds the Rust engine with cargo (crates from its Cargo.lock,
-# core and alloc from rust-src), then links it with the C glue against this tree.
-make -C apfs-%{apfs_commit}/kmod LLVM=1 KDIR="$PWD" LOCALVERSION=-%{release}.aarch64 BINDGEN="$BINDGEN" modules
-# The launcher includes this tree's prctl.h, so its numbers match the kernel.
-make -C tools/aurora-userpages
+# Options that Fedora's policy, initramfs and boot measurements rely on.
+missing=$(grep -vE '^(#|$)' %{SOURCE2} | grep -vxF -f config) || :
+if [ -n "$missing" ]; then
+  echo "kernel-aurora.spec: Fedora requires: $missing" >&2
+  exit 1
+fi
+ctxr=0
+if grep -qx 'CONFIG_ARM64_CTXR_EXECMEM=y' config; then ctxr=1; fi
+if [ "$ctxr" != %{ctxr_execmem} ]; then
+  echo "kernel-aurora.spec: set ctxr_execmem to $ctxr, which this build's configuration has" >&2
+  exit 1
+fi
+
+%build
+# The launcher includes the kernel's own prctl.h, so its numbers match.
+make -C aurora-userpages/tools/aurora-userpages
 
 %install
-export ARCH=arm64 RUSTC_BOOTSTRAP=1
-make LLVM=1 LOCALVERSION=-%{release}.aarch64 INSTALL_MOD_PATH=%{buildroot}/usr INSTALL_MOD_STRIP=1 modules_install
-make LLVM=1 LOCALVERSION=-%{release}.aarch64 M="$PWD/apfs-%{apfs_commit}/kmod" INSTALL_MOD_PATH=%{buildroot}/usr INSTALL_MOD_DIR=extra INSTALL_MOD_STRIP=1 modules_install
-depmod -ae -F System.map -b %{buildroot}/usr %{krel}
-install -Dm644 arch/arm64/boot/Image %{buildroot}/usr/lib/modules/%{krel}/vmlinuz
-install -m644 .config %{buildroot}/usr/lib/modules/%{krel}/config
-install -m644 System.map %{buildroot}/usr/lib/modules/%{krel}/System.map
-install -m644 %{SOURCE6} %{buildroot}/usr/lib/modules/%{krel}/dtb-abi
-mkdir -p %{buildroot}/usr/lib/modules/%{krel}/dtb/apple
-cp arch/arm64/boot/dts/apple/*.dtb %{buildroot}/usr/lib/modules/%{krel}/dtb/apple/
-rm -f %{buildroot}/usr/lib/modules/%{krel}/build %{buildroot}/usr/lib/modules/%{krel}/source
-find %{buildroot}/usr/lib/modules/%{krel} -type f -name '*.ko' > modules.files
-sed -i 's@%{buildroot}@@' modules.files
-find %{buildroot}/usr/lib/modules/%{krel} -maxdepth 1 -type f ! -name vmlinuz ! -name config ! -name System.map ! -name dtb-abi >> metadata.files
-sed -i 's@%{buildroot}@@' metadata.files
-install -Dm755 tools/aurora-userpages/userpages %{buildroot}%{_bindir}/userpages
+modules=%{buildroot}/usr/lib/modules/%{krel}
+mkdir -p %{buildroot}/usr/lib/modules
+# The archive's modules.dep covers extra/apfs.ko. Running depmod here could
+# make it differ between two packages of one kernel, which then conflict.
+cp -a --no-preserve=ownership lib/modules/%{krel} "$modules"
+install -m644 Image "$modules/vmlinuz"
+install -m644 config System.map "$modules/"
+install -m644 %{SOURCE6} "$modules/dtb-abi"
+mkdir -p "$modules/dtb/apple" "$modules/packages"
+install -m644 dtb/apple/*.dtb "$modules/dtb/apple/"
+install -Dm644 COPYING %{buildroot}%{_defaultlicensedir}/kernel-aurora-%{krel}/COPYING
+# Two packages of one kernel share its files and boot entry; see %%preun.
+touch "$modules/packages/%{release}"
+rm -f "$modules/build" "$modules/source"
+# As in Fedora's kernel: the link is in core, and its target in devel.
+ln -s /usr/src/kernels/%{krel} "$modules/build"
+mkdir -p %{buildroot}/usr/src/kernels
+cp -a --no-preserve=ownership headers %{buildroot}/usr/src/kernels/%{krel}
+find "$modules" -type f -name '*.ko' | sed 's@^%{buildroot}@@' > modules.files
+# The package owns the folders too, or rpm leaves them behind when the kernel is removed.
+find "$modules/kernel" "$modules/extra" -type d | sed 's@^%{buildroot}@%%dir @' >> modules.files
+find "$modules" -maxdepth 1 -type f ! -name vmlinuz ! -name config ! -name System.map ! -name dtb-abi | sed 's@^%{buildroot}@@' > metadata.files
+install -Dm755 aurora-userpages/tools/aurora-userpages/userpages %{buildroot}%{_bindir}/userpages
 %{__strip} %{buildroot}%{_bindir}/userpages
-install -Dm644 tools/aurora-userpages/README.rst %{buildroot}%{_docdir}/aurora-userpages/README.rst
+install -Dm644 aurora-userpages/tools/aurora-userpages/README.rst %{buildroot}%{_docdir}/aurora-userpages/README.rst
 
 %check
 test -f %{buildroot}/usr/lib/modules/%{krel}/extra/apfs.ko
 grep -qE '(^|/)extra/apfs\.ko:' %{buildroot}/usr/lib/modules/%{krel}/modules.dep
 # Every installed module must still carry its signature.
-unsigned=$(find %{buildroot}/usr/lib/modules/%{krel} -name '*.ko' -exec sh -c 'tail -c 28 "$1" | grep -q "~Module signature appended~" || echo "$1"' _ {} \; | head -5)
+unsigned=$(find %{buildroot}/usr/lib/modules/%{krel} -name '*.ko' -print0 | xargs -0 -r -n 32 -P "%{?_smp_build_ncpus}%{!?_smp_build_ncpus:1}" sh -c 'for f in "$@"; do tail -c 28 "$f" | grep -q "~Module signature appended~" || printf "%s\n" "$f"; done' _ | head -5)
 if [ -n "$unsigned" ]; then
   echo "kernel-aurora.spec: unsigned modules: $unsigned" >&2
   exit 1
@@ -175,6 +224,12 @@ if [ -x /usr/bin/kernel-install ]; then
 fi
 
 %preun core
+# The name of a kernel does not tell Fedora releases or packaging revisions
+# apart, so a system upgrade can leave two packages of the same kernel. The
+# boot entry goes with the last of them.
+for package in /usr/lib/modules/%{krel}/packages/*; do
+  if [ -e "$package" ] && [ "${package##*/}" != "%{release}" ]; then exit 0; fi
+done
 if [ -x /usr/bin/kernel-install ]; then
   /usr/bin/kernel-install remove %{krel} || :
 fi
@@ -203,7 +258,9 @@ if [ ! -e $removed ] && entries=$(grubby --info=ALL 2>/dev/null); then
 fi
 
 %files
-%license COPYING
+# Kernels are installed side by side. A path without the release would make the
+# next kernel conflict with this one as soon as the file or its mode changes.
+%license %{_defaultlicensedir}/kernel-aurora-%{krel}
 
 %files core -f metadata.files
 %dir /usr/lib/modules/%{krel}
@@ -211,10 +268,15 @@ fi
 /usr/lib/modules/%{krel}/config
 /usr/lib/modules/%{krel}/System.map
 /usr/lib/modules/%{krel}/dtb-abi
+/usr/lib/modules/%{krel}/build
 /usr/lib/modules/%{krel}/dtb/
+%dir /usr/lib/modules/%{krel}/packages
+/usr/lib/modules/%{krel}/packages/%{release}
+
+%files devel
+/usr/src/kernels/%{krel}
 
 %files modules-extra -f modules.files
-%dir /usr/lib/modules/%{krel}/kernel
 
 %files -n aurora-userpages
 %license COPYING
@@ -222,6 +284,204 @@ fi
 %{_docdir}/aurora-userpages/
 
 %changelog
+* Thu Dec 31 2026 Aurora Silicon <hey@djdev.me> - 7.4.0-aurora29.1
+- Pin Fedora 45 kernel-aurora to dist-release-7.4.0-aurora29 (9a13b0f009c1).
+
+* Thu Dec 31 2026 Aurora Silicon <hey@djdev.me> - 7.4.0-aurora28.1
+- Linux 7.4, from aurora-silicon/linux at 79c84a7.
+- Macs with M1 and M2: corrected a graphics stall that could require a restart.
+- Macs with M5: corrected how the driver and graphics chip share work lists at sign-in.
+- Macs with M5: after a program stops the graphics chip, other programs no longer wait on it.
+- M4 Pro, M4 Max and M5 models: corrected two work-reuse issues in the graphics driver.
+- M4 Pro, M4 Max, M5 models, M6 and MacBook Neo: deep sleep works again after a graphics fault.
+
+* Tue Dec 29 2026 Aurora Silicon <hey@djdev.me> - 7.4.0-aurora27.1
+- Linux 7.4, from aurora-silicon/linux at ec75a78.
+- MacBook Air with M4: no more restart when signing in to KDE Plasma with
+  the display set to "Prefer color accuracy".
+- Macs with M5, M5 Pro or M5 Max no longer freeze when Center Stage or
+  another program uses the image scaler.
+- Wi-Fi and Bluetooth come back without errors after sleep on Macs with
+  M2 Pro, M2 Max, M2 Ultra or M3.
+- Wi-Fi reconnects faster after its driver was reloaded.
+- Virtual machines no longer stall at the start on the M4 Max.
+- Long HEVC recordings and streams without B-frames decode to the end.
+- The graphics chip leaves its heat limit even when a sensor reading
+  fails.
+
+* Mon Dec 28 2026 Aurora Silicon <hey@djdev.me> - 7.4.0-aurora26.1
+- Linux 7.4, from aurora-silicon/linux at 19fb5b8.
+- The fans of the 14-inch MacBook Pro with M2 Pro start in time under
+  heavy load, and both M2 Pro models use their own temperature sensors.
+- MacBook Neo on macOS 27.2 firmware: the built-in screen no longer goes
+  black while the optional capture indicator is shown.
+- USB devices in a dock stay connected when a display fails to start.
+- Wi-Fi on Macs with M5 Pro, M5 Max or M5 Ultra stalls less often.
+- One more Wi-Fi fix for the MacBook Neo.
+- MacBook Neo on macOS 27.2 firmware: colours without red, such as pure
+  green and blue, no longer appear black in Omarchy and Sway. Reported by
+  3looolyyy.
+- Don't lose the answer to the Secure Enclave's first request while the
+  driver starts; in a test this led to a restart in deep sleep.
+- Sleep lightly instead of restarting when the driver notices that the
+  Secure Enclave has stopped answering.
+- Many fixes for sleep, graphics, displays and Wi-Fi.
+- Add drivers for more USB, Thunderbolt and SD devices.
+
+* Sun Dec 27 2026 Aurora Silicon <hey@djdev.me> - 7.4.0-aurora24.1
+- Linux 7.4, from aurora-silicon/linux at 687a106.
+- Wi-Fi on the MacBook Neo no longer drops when a download starts.
+
+* Sat Dec 26 2026 Aurora Silicon <hey@djdev.me> - 7.4.0-aurora22.1
+- Linux 7.4, from aurora-silicon/linux at de3d42b.
+- Package the kernel that aurora-silicon/linux builds once for every
+  distribution, instead of compiling it here. uname -r is now
+  <version>-aurora<build>, the same on each of them.
+- Add kernel-aurora-devel, for modules built on the Mac.
+- Require aura 1.0.0b23.1, the Stage 2 this kernel is tested with.
+- Removing a kernel no longer leaves its empty module folders behind.
+- Add drivers for more USB Wi-Fi adapters, and require their firmware.
+
+* Sat Dec 26 2026 DjDeveloperr <hey@djdev.me> - 7.3.0-97.aurora
+- Bump Release for CONFIG_DEFAULT_MMAP_MIN_ADDR=65536 (#1213) so the
+  signed testing repository publishes cleanly with a fresh EVR.
+
+* Fri Dec 25 2026 Aurora Silicon <hey@djdev.me> - 7.3.0-96.aurora
+- Pin linux at 1ce5def3908e. More security fixes from Linux. Please
+  restart after this update. The built-in screen offers HDR only on Macs
+  where it was seen to work, and brightness changes fade evenly. Macs with
+  M1 to M3 finish waking the internal disk before they sleep again. A
+  laptop with a USB network adapter or dock no longer hangs on its way
+  into sleep.
+- Memory on Macs with M1 Pro and M1 Max stays fast after deep sleep. A rare
+  hang on waking, after activity on USB-C while the Mac went to sleep, should
+  be gone.
+- Leave out the kernel options of 7.3.0-95 for now: they come with a later
+  kernel, for all distributions together.
+
+* Thu Dec 24 2026 BL3IP <230514768+BL3IP@users.noreply.github.com> - 7.3.0-95.aurora
+- Enable KASLR, MGLRU, sched_ext, crash dumps, livepatch, fs-verity,
+  memory-failure handling, AF_XDP, I/O latency cgroups and hardened usercopy
+  in fedora.config, matching Fedora's kernel and aurora_defconfig.
+  validate-config.py now fails the build if Kconfig drops any of them, or
+  E0PD, which keeps KASLR from turning page table isolation on.
+
+* Thu Dec 24 2026 Aurora Silicon <hey@djdev.me> - 7.3.0-94.aurora
+- Pin linux at ecd83d78d58a. The fans start earlier under load on many
+  Macs that got very hot, among them the 14-inch MacBook Pro and the Mac
+  mini with M4 and the Mac mini with M6. On Macs with the base M5, a
+  program less often loses its picture when another one draws at the same
+  time.
+
+* Thu Dec 24 2026 Aurora Silicon <hey@djdev.me> - 7.3.0-93.aurora
+- Pin linux at 81b8fa8119c8. Security fixes from Linux for network,
+  Bluetooth, USB input and sound. Please install all updates and restart.
+
+* Thu Dec 24 2026 Aurora Silicon <hey@djdev.me> - 7.3.0-92.aurora
+- Pin linux at 2da6454c36e9. The left-back USB-C port of the 14-inch
+  MacBook Pro with M5 Pro works. Wrong or missing parts of the picture on
+  Macs with M3 and M4 and graphics crashes on Macs with M5 should no
+  longer happen. Macs with M5 Pro could restart when another computer on
+  the USB-C cable restarted twice during one sleep. On the Mac mini with
+  M6, the picture on HDMI stays on at start.
+  A MacBook that was started with its lid closed can sleep.
+
+* Wed Dec 23 2026 Aurora Silicon <hey@djdev.me> - 7.3.0-91.aurora
+- Pin linux at bcdb2948b321. On the 14-inch and 16-inch MacBook Pro with
+  M4 Pro, the keyboard and trackpad could stop working after a deep sleep
+  until the Mac was switched off; this should no longer happen. The
+  16-inch MacBook Pro with M5 Pro gets graphics acceleration.
+
+* Wed Dec 23 2026 Aurora Silicon <hey@djdev.me> - 7.3.0-89.aurora
+- Pin linux at 97e6863748ac. With KDE on a MacBook Air with M4, the
+  display could fail at the login screen and the Mac restart; this should
+  no longer happen. The keyboard light no longer gets brighter than under
+  macOS, and the 14-inch MacBook Pro with M4 no longer drives its screen
+  above 600 nits. Nothing else changes.
+
+* Wed Dec 23 2026 Aurora Silicon <hey@djdev.me> - 7.3.0-88.aurora
+- Pin linux at ad6dc4f47178. The MacBook Neo keeps its Wi-Fi when the
+  wireless country changes during a connection, for example when Australia
+  is chosen as the time zone. On the M2 Mac mini the driver no longer
+  sends the request after which the display firmware sometimes crashed at
+  start and left the HDMI monitor dark.
+  On the M4 Pro and M4 Max a USB 3 dock can no longer get into a loop of
+  resets when link power saving is on. Nothing else changes.
+
+* Wed Dec 23 2026 Aurora Silicon <hey@djdev.me> - 7.3.0-87.aurora
+- Pin linux at ecade607cd56. 80 fixes that Linux released for 7.3 up to
+  7.3.10, against data loss, crashes and security problems in file
+  systems, networking, Bluetooth and memory management. A Mac with a USB
+  disk in use now sleeps lightly instead of cutting the disk off. MacBook
+  Neo: Wi-Fi joins networks more reliably. M4 Macs and external monitors:
+  dark colours no longer turn black while the pointer is visible. M4 Pro
+  Macs no longer restart in deep sleep when the security chip driver is
+  missing. A crash in the graphics driver is fixed. The hardware video
+  decoder refuses broken H.264 and AV1 streams. Normal users can no longer
+  load BPF programs.
+
+* Tue Dec 22 2026 Aurora Silicon <hey@djdev.me> - 7.3.0-86.aurora
+- Pin linux at 461837dc6091. 14- and 16-inch MacBook Pro with M4 Pro: the
+  Mac goes into deep sleep with the lid closed or when told to sleep. A
+  USB-C hub or monitor no longer keeps it from going to sleep.
+
+* Tue Dec 22 2026 Aurora Silicon <hey@djdev.me> - 7.3.0-84.aurora
+- Pin linux at 94f58732cb79. MacBook Pro, Mac mini, Mac Studio and Mac
+  Pro with M2 Pro, M2 Max or M2 Ultra: Aurora starts again after an
+  install or update. MacBook Neo: the pointer shows on an external
+  monitor. MacBook Neo: the "Adjust for TV" setting no longer freezes an
+  external monitor. MacBook Pro with M4 Pro or M5 Pro: several quick
+  restarts no longer lead to Apple's "reinstall macOS" screen. MacBook
+  Pro with M5 Pro: the Mac can go back to sleep after Wi-Fi or Bluetooth
+  wakes it, instead of staying on with black screens. MacBook Neo: open
+  Wi-Fi networks without a password work.
+
+* Tue Dec 22 2026 Aurora Silicon <hey@djdev.me> - 7.3.0-83.aurora
+- Pin linux at 287804b7286c. MacBook Pro with M4 Pro or M5 Pro: several
+  quick restarts no longer lead to Apple's "reinstall macOS" screen.
+  MacBook Pro with M5 Pro: the Mac can go back to sleep after Wi-Fi or
+  Bluetooth wakes it, instead of staying on with black screens. MacBook
+  Neo: open Wi-Fi networks without a password work.
+
+* Tue Dec 22 2026 Aurora Silicon <hey@djdev.me> - 7.3.0-82.aurora
+- Pin linux at 9a11280f695c, the last tested 7.3 main (a8f87bd4b157)
+  with SME hidden by default again. Electron apps older than version 45
+  crash at start on M4 and newer Macs when SME is shown. External
+  monitors on the MacBook Neo work with the default graphics driver.
+
+* Mon Dec 21 2026 Aurora Silicon <hey@djdev.me> - 7.3.0-80.aurora
+- Pin linux at 14684aee7579. Drop linux#7095. It froze the screen under
+  Hyprland on M4 Macs, because every frame with the hardware cursor was
+  refused. Nothing else changes.
+
+* Mon Dec 21 2026 Aurora Silicon <hey@djdev.me> - 7.3.0-79.aurora
+- Pin linux main at 5d87fa79150a. Fix the M1/M2 GPU stall under sustained
+  compute (linux#7126), the brcmfmac flowring use-after-free (linux#7109),
+  stale GPU page lists after reclaim (linux#7105) and the queue slot race on
+  M1/M2 with drm_aurora (linux#7160). Also linux#7163 and linux#7164.
+
+* Sun Dec 20 2026 Aurora Silicon <hey@djdev.me> - 7.3.0-78.aurora
+- Pin linux main at 9e644d8c8d06: J700 external 4K60 DP PIODMA + legacy
+  DTB fallback (linux#7060), Classic agx_stats freq telemetry (linux#7064),
+  M4 Max render park (linux#6797), and ANS/dm-inlinecrypt fixes (#7066-#7069).
+
+* Sun Dec 20 2026 Aurora Silicon <hey@djdev.me> - 7.3.0-77.aurora
+- Pin linux main at c0afbd055f33 for the MacBook Neo display and backlight
+  fix. Accept low DCP firmware IOVAs in high DMA windows (linux#7053).
+
+* Sun Dec 20 2026 Aurora Silicon <hey@djdev.me> - 7.3.0-76.aurora
+- Pin linux main at cd1edf5a5154: linux#6910 (drm/aurora M3+ default +
+  drm/asahi coexistence with CONFIG_DRM_AURORA=m and CONFIG_DRM_ASAHI=m),
+  linux#6997 (fw27 external swap latch), linux#7023 (T8152 S2R), linux#7025,
+  and linux#7026 (drm/aurora agx_stats sysfs telemetry).
+- Refresh kernel-aurora/config to set CONFIG_DRM_ASAHI=m and
+  CONFIG_DRM_AURORA=m matching arch/arm64/configs/asahi.config.
+
+* Sun Dec 20 2026 Ryan Murray <ryan@aurorasilicon.org> - 7.3.0-75.aurora
+- Pin linux rtb-1 at eaa4888ea110: linux#6949 (T8152 M6 Mac mini: accept the
+  Stage 2 SEP DART handoff, backport of #6911), linux#6802 (IOMFB surfaces on
+  all boards), linux#6823 (T6050 ISP to ANE link) and linux#6813 (rtb-1 DT
+  checks), on top of 87d21ba7.
 * Fri Dec 18 2026 Aurora Silicon <hey@djdev.me> - 7.3.0-74
 - Pin linux rtb-1 at 87d21ba70286: linux#6805 (ADT wake-reasons and sleep-ssps),
   linux#6827 (J813 WoWLAN s2idle MSI wake forwarding), and linux#6817 (Neo

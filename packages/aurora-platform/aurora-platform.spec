@@ -3,7 +3,7 @@
 
 Name: aurora-platform
 Version: 44
-Release: 83%{?dist}
+Release: 104%{?dist}
 Summary: Aurora Apple Silicon hardware stack
 License: MIT
 URL: https://github.com/aurora-silicon/fedora-aurora
@@ -24,9 +24,6 @@ Requires: kernel-aurora aura uboot-aurora aurora-release aurora-logos aurora-fir
 # keeps them off.
 Recommends: (aurora-gamemode if (plasma-workspace or gnome-shell))
 Recommends: (aurora-avd-codecs if libva-v4l2-request-avd)
-%if 0%{?fedora} >= 45
-Recommends: (aurora-mpv-defaults = %{version}-%{release} if (plasma-workspace or gnome-shell))
-%endif
 
 Source100: README
 Source101: aurora-platform-core.conf
@@ -89,6 +86,16 @@ Source162: 66-aurora-ddc-i2c.rules
 Source163: 90-aurora-shutdown-timeouts.conf
 Source164: 90-aurora-user-shutdown-timeouts.conf
 Source165: 63-aurora-wake-usb-hid.rules
+Source166: 90-aurora-egpu-initrd.conf
+Source167: 04-iscsi
+Source168: aurora-install-keys
+Source169: aurora-install-keys.service
+Source170: mthp-8gb.conf
+Source171: journald-8gb.conf
+Source172: aurora-mem-8gb.service
+Source173: aurora-mem-8gb.conf
+Source174: 50-aurora-mem-8gb
+Source175: aurora-indexer-8gb.conf
 
 %description
 Aurora Apple Silicon hardware stack.
@@ -122,6 +129,10 @@ Requires: aurora-wifi-firmware
 # use VA-API decode in hardware (images install it; this brings it to Macs
 # that update with dnf).
 Requires: avd-fw libva-v4l2-request-avd
+# Dragon Player looks for FFmpeg's decoder named "h264". The VA driver and
+# libopenh264 alone cannot provide it. Cover upgrades with weak dependencies
+# disabled and allow an existing full FFmpeg installation.
+Requires: ((libavcodec-freeworld or ffmpeg-libs) if dragon)
 # Rusticl OpenCL for the Apple GPU (images install it; this brings it to
 # Macs that update with dnf, which otherwise keep running without an ICD).
 Requires: mesa-aurora-libOpenCL
@@ -148,6 +159,8 @@ Requires: bolt
 Requires: tuned
 Requires: aurora-power-budget
 Requires: aurora-cec
+# Settings of this Mac from a terminal, such as "aurora-control notch off".
+Requires: aurora-control
 # Wake for network access (magic packet) follows the power adapter.
 Requires: ethtool iw
 Requires: python3
@@ -208,12 +221,17 @@ Wi-Fi and Bluetooth use firmware provisioned for the target Mac by Aurora.
 
 %if 0%{?fedora} >= 45
 %package -n aurora-mpv-defaults
-Summary: mpv hardware decoding defaults for Aurora desktops
-Requires: mpv
+Summary: mpv hardware decoding and SDR defaults for Aurora desktops
+# These settings follow mpv, not the other way round: dnf adds them when the
+# owner installs mpv.
+Supplements: mpv
 
 %description -n aurora-mpv-defaults
-Install mpv with automatic selection of a safe hardware decoder.
-System and user configuration can override the default.
+Configure mpv for Apple silicon desktops: select a safe hardware decoder
+automatically, disable redundant Vulkan async compute and transfer queues,
+and disable Wayland colorspace hinting on standard-gamut SDR video while
+preserving wide-gamut SDR and HDR passthrough on wide-gamut/XDR/HDR panels.
+System and user configuration can override the defaults.
 %endif
 
 %package -n aurora-gnome-topbar
@@ -260,6 +278,8 @@ install -Dm755 %{SOURCE106} %{buildroot}%{_prefix}/lib/dracut/modules.d/91aurora
 install -Dm755 %{SOURCE107} %{buildroot}%{_prefix}/lib/dracut/modules.d/91aurora-early-kms/aurora-early-kms.sh
 install -Dm755 %{SOURCE119} %{buildroot}%{_prefix}/lib/dracut/modules.d/91aurora-early-kms/aurora-early-kms-wait.sh
 install -Dpm0644 %{SOURCE114} %{buildroot}%{_prefix}/lib/dracut/dracut.conf.d/90-aurora-ane.conf
+install -Dpm0644 %{SOURCE166} %{buildroot}%{_prefix}/lib/dracut/dracut.conf.d/90-aurora-egpu-initrd.conf
+install -Dpm0755 %{SOURCE167} %{buildroot}%{_sysconfdir}/NetworkManager/dispatcher.d/04-iscsi
 install -Dm755 %{SOURCE108} %{buildroot}%{_libexecdir}/aurora/aurora-grub-console
 install -Dm755 %{SOURCE117} %{buildroot}%{_libexecdir}/aurora/aurora-grub-uuid
 install -Dm644 %{SOURCE112} %{buildroot}%{_prefix}/lib/tuned/profiles/aurora-performance/tuned.conf
@@ -303,16 +323,33 @@ install -Dm644 %{SOURCE127} %{buildroot}%{_unitdir}/aurora-power-defaults.servic
 # are not Apple silicon Macs.
 install -d %{buildroot}%{_unitdir}/sysinit.target.wants
 ln -s ../aurora-power-defaults.service %{buildroot}%{_unitdir}/sysinit.target.wants/aurora-power-defaults.service
+# The BrlAPI key is made on each Mac, once, before anything uses it.
+install -Dm755 %{SOURCE168} %{buildroot}%{_libexecdir}/aurora/aurora-install-keys
+install -Dm644 %{SOURCE169} %{buildroot}%{_unitdir}/aurora-install-keys.service
+ln -s ../aurora-install-keys.service %{buildroot}%{_unitdir}/sysinit.target.wants/aurora-install-keys.service
 install -Dm644 %{SOURCE118} %{buildroot}%{_prefix}/lib/systemd/system.conf.d/90-aurora-reboot-watchdog.conf
 install -Dm644 %{SOURCE161} %{buildroot}%{_prefix}/lib/systemd/system.conf.d/90-aurora-mount-ratelimit.conf
 install -Dm644 %{SOURCE163} %{buildroot}%{_prefix}/lib/systemd/system.conf.d/90-aurora-shutdown-timeouts.conf
-install -Dm644 %{SOURCE162} %{buildroot}%{_prefix}/lib/systemd/user.conf.d/90-aurora-shutdown-timeouts.conf
+install -Dm644 %{SOURCE164} %{buildroot}%{_prefix}/lib/systemd/user.conf.d/90-aurora-shutdown-timeouts.conf
 install -Dm644 %{SOURCE137} %{buildroot}%{_prefix}/lib/systemd/user/app.slice.d/50-aurora-oomd.conf
 install -Dm644 %{SOURCE138} %{buildroot}%{_unitdir}/user.slice.d/50-aurora-session-protect.conf
 install -Dm644 %{SOURCE138} %{buildroot}%{_unitdir}/user-.slice.d/50-aurora-session-protect.conf
 install -Dm644 %{SOURCE139} %{buildroot}%{_unitdir}/user@.service.d/50-aurora-session-protect.conf
 install -Dm644 %{SOURCE140} %{buildroot}%{_prefix}/lib/systemd/user/session.slice.d/50-aurora-session-protect.conf
 install -Dm644 %{SOURCE160} %{buildroot}%{_tmpfilesdir}/99-aurora-mthp-2m.conf
+# Macs with <= 9 GiB RAM (aurora-platform#230): switch 2 MiB mTHP to madvise
+# with khugepaged/max_ptes_none=0, trim glibc malloc arenas/THP, cap volatile
+# journald tmpfs at 32 MiB, and gate background content indexers to > 9 GiB.
+install -Dm644 %{SOURCE170} %{buildroot}%{_prefix}/lib/aurora/mthp-8gb.conf
+install -Dm644 %{SOURCE171} %{buildroot}%{_prefix}/lib/aurora/journald-8gb.conf
+install -Dm644 %{SOURCE172} %{buildroot}%{_unitdir}/aurora-mem-8gb.service
+install -Dm644 %{SOURCE173} %{buildroot}%{_unitdir}/systemd-tmpfiles-setup.service.d/50-aurora-mem-8gb.conf
+install -Dm644 %{SOURCE173} %{buildroot}%{_unitdir}/systemd-journald.service.d/50-aurora-mem-8gb.conf
+install -Dm755 %{SOURCE174} %{buildroot}%{_prefix}/lib/systemd/system-environment-generators/50-aurora-mem-8gb
+install -Dm755 %{SOURCE174} %{buildroot}%{_prefix}/lib/systemd/user-environment-generators/50-aurora-mem-8gb
+for unit in kde-baloo.service localsearch-3.service tracker-miner-fs-3.service; do
+  install -Dm644 %{SOURCE175} %{buildroot}%{_prefix}/lib/systemd/user/${unit}.d/50-aurora-mem-8gb.conf
+done
 install -Dm644 %{SOURCE121} %{buildroot}%{_prefix}/lib/kdump/dracut.conf.d/99-zz-aurora.conf
 install -Dm644 %{SOURCE122} %{buildroot}%{_unitdir}/kdump.service.d/50-aurora-kdump.conf
 install -Dm755 %{SOURCE123} %{buildroot}%{_libexecdir}/aurora/aurora-kdump-setup
@@ -402,6 +439,8 @@ fi
 %{_libexecdir}/aurora/aurora-irq-steerable
 %{_unitdir}/aurora-power-defaults.service
 %{_unitdir}/sysinit.target.wants/aurora-power-defaults.service
+%{_unitdir}/aurora-install-keys.service
+%{_unitdir}/sysinit.target.wants/aurora-install-keys.service
 %{_unitdir}/aurora-wifi-regdom.service
 %{_unitdir}/aurora-wifi-regdom.timer
 %{_unitdir}/multi-user.target.wants/aurora-wifi-regdom.service
@@ -428,12 +467,31 @@ fi
 %{_unitdir}/user@.service.d/50-aurora-session-protect.conf
 %{_prefix}/lib/systemd/user/session.slice.d/50-aurora-session-protect.conf
 %{_tmpfilesdir}/99-aurora-mthp-2m.conf
+%dir %{_prefix}/lib/aurora
+%{_prefix}/lib/aurora/mthp-8gb.conf
+%{_prefix}/lib/aurora/journald-8gb.conf
+%{_unitdir}/aurora-mem-8gb.service
+%dir %{_unitdir}/systemd-tmpfiles-setup.service.d
+%{_unitdir}/systemd-tmpfiles-setup.service.d/50-aurora-mem-8gb.conf
+%dir %{_unitdir}/systemd-journald.service.d
+%{_unitdir}/systemd-journald.service.d/50-aurora-mem-8gb.conf
+%{_prefix}/lib/systemd/system-environment-generators/50-aurora-mem-8gb
+%{_prefix}/lib/systemd/user-environment-generators/50-aurora-mem-8gb
+%dir %{_prefix}/lib/systemd/user/kde-baloo.service.d
+%{_prefix}/lib/systemd/user/kde-baloo.service.d/50-aurora-mem-8gb.conf
+%dir %{_prefix}/lib/systemd/user/localsearch-3.service.d
+%{_prefix}/lib/systemd/user/localsearch-3.service.d/50-aurora-mem-8gb.conf
+%dir %{_prefix}/lib/systemd/user/tracker-miner-fs-3.service.d
+%{_prefix}/lib/systemd/user/tracker-miner-fs-3.service.d/50-aurora-mem-8gb.conf
 %{_prefix}/lib/dracut/modules.d/91aurora-usb4/
 %{_prefix}/lib/dracut/modules.d/91aurora-early-kms/
 %{_prefix}/lib/dracut/dracut.conf.d/90-aurora-ane.conf
+%{_prefix}/lib/dracut/dracut.conf.d/90-aurora-egpu-initrd.conf
+%config(noreplace) %{_sysconfdir}/NetworkManager/dispatcher.d/04-iscsi
 %{_libexecdir}/aurora/aurora-grub-console
 %{_libexecdir}/aurora/aurora-grub-uuid
 %{_libexecdir}/aurora/aurora-ppd-config
+%{_libexecdir}/aurora/aurora-install-keys
 %{_libexecdir}/aurora/aurora-wake-for-network
 %{_libexecdir}/aurora/aurora-wifi-regdom
 %dir %{_prefix}/lib/tuned/profiles/aurora-performance
@@ -481,6 +539,102 @@ fi
 %{_unitdir}/user@.service.d/60-aurora-gdm-monitors-sync.conf
 
 %changelog
+* Thu Dec 31 2026 DjDeveloperr <hey@djdev.me> - 44-104
+- aurora-mpv-defaults: disable redundant Vulkan async compute/transfer
+  queues and add the [aurora-sdr] conditional profile to turn off
+  target-colorspace-hint on standard-gamut SDR video while preserving
+  wide-gamut SDR and HDR passthrough.
+
+* Thu Dec 31 2026 Zeknes <zeknes@163.com> - 44-103
+- aurora-platform-core: set khugepaged/max_ptes_none to 0 in
+  99-aurora-mthp-2m.conf so Linux 7.4 sub-PMD mTHP collapse does not warn and
+  fall back from unsupported 256 on > 9 GiB 16 KiB-page Macs.
+
+* Mon Dec 28 2026 DjDeveloperr <hey@djdev.me> - 44-102
+- aurora-platform-core: drop MALLOC_TRIM_THRESHOLD_=65536 and
+  glibc.malloc.trim_threshold=65536 from 50-aurora-mem-8gb so glibc keeps
+  its dynamic mmap threshold (matching aurora-platform#230).
+
+* Sun Dec 27 2026 DjDeveloperr <hey@djdev.me> - 44-101
+- aurora-platform-core: add low-RAM (<= 9 GiB) memory diet defaults from
+  aurora-platform#230 (2 MiB mTHP madvise + khugepaged max_ptes_none=0,
+  glibc malloc arena/THP/trim environment generators, 32 MiB volatile
+  journald cap, and > 9 GiB gating for Baloo/LocalSearch content indexers).
+
+* Wed Dec 23 2026 Ryan Murray <ryan@aurorasilicon.org> - 44-100
+- Keep the driver of Intel eGPUs (xe), which Linux 7.4 builds, out of the
+  image's initrd, like those for AMD and NVIDIA.
+
+* Wed Dec 23 2026 Ryan Murray <ryan@aurorasilicon.org> - 44-99
+- aurora-wifi-regdom: don't set the Wi-Fi country while Wi-Fi is connected or
+  joining. On the MacBook Neo that ended the connection, for example after
+  choosing the time zone in the setup assistant. The country now follows once
+  Wi-Fi is disconnected, or at the next start before NetworkManager.
+
+* Tue Dec 22 2026 Ryan Murray <ryan@aurorasilicon.org> - 44-98
+- aurora-platform-core: make the BrlAPI key on each Mac, once, before the
+  services that use it (aurora-install-keys.service). A key the owner made or
+  replaced stays.
+
+* Tue Dec 22 2026 Ryan Murray <ryan@aurorasilicon.org> - 44-95
+- aurora-gnome-topbar: run aurora-gdm-monitors-sync with Python's isolated
+  mode, so it uses only the system's Python modules.
+
+* Tue Dec 22 2026 Ryan Murray <ryan@aurorasilicon.org> - 44-94
+- Require aurora-control from aurora-platform-core: "aurora-control notch on"
+  and "off" show or hide the notch area of the built-in screen.
+
+* Tue Dec 22 2026 Ryan Murray <ryan@aurorasilicon.org> - 44-93
+- aurora-mpv-defaults: stop installing mpv on GNOME and Plasma, where it became
+  the default video player. The settings now arrive with mpv when the owner
+  installs it. An update keeps mpv on installed systems.
+
+* Tue Dec 22 2026 Ryan Murray <ryan@aurorasilicon.org> - 44-92
+- aurora-gnome-topbar: load the extension in GNOME Initial Setup (session
+  mode initial-setup) too. It is the first screen of a new install and its
+  top bar ran without the notch split and corner inset.
+
+* Tue Dec 22 2026 DjDeveloperr <hey@djdev.me> - 44-91
+- Stop arming wake-on-anything WoWLAN in aurora-wake-for-network for Wi-Fi
+  drivers without magic-packet support (fixes immediate s2idle wakeups on AC
+  with Apple Centauri N1), and disarm any stale any trigger left armed.
+
+* Tue Dec 22 2026 Ryan Murray <ryan@aurorasilicon.org> - 44-90
+- aurora-gnome-topbar: don't wait forever when a user's monitors.xml is a
+  named pipe, which could keep the login screen from starting.
+
+* Mon Dec 21 2026 Ryan Murray <ryan@aurorasilicon.org> - 44-89
+- aurora-gnome-topbar: line the top-bar pills up with the rounded display
+  corner instead of moving them in by the whole corner radius.
+
+* Mon Dec 21 2026 DjDeveloperr <43033058+DjDeveloperr@users.noreply.github.com> - 44-88
+- Require a native H.264 decoder on Dragon Player installations (#486).
+
+* Mon Dec 21 2026 Ryan Murray <ryan@aurorasilicon.org> - 44-87
+- Keep the distribution default for device waits during startup. Preserve
+  the system service stop and abort timeouts.
+- Install the user service timeout configuration from Source164. Source162
+  contains the DDC udev rules.
+
+* Mon Dec 21 2026 Ryan Murray <ryan@aurorasilicon.org> - 44-86
+- aurora-wifi-regdom.service: LogLevelMax=notice and SyslogLevel=warning.
+  Its timer runs it every minute, and each run logged three info lines from
+  the service manager (about 4300 a day); the helper's diagnostics are now
+  logged as warnings and kept.
+
+* Mon Dec 21 2026 Ryan Murray <ryan@aurorasilicon.org> - 44-85
+- Replace iscsi-initiator-utils' NetworkManager dispatcher script 04-iscsi
+  with one that reloads iscsi.service only while it runs. Its unconditional
+  reload queued a job for the inactive unit that waited for
+  network-online.target, and remote-fs.target, systemd-user-sessions and
+  the login screen waited for that job: about 5 s on every boot on Wi-Fi.
+
+* Sun Dec 20 2026 Ryan Murray <ryan@aurorasilicon.org> - 44-84
+- Keep the PCIe eGPU DRM drivers (amdgpu, radeon, nouveau) and their AMD and
+  NVIDIA firmware out of the initramfs (90-aurora-egpu-initrd.conf). The
+  image's generic initramfs carried them through dracut's drm module; they
+  load from the real root after switch-root.
+
 * Tue Dec 15 2026 DjDeveloperr <hey@djdev.me> - 44-83
 - Match drm/aurora (drm_aurora) and per-generation drm/asahi platform drivers
   (aurora-g15, aurora-g16, aurora-g18) in 62-aurora-gpu-render-only.rules.

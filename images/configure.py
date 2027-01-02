@@ -49,6 +49,8 @@ PACKAGES = {
         # The tg3 driver needs tigon/tg357766.bin for BCM57766 Ethernet.
         "linux-firmware",
         "amd-gpu-firmware", "intel-gpu-firmware", "nvidia-gpu-firmware",
+        # USB Wi-Fi adapters work when plugged in, also as the only way online.
+        "mt7xxx-firmware", "realtek-firmware",
         # Flatpak apps load GL and Vulkan from the runtime's GL extension, not
         # the host: without GL.aurora they run Flathub's GL.default Mesa.
         "aurora-flatpak-gl",
@@ -94,8 +96,8 @@ STOCK_FIRMWARE = [
     "intel-audio-firmware", "intel-npu-firmware",
     "iwlbluetooth-firmware", "iwlegacy-firmware", "iwlwifi-dvm-firmware",
     "iwlwifi-mld-firmware", "iwlwifi-mvm-firmware", "libertas-firmware",
-    "mt7xxx-firmware", "nxpwireless-firmware",
-    "qcom-firmware", "qcom-wwan-firmware", "realtek-firmware", "tiwilink-firmware",
+    "nxpwireless-firmware",
+    "qcom-firmware", "qcom-wwan-firmware", "tiwilink-firmware",
 ]
 EXCLUDED = {
     "components/base.xml": ("Common", STOCK_FIRMWARE),
@@ -105,7 +107,20 @@ EXCLUDED = {
         "imsettings", "imsettings-libs", "imsettings-gsettings", "imsettings-plasma",
         "im-chooser", "im-chooser-common",
     ]),
+    # Fedora 45 defaults to kmscon on VTs, which leaves some panels (e.g. J604,
+    # J700) black from the login prompt onward while login still runs invisibly.
+    # Upstream Minimal also requests initial-setup, which requires kmscon >= 10.0.1
+    # and is superseded by aurora-firstboot. Keep Fedora Minimal on getty.
+    "platforms/minimal.xml": ("Minimal", [
+        "initial-setup", "kmscon", "kmscon-freetype", "kmscon-pango", "kmscon-gl",
+    ]),
 }
+MINIMAL_GETTY_PRESET = """# Keep Fedora Minimal on getty until kmscon works across all Macs.
+# Sorts before Fedora 45's 90-default.preset, which enables kmsconvt@.service
+# and disables getty@.service.
+disable kmsconvt@.service
+enable getty@.service
+"""
 # Quiet by default: the splash (desktops) or a clean console, with failures
 # still reported. systemd shows status only when a unit fails or stalls.
 QUIET_BOOT = ["quiet", "loglevel=3", "rd.udev.log_level=3", "systemd.show_status=auto"]
@@ -120,6 +135,7 @@ REPLACED = {
     "linux-firmware-vendor", "update-m1n1",
     "alsa-ucm-asahi", "mesa-dri-drivers", "mesa-vulkan-drivers", "mesa-va-drivers",
     "fedora-release", "fedora-release-workstation", "fedora-release-kde",
+    "initial-setup",
 }
 
 
@@ -145,6 +161,14 @@ def write_xml(tree, path):
     tree.write(path, encoding="utf-8", xml_declaration=True)
 
 
+# KIWI writes its own dnf5 configuration and ignores the host's, so a mirror
+# that sends 1 kB/s would keep the build waiting. KIWI runs this script on the
+# file it writes for each Fedora repository; dnf5 then changes to another mirror.
+REPOSITORY_SPEED = "repository-speed.sh"
+REPOSITORY_SPEED_SCRIPT = """#!/bin/bash
+set -euo pipefail
+printf 'minrate=200k\\ntimeout=15\\n' >> "$1"
+"""
 EDGE_REPOSITORY_URL = "https://aurorasilicon.org/fedora-aurora/$releasever/edge/aarch64"
 
 
@@ -211,6 +235,19 @@ def prepare(source, destination, profile, repository_url, key, fingerprint, lock
     with fstab_script.open("a") as script:
         script.write(ESP_FSCK)
 
+    # KIWI runs this in the image root last, after every package is installed.
+    last = destination / "pre_disk_sync.sh"
+    text = last.read_text()
+    if text.count("\nexit 0\n") != 1:
+        raise ValueError("upstream final image script changed; review the integration")
+    last.write_text(text.replace("\nexit 0\n", """
+# aurora-install-keys makes the BrlAPI key on each Mac at its first boot.
+rm -f /etc/brlapi.key
+
+exit 0
+"""))
+
+    (destination / REPOSITORY_SPEED).write_text(REPOSITORY_SPEED_SCRIPT)
     # No Asahi kernel, bootloader or branding repository can replace Aurora RPMs.
     (destination / "repositories/asahi.xml").unlink()
     for path in destination.rglob("*.xml"):
@@ -232,6 +269,7 @@ def prepare(source, destination, profile, repository_url, key, fingerprint, lock
                     raise ValueError(f"upstream repository {parent.get('alias')} has no signing key; "
                                      "review the integration")
                 parent.set("package_gpgcheck", "true")
+                parent.set("customize", REPOSITORY_SPEED)
             for node in list(parent):
                 if node.tag == "package" and node.get("name") in REPLACED | set(STOCK_FIRMWARE):
                     parent.remove(node)
@@ -258,14 +296,9 @@ def prepare(source, destination, profile, repository_url, key, fingerprint, lock
             node.set("from", "this://./repositories/aurora.xml")
     write_xml(tree, destination / "config.xml")
 
-    packages_by_component = PACKAGES.copy()
-    if lock["fedora_release"] == "45":
-        component = "components/desktop-environments.xml"
-        desktop_profile, desktop_packages = packages_by_component[component]
-        packages_by_component[component] = (desktop_profile, [*desktop_packages, "aurora-mpv-defaults"])
     additions = [
         *((name, selected_profile, packages, "package", False)
-          for name, (selected_profile, packages) in packages_by_component.items()),
+          for name, (selected_profile, packages) in PACKAGES.items()),
         *((name, selected_profile, packages, "package", True)
           for name, groups in PROFILE_PACKAGES.items()
           for selected_profile, packages in groups),
@@ -315,6 +348,10 @@ def prepare(source, destination, profile, repository_url, key, fingerprint, lock
     repo_dir = destination / "root/etc/yum.repos.d"
     repo_dir.mkdir(parents=True, exist_ok=True)
     (repo_dir / "aurora.repo").write_text(repo_text)
+    if profile == "fedora-minimal":
+        preset_dir = destination / "root/usr/lib/systemd/system-preset"
+        preset_dir.mkdir(parents=True, exist_ok=True)
+        (preset_dir / "80-aurora-minimal-getty.preset").write_text(MINIMAL_GETTY_PRESET)
     config = destination / "config.sh"
     text = config.read_text()
     if "kernel-16k-core" not in text:
@@ -325,6 +362,16 @@ def prepare(source, destination, profile, repository_url, key, fingerprint, lock
         r"(?m)(?:^##.*\n)*^systemctl enable asahi-(?:setup-swap|extras)-firstboot\.service\n", "", text)
     if enabled != 2:
         raise ValueError("upstream first-boot units changed; review the integration")
+    # Aurora's own first-boot handles Minimal owner setup and disk encryption;
+    # upstream initial-setup requires kmscon >= 10.0.1 and finalize-image disables it anyway.
+    text, initial_setup = re.subn(
+        r'(?m)^if \[\[ "\$kiwi_profiles" != \*"GNOME"\* \]\] && \[\[ "\$kiwi_profiles" != \*"KDE"\* \]\]; then\n'
+        r'(?:^[ \t]*##.*\n|^[ \t]*systemctl enable initial-setup\.service\n|^[ \t]*touch /etc/reconfigSys\n)+^fi\n',
+        "",
+        text,
+    )
+    if initial_setup != 1:
+        raise ValueError("upstream initial-setup handling changed; review the integration")
     if text.count("\nexit 0\n") != 1:
         raise ValueError("upstream image configuration exit changed; review the integration")
     # Check the RPM's preset result inside the assembled image. A build must
@@ -337,6 +384,17 @@ systemctl preset-all
 if [[ "$(systemctl get-default)" != @DEFAULT_TARGET@ ]]; then
     echo 'The image must boot to @DEFAULT_TARGET@' >&2
     exit 1
+fi
+# The default target is set only now, after aurora-release's %posttrans ran,
+# so give a desktop image Fedora's desktop firewalld defaults here
+# (FedoraWorkstation zone: AirPlay, DLNA and other desktop features receive).
+if [[ -e /etc/firewalld/firewalld-workstation.conf ]]; then
+    /usr/libexec/aurora-release/firewalld-desktop-defaults
+    if [[ "$(systemctl get-default)" == graphical.target &&
+          "$(readlink /etc/firewalld/firewalld.conf)" != firewalld-workstation.conf ]]; then
+        echo 'Desktop images must use the FedoraWorkstation firewalld zone' >&2
+        exit 1
+    fi
 fi
 if [[ -e /etc/xdg/autostart/imsettings-start.desktop ]]; then
     echo 'imsettings would fail to start on every login' >&2
@@ -358,6 +416,25 @@ if [[ -f /usr/lib/systemd/system/gdm.service &&
     echo 'GNOME images must create the owner with GNOME Initial Setup' >&2
     exit 1
 fi
+# GDM gives GNOME Initial Setup a temporary user and needs only its group, which
+# is all GNOME's own package adds. Fedora's adds a real user of the same name:
+# the first session then runs with the wrong user ID and fails, and the text
+# console shows until GDM has started a second one.
+if grep -Eqs '^u!? +gnome-initial-setup ' /usr/lib/sysusers.d/gnome-initial-setup.conf; then
+    mkdir -p /etc/sysusers.d /etc/tmpfiles.d
+    echo 'g gnome-initial-setup -' >/etc/sysusers.d/gnome-initial-setup.conf
+    echo 'd /var/lib/gnome-initial-setup 0755 root gnome-initial-setup -' \
+        >/etc/tmpfiles.d/gnome-initial-setup.conf
+    if grep -q '^gnome-initial-setup:' /etc/passwd; then
+        userdel gnome-initial-setup
+    fi
+    systemd-sysusers gnome-initial-setup.conf
+    if grep -q '^gnome-initial-setup:' /etc/passwd ||
+       ! grep -q '^gnome-initial-setup:' /etc/group; then
+        echo 'GNOME Initial Setup must have a group and no user of its own' >&2
+        exit 1
+    fi
+fi
 if [[ -f /usr/lib/systemd/system/gdm.service ]] && ! rpm -q gnome-extensions-app >/dev/null; then
     echo 'GNOME images must ship gnome-extensions-app' >&2
     exit 1
@@ -373,7 +450,7 @@ if [[ -f /usr/lib/systemd/system/kmsconvt@.service &&
     echo 'kmsconvt@tty1.service must wait for Aurora first-boot setup in this image' >&2
     exit 1
 fi
-if [[ -f /usr/share/plymouth/themes/aurora/aurora.plymouth &&
+@MINIMAL_CONSOLE_CHECK@if [[ -f /usr/share/plymouth/themes/aurora/aurora.plymouth &&
       "$(plymouth-set-default-theme)" != aurora ]]; then
     echo 'Desktop images must boot to the Aurora splash' >&2
     exit 1
@@ -427,7 +504,28 @@ fi
 
 exit 0
 '''
+    minimal_console_check = """# Fedora Minimal uses getty on tty1 and dynamically spawned VTs (autovt@),
+# not kmscon. 80-aurora-minimal-getty.preset overrides Fedora 45's
+# 90-default.preset before systemctl preset-all above.
+if [[ -e /usr/lib/systemd/system/kmsconvt@.service ]]; then
+    echo 'Minimal images must not ship kmscon' >&2
+    exit 1
+fi
+if [[ -e /usr/lib/systemd/system/initial-setup.service || -e /etc/reconfigSys ]]; then
+    echo 'Minimal images must not ship or enable initial-setup' >&2
+    exit 1
+fi
+if [[ "$(systemctl is-enabled getty@tty1.service || true)" != enabled ]]; then
+    echo 'Minimal images must enable getty@tty1.service' >&2
+    exit 1
+fi
+if [[ "$(basename "$(readlink /etc/systemd/system/autovt@.service || true)")" != getty@.service ]]; then
+    echo 'Minimal images must point autovt@.service at getty@.service' >&2
+    exit 1
+fi
+""" if profile == "fedora-minimal" else ""
     checks = checks.replace("@DEFAULT_TARGET@", DEFAULT_TARGETS[profile])
+    checks = checks.replace("@MINIMAL_CONSOLE_CHECK@", minimal_console_check)
     text = text.replace("\nexit 0\n", checks.replace("@SIGNING_FINGERPRINT@", fingerprint))
     if build_repository is not None:
         # aurora-repos can install its own copy of the repo file during bootstrap.
@@ -451,7 +549,7 @@ exit 0
                    "boot_manager": "grub2", "initramfs": "dracut"},
         "packages": {
             name: [*packages, *(pkg for _, extra in PROFILE_PACKAGES.get(name, []) for pkg in extra)]
-            for name, (_, packages) in packages_by_component.items()
+            for name, (_, packages) in PACKAGES.items()
         },
         "excluded_packages": {name: packages for name, (_, packages) in EXCLUDED.items()},
         "build_command": ["kiwi-ng", "--target-arch=aarch64", "--type=oem", f"--profile={PROFILES[profile]}",

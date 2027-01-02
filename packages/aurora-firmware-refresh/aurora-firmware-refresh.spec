@@ -1,8 +1,8 @@
-%global commit d0b3b71d2f1f387edb196a13b6dda0f2f8fa524e
+%global commit 8d200571a43064aa2e970727745671205d654729
 %global refreshdir %{_prefix}/lib/aurora-firmware-refresh
 
 Name: aurora-firmware-refresh
-Version: 20261215
+Version: 20261221
 Release: 1%{?dist}
 Summary: Refresh the firmware supplied by the Aurora installer
 License: MIT
@@ -54,6 +54,15 @@ PYTHONPATH=%{buildroot}%{refreshdir} %{python3} -B %{SOURCE2}
 %{refreshdir}/
 
 %changelog
+* Mon Dec 21 2026 Ryan Murray <ryan@aurorasilicon.org> - 20261221-1
+- Leave update-aura's temporary ESP mount to its owner.
+
+* Sat Dec 19 2026 DjDeveloperr <43033058+DjDeveloperr@users.noreply.github.com> - 20261219-1
+- Use the same installer firmware helpers as aurora-wifi-firmware.
+
+* Fri Dec 18 2026 Ryan Murray <ryan@aurorasilicon.org> - 20261218-1
+- Ignore AppleDouble and Finder metadata when converting firmware.
+
 * Tue Dec 15 2026 Ryan Murray <ryan@aurorasilicon.org> - 20261215-1
 - Refresh aurora-firmware-refresh pin to aurora-silicon/aurora-installer d0b3b71d2f (faster AEA/IPSW firmware extraction).
 

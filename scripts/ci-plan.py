@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import time
 
 root = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(root / "scripts"))
@@ -40,11 +41,26 @@ def last_main_build(sha):
     having built anything. A failed run doesn't count either: the next one
     builds its packages again.
     """
-    route = (f"repos/{os.environ.get('GITHUB_REPOSITORY', '')}/actions/workflows/rpms.yml/runs"
-             "?branch=main&event=push&status=success&per_page=50")
+    repository = os.environ.get("GITHUB_REPOSITORY", "")
+
+    def api(path):
+        return json.loads(subprocess.check_output([str(root / "scripts/gh-retry"), "api", path], cwd=root, text=True))
+
     try:
-        runs = json.loads(subprocess.check_output([str(root / "scripts/gh-retry"), "api", route],
-                                                  cwd=root, text=True))["workflow_runs"]
+        runs = api(f"repos/{repository}/actions/workflows/rpms.yml/runs"
+                   "?branch=main&event=push&per_page=100")["workflow_runs"]
+        # Main runs wait for each other, so this one often starts seconds after
+        # the previous one ended, while the list still shows that as running.
+        # Ask for such a run by its number until its result is there.
+        for run in runs:
+            waited = 0
+            while (run.get("status") in ("in_progress", "completed") and not run.get("conclusion")
+                   and str(run.get("id")) != os.environ.get("GITHUB_RUN_ID") and waited < 60):
+                if waited:
+                    time.sleep(5)
+                waited += 5
+                run.update(api(f"repos/{repository}/actions/runs/{run['id']}"))
+        runs = [run for run in runs if run.get("conclusion") == "success"]
     except (subprocess.CalledProcessError, OSError, ValueError, KeyError) as error:
         print(f"ci-plan: can't list the main builds ({error}); building every package", file=sys.stderr)
         return None
@@ -66,8 +82,9 @@ def last_main_build(sha):
 if event_name == "push" and not requested:
     before = last_main_build(os.environ["GITHUB_SHA"]) or ""
 if requested:
-    if not set(requested) <= set(names):
-        raise SystemExit("Unknown requested package")
+    unknown = sorted(set(requested) - set(names))
+    if unknown:
+        raise SystemExit(f"Unknown requested package: {' '.join(unknown)}")
     result = sorted(set(requested))
 elif event_name not in ("push", "pull_request") or not before.strip("0"):
     result = names
@@ -92,11 +109,12 @@ else:
     else:
         result = sorted({p.split("/")[1] for p in paths
                          if p.startswith("packages/") and p.split("/")[1] in names})
-# A pull request builds what it changed, plus every recipe that BuildRequires
-# one of those packages' outputs; a push to main and a manual run without a
-# list build the complete Fedora 45 set that publication needs ("full"), and a
-# manual run with a list builds just that list for both releases.
-if event_name == "pull_request" and set(result) != set(names):
+# Pull requests and pushes to main build what changed, plus every recipe that
+# BuildRequires one of those packages' outputs; both Fedora 44 and Fedora 45
+# publish incrementally against their newest testing snapshot. A manual run
+# without a list (or a shared-tooling change / missing main build baseline)
+# selects the complete non-heavy set ("full").
+if event_name in ("push", "pull_request") and not requested and set(result) != set(names):
     import re
     output = {}
     for name in names:
@@ -123,7 +141,7 @@ if event_name == "pull_request" and set(result) != set(names):
     result = sorted(selected)
 if not requested:
     result = [n for n in result if n not in heavy]
-full = (not requested and event_name != "pull_request") or set(result) >= set(names) - heavy
+full = (not requested and event_name not in ("push", "pull_request")) or set(result) >= set(names) - heavy
 
 print("full=" + ("true" if full else "false"))
 # Recipes that ship x86 code (for FEX guests) declare an x86_64 builder.

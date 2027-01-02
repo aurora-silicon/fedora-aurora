@@ -65,6 +65,43 @@ class BootchainTests(unittest.TestCase):
         self.assertEqual(self.backup.read_bytes(), b'OLDER-STAGE2')
         self.assertEqual(os.readlink(self.link), 'dtb-known')
 
+    def count_dtc(self):
+        """Count dtc runs, starting without remembered trees."""
+        bootchain.root_compatible.cache_clear()
+        self.addCleanup(bootchain.root_compatible.cache_clear)
+        run, seen = subprocess.run, []
+
+        def counted(command, *args, **kwargs):
+            if command[0] == 'dtc':
+                seen.append(kwargs['input'])
+            return run(command, *args, **kwargs)
+        patcher = patch.object(bootchain.subprocess, 'run', side_effect=counted)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return seen
+
+    def test_identical_trees_are_checked_once_per_run(self):
+        # The configured set and the kernel's own are the same files. Checking
+        # every tree in every pass took 14 s of an Omarchy Mac's first login.
+        for cells, board in enumerate(('j413', 'j415', 'j493'), 1):
+            self.kernel('7.3', cells, board)
+        seen = self.count_dtc()
+        update = bootchain.Update(self.root, self.env)
+        trees = self.root / 'usr/lib/modules/7.3/dtb'
+        first, second = update.tree(trees), update.tree(trees)
+        self.assertEqual(len(seen), 3)
+        self.assertEqual(list(first.items()), list(second.items()))
+        self.assertEqual(first.boards, {'t8112-j413.dtb': ['apple,j413'], 't8112-j415.dtb': ['apple,j415'],
+                                        't8112-j493.dtb': ['apple,j493']})
+
+    def test_a_tree_that_changes_between_two_reads_is_checked_again(self):
+        path = self.kernel('7.3')
+        update = bootchain.Update(self.root, self.env)
+        update.tree(self.root / 'usr/lib/modules/7.3/dtb')
+        path.write_bytes(path.read_bytes()[:-8])
+        with self.assertRaisesRegex(bootchain.Refused, 'invalid DTB: .*t8112-j413.dtb'):
+            update.tree(self.root / 'usr/lib/modules/7.3/dtb')
+
     def test_retained_one_cell_and_new_five_cell_refuses_each_machine(self):
         for board in ('j316s', 'j413', 'j700'):
             with self.subTest(board=board):
@@ -477,14 +514,41 @@ class BootchainTests(unittest.TestCase):
             self.apply()
         self.unchanged()
 
-    def test_rescue_copy_uses_original_tree_but_unknown_rescue_refuses(self):
+    def test_rescue_copy_uses_original_tree_and_unknown_rescue_uses_generation(self):
         self.kernel('7.3')
         self.put('/usr/lib/modules/0-rescue-test/dtb-abi', b'1\n')
         rescue = self.put('/boot/vmlinuz-0-rescue-test', b'7.3')
         self.apply()
+        # dracut's rescue copy outlives the kernel it copied.
         rescue.write_bytes(b'unknown old kernel')
-        with self.assertRaisesRegex(bootchain.Refused, 'no provable DTB source'):
+        with contextlib.redirect_stderr(io.StringIO()) as err:
             self.apply()
+        self.assertIn('rescue kernel 0-rescue-test matches no installed kernel', err.getvalue())
+        self.assertEqual(os.readlink(self.link), 'dtb-7.3')
+
+    def test_stale_rescue_cannot_supply_custom_dtbs(self):
+        self.kernel('7.3')
+        self.put('/boot/vmlinuz-0-rescue-test', b'unknown old kernel')
+        self.put('/custom/apple/t8112-j413.dtb', self.dtb('j413', 2))
+        self.env['DTBS'] = '/custom'
+        with self.assertRaisesRegex(bootchain.Refused, 'no installed DT ABI source'):
+            self.apply()
+        self.unchanged()
+
+    def test_invalid_rescue_generation_still_refuses(self):
+        self.kernel('7.3')
+        self.put('/boot/vmlinuz-0-rescue-test', b'unknown old kernel')
+        self.put('/usr/lib/modules/0-rescue-test/dtb-abi', b'bad')
+        with self.assertRaisesRegex(bootchain.Refused, 'invalid DT ABI generation'):
+            self.apply()
+        self.unchanged()
+
+    def test_unknown_rescue_still_refuses_a_later_generation(self):
+        self.kernel('7.3', generation=2)
+        self.put('/boot/vmlinuz-0-rescue-test', b'unknown old kernel')
+        with self.assertRaisesRegex(bootchain.Refused, r'0-rescue-test \(generation 1\)'):
+            self.apply()
+        self.unchanged()
 
     def test_remove_last_kernel_preserves_stage2(self):
         self.kernel('7.3')
@@ -778,6 +842,13 @@ class TrialTests(unittest.TestCase):
     def commit(self):
         bootchain.Update(self.root, self.env).commit()
 
+    def interrupted_twice(self):
+        """Stage 1 spent the first trial and the automatic second one; neither reached the commit."""
+        self.marker.write_bytes(b'spent\nm1n1/boot.bin.next\n')
+        self.commit()
+        self.assertEqual(self.marker.read_bytes(), b'armed\nm1n1/boot.bin.next\n')
+        self.marker.write_bytes(b'spent\nm1n1/boot.bin.next\n')
+
     def ordinary_boot(self):
         (self.root / 'proc/device-tree/chosen/aurora,trial').unlink(missing_ok=True)
 
@@ -881,7 +952,7 @@ class TrialTests(unittest.TestCase):
             with patch.object(bootchain.Update, 'publish_ctxr') as publish:
                 self.commit()
                 publish.assert_not_called()
-        self.assertIn('skipping pin publication', log.getvalue())
+        self.assertNotIn('pin', log.getvalue())
         self.assertEqual(self.ctxr.read_bytes(), payload)
         self.assertEqual(self.ctxr.with_suffix('.bin.prev').read_bytes(), b'GOOD-CTXR')
         self.assertFalse(self.marker.exists())
@@ -1693,7 +1764,7 @@ class TrialTests(unittest.TestCase):
         self.trial_setup()
         self.apply()
         payload = self.candidate.read_bytes()
-        self.marker.write_bytes(b'spent\nm1n1/boot.bin.next\n')
+        self.interrupted_twice()
         with patch('builtins.print') as log:
             self.commit()
         self.assertEqual(log.call_count, 1)
@@ -1764,8 +1835,7 @@ class TrialTests(unittest.TestCase):
         self.apply()
         self.assertEqual(self.marker.read_bytes(), b'armed\nm1n1/boot.bin.next\n')
         self.assertTrue(self.candidate.read_bytes().startswith(b'AURA-2'))
-        saved = self.target.with_name('boot.bin.failed-' + hashlib.sha256(failed).hexdigest())
-        self.assertEqual(saved.read_bytes(), failed)
+        self.assertNotIn('result', json.loads(self.attempt(failed).read_text()))
         self.marker.write_bytes(b'spent\nm1n1/boot.bin.next\n')
         self.put('/usr/lib64/m1n1/m1n1.bin', b'AURA')
         with patch('builtins.print') as log:
@@ -1791,8 +1861,12 @@ class TrialTests(unittest.TestCase):
         self.apply()  # A repeated trigger with the same inputs changes nothing.
         self.assertEqual(self.candidate.read_bytes(), staged)
         self.put('/usr/lib64/m1n1/m1n1.bin', b'AURA-3')
-        with self.assertRaisesRegex(bootchain.Refused, 'already armed'):
-            self.apply()
+        self.apply()  # A further update before the restart takes the trial over.
+        self.assertEqual(self.marker.read_bytes(), b'armed\nm1n1/boot.bin.next\n')
+        self.assertTrue(self.candidate.read_bytes().startswith(b'AURA-3'))
+        self.assertFalse(self.attempt(staged).exists())
+        self.put('/usr/lib64/m1n1/m1n1.bin', b'AURA-2')
+        self.apply()  # The one it replaced never booted, so it may come back.
         self.assertEqual(self.candidate.read_bytes(), staged)
         with patch.object(bootchain.subprocess, 'run') as command:
             bootchain.Update(self.root, self.env).guard()
@@ -2473,6 +2547,40 @@ soc@200000000 {{ {first_soc} }}; soc@2308000000 {{}}; soc {{ {plain_soc} }}; }};
         with patch.object(bootchain.os, 'replace', side_effect=replace):
             self.apply()
 
+    def assert_target_synced_first(self, run):
+        """After the rename over the live image, the directory is synced before its own entry."""
+        events, replace, fsync = [], os.replace, os.fsync
+
+        def rename(src, dst):
+            held = any(os.path.samestat(os.stat(f'/proc/self/fd/{fd}'), os.stat(dst))
+                       for fd in os.listdir('/proc/self/fd') if os.path.exists(f'/proc/self/fd/{fd}')
+                       ) if dst == self.target else None
+            replace(src, dst)
+            if dst == self.target:
+                events.append(('rename', held))
+
+        def sync(fd):
+            fsync(fd)
+            for name, path in (('file', self.target), ('directory', self.target.parent)):
+                if os.path.samestat(os.fstat(fd), os.stat(path)):
+                    events.append(name)
+
+        with patch.object(os, 'replace', rename), patch.object(os, 'fsync', sync):
+            run()
+        start = next(i for i, event in enumerate(events) if event[0] == 'rename')
+        self.assertEqual(events[start:start + 3], [('rename', True), 'directory', 'file'], events)
+
+    def test_direct_update_makes_the_renamed_image_durable(self):
+        self.kernel('7.3')
+        self.assert_target_synced_first(self.apply)
+
+    def test_commit_makes_the_renamed_image_durable(self):
+        self.trial_setup()
+        self.apply()
+        self.trial_boot()
+        self.sane()
+        self.assert_target_synced_first(self.commit)
+
 
 class Stage1PathTests(unittest.TestCase):
     """Stage 2 is written only where this boot's Stage 1 loads it, and never older (#452)."""
@@ -3096,6 +3204,61 @@ class Stage1PathTests(unittest.TestCase):
                                                  '(apple,t8152-nvme-ans2); /soc/mailbox@316010300 '
                                                  '(apple,t8152-ans-mailbox); /soc/sart@325c50000 (apple,t8152-sart), '
                                                  'so it could not boot from internal storage')
+
+    # Partial upgrade on a J516s: aura 1.0.0b23 with ALARM's uboot-aurora 2026.07.aurora11-1.
+    ALARM_250385F8 = b'UBOOT\0U-Boot 2026.07-g250385f8c8aa (Nov 10 2026 - 07:30:00 +0000)\0'
+    KEYED_2B7CCA5B = b'UBOOT\0U-Boot 2026.07-aurora-src.20261217203151-g2b7cca5bb0c8 (Dec 17 2026 - 20:31:51 +0000)\0'
+    KEYED_E03891D1 = b'UBOOT\0U-Boot 2026.07-aurora-src.20261220091928-ge03891d1dcb8 (Dec 20 2026 - 09:19:28 +0000)\0'
+    KEYED_LATER = b'UBOOT\0U-Boot 2026.07-aurora-src.20270101000000-g0123456789ab (Jan 01 2027 - 00:00:00 +0000)\0'
+
+    def minimum_case(self, aura, running, packaged, version=None):
+        self.PACKAGED = f'AURA##aura_ver##{aura}\0'.encode()
+        self.uboot_case(running, packaged, version)
+
+    def test_an_aura_with_a_uboot_older_than_its_minimum_is_not_staged(self):
+        for running, packaged in ((self.ALARM_250385F8, self.ALARM_250385F8),  # the skew itself: no U-Boot change
+                                  (self.ALARM_250385F8, self.KEYED_2B7CCA5B),  # newer, but not new enough
+                                  (b'U-BOOT', self.ALARM_250385F8)):
+            for aura in ('1.0.0b23', '1.0.0b23-dirty', '1.0.0b23-4-g0123abcd', '1.0.0b24', '1.0.0'):
+                for stage1 in (None, '1.0.0b3'):  # with aura-try, and by direct replacement
+                    with self.subTest(running=running, packaged=packaged, aura=aura, stage1=stage1):
+                        self.minimum_case(aura, running, packaged, stage1)
+                        self.assert_kept(self.esp(), f'aura {aura} needs U-Boot source 2026-12-20 09:19:28 UTC '
+                                                     "e03891d1dcb8 or newer, but the candidate's U-Boot is source ")
+
+    def test_an_aura_with_its_minimum_uboot_or_an_older_aura_is_staged(self):
+        for aura, packaged in (('1.0.0b23', self.KEYED_E03891D1),
+                               ('1.0.0b23-dirty', self.KEYED_LATER),
+                               ('1.0.0b22.4', self.KEYED_2B7CCA5B),
+                               ('1.0.0b20', self.ALARM_250385F8)):
+            with self.subTest(aura=aura, packaged=packaged):
+                self.minimum_case(aura, self.ALARM_250385F8, packaged)
+                self.hook()
+                self.assert_armed()
+
+    def test_a_uboot_below_the_minimum_is_armed_when_allowed(self):
+        self.minimum_case('1.0.0b23', self.ALARM_250385F8, self.ALARM_250385F8)
+        self.hook(allow_downgrade=True)
+        self.assert_armed()
+
+    def test_a_uboot_below_the_minimum_is_refused_without_a_live_image(self):
+        self.minimum_case('1.0.0b23', self.ALARM_250385F8, self.ALARM_250385F8)
+        self.target.unlink()
+        shutil.rmtree(self.root / 'proc/device-tree/chosen')  # An image build: no Stage 1 to ask.
+        before = self.esp()
+        with self.assertRaisesRegex(bootchain.Refused, 'needs U-Boot source 2026-12-20 09:19:28 UTC e03891d1dcb8'):
+            self.hook()
+        self.assertEqual(self.esp(), before)
+
+    def test_an_armed_trial_with_a_uboot_below_the_minimum_is_withdrawn(self):
+        self.minimum_case('1.0.0b23', self.ALARM_250385F8, self.ALARM_250385F8)
+        live = self.target.read_bytes()
+        with patch.object(bootchain, 'UBOOT_MINIMUMS', ()):  # an update-aura from before this check
+            self.hook()
+        self.assert_armed()
+        self.hook()
+        self.assertFalse(self.marker.exists())
+        self.assertEqual(self.target.read_bytes(), live)
 
     def test_a_driver_match_is_a_whole_string(self):
         self.assertTrue(bootchain.uboot_matches(b'x\0apple,t8152-sart\0', 'apple,t8152-sart'))
@@ -3794,6 +3957,106 @@ class KernelTransactionTests(unittest.TestCase):
                 with contextlib.redirect_stderr(io.StringIO()):
                     self.assertEqual(update.default_kernel(images, menu), expected)
 
+    def test_a_default_with_no_boot_entry_selects_no_kernel(self):
+        """None: GRUB boots its first entry."""
+        self.boot_setup()
+        gone = f'{"f" * 32}-{self.OLDER}'  # As left by a renamed or removed entry.
+        own = self.entry_id(self.OLDER)
+        pin = f'aurora-ref-{self.OLDER}'
+        by_id = f'menuentry "Pinned" --id "{pin}" {{\n  linux /pinned\n}}\n'
+        option = f"menuentry 'Pinned' $menuentry_id_option '{pin}' {{\n}}\n"
+        etc, custom, generated = '/etc/default/grub', '/boot/grub2/custom.cfg', '/boot/grub2/grub.cfg'
+        esp, sourced = '/boot/efi/EFI/fedora/grub.cfg', '/boot/grub2/pinned.cfg'
+        grubenv, bls = '/boot/grub2/grubenv', '/boot/loader/entries/pinned.conf'
+
+        def saved(name, title):
+            return {grubenv: f'saved_entry={name}\n', custom: f'menuentry {title} {{\n}}\n'}
+
+        for label, files, expected in (
+                ('GRUB_DEFAULT, no entry', {etc: f'GRUB_DEFAULT="{gone}"\n'}, None),
+                ('GRUB_DEFAULT copied to grub.cfg, no entry',
+                 {etc: f'GRUB_DEFAULT="{gone}"\n', generated: f'   set default="{gone}"\n'}, None),
+                ('saved_entry, no entry', {grubenv: f'saved_entry={gone}\n'}, None),
+                ('saved_entry with another token, no entry', {grubenv: f'saved_entry={pin}\n'}, None),
+                ('custom.cfg, no entry', {custom: f'set default="{gone}"\n'}, None),
+                ('custom.cfg one-line guard, no entry',
+                 {custom: f'if [ -z "${{boot_once}}" ]; then set default="{gone}"; fi\n'}, None),
+                ('bare version', {etc: f'GRUB_DEFAULT={self.OLDER}\n'}, None),
+                ('exact GRUB_DEFAULT', {etc: f'GRUB_DEFAULT="{own}"\n'}, self.OLDER),
+                ('exact saved_entry', {grubenv: f'saved_entry={own}\n'}, self.OLDER),
+                ('exact custom.cfg', {custom: f'set default="{own}"\n'}, self.OLDER),
+                ('GRUB_DEFAULT with a variable', {etc: f'GRUB_DEFAULT="${{ID}}-{self.OLDER}"\n'}, self.OLDER),
+                ('menuentry id', {custom: f'set default="{pin}"\n{by_id}'}, self.OLDER),
+                ('menuentry title', {custom: f'set default="{pin}"\nmenuentry "{pin}" {{\n}}\n'}, self.OLDER),
+                ('menuentry in a submenu',
+                 {custom: f'set default="more>{pin}"\nsubmenu "More" --id more {{\n{by_id}}}\n'}, self.OLDER),
+                ('saved_entry names a custom.cfg menuentry',
+                 {grubenv: f'saved_entry={pin}\n', custom: by_id}, self.OLDER),
+                ('GRUB_DEFAULT names a grub.cfg menuentry',
+                 {etc: f'GRUB_DEFAULT={pin}\n', generated: option}, self.OLDER),
+                ('menuentry in the ESP grub.cfg', {grubenv: f'saved_entry={pin}\n', esp: option}, self.OLDER),
+                ('menuentry in a sourced file', {grubenv: f'saved_entry={pin}\n', sourced: by_id}, self.OLDER),
+                ("title with '", saved(f"Kernel's -{self.OLDER}", f'"Kernel\'s -{self.OLDER}"'), self.OLDER),
+                ('title with "', saved(f'Say "hi" -{self.OLDER}', f'\'Say "hi" -{self.OLDER}\''), self.OLDER),
+                ("title with ' from grub_quote",
+                 saved(f"Kernel's -{self.OLDER}", f"'Kernel'\\''s -{self.OLDER}'"), self.OLDER),
+                ('title with >', saved(f'a>>b-{self.OLDER}', f'"a>b-{self.OLDER}"'), self.OLDER),
+                ('id with a backslash', saved(f'pin-{self.OLDER}', f'"Pinned" --id pin\\-{self.OLDER}'), self.OLDER),
+                ('id over two lines', saved(f'pin-{self.OLDER}', f'"Pinned" --id pin\\\n-{self.OLDER}'), self.OLDER),
+                ('id from a variable',
+                 {grubenv: f'saved_entry={pin}\n',
+                  custom: f'set v={self.OLDER}\nmenuentry "Pinned" --id "aurora-ref-$v" {{\n}}\n'}, self.OLDER),
+                ('id from $default', {custom: f'set default="{pin}"\nmenuentry "Pinned" --id "$default" {{\n}}\n'}, self.OLDER),
+                ('id from $default in another file',
+                 {etc: f'GRUB_DEFAULT="{pin}"\n', generated: f'   set default="{pin}"\n',
+                  custom: 'menuentry "Pinned" --id "${default}" {\n}\n'}, self.OLDER),
+                ('set at the end of the line before',
+                 {grubenv: f'saved_entry={pin}\n', custom: f'# set\ndefault="{pin}"\n'}, self.OLDER),
+                ('title of a BLS entry without a version',
+                 {grubenv: f'saved_entry={pin}\n', bls: f'title {pin}\nlinux /pinned\n'}, self.OLDER),
+                ('title of a BLS entry without a linux line',
+                 {grubenv: f'saved_entry={pin}\n', bls: f'title {pin}\nversion {self.OLDER}\nefi /pinned.efi\n'},
+                 self.OLDER),
+                ('numeric', {etc: 'GRUB_DEFAULT=1\n'}, self.OLDER),
+                ('title', {etc: f'GRUB_DEFAULT="Aurora ({self.OLDER})"\n'}, self.OLDER),
+                ('no default', {}, None)):
+            with self.subTest(label):
+                for path in (etc, custom, generated, grubenv, esp, sourced, bls):
+                    (self.root / path.lstrip('/')).unlink(missing_ok=True)
+                for path, text in files.items():
+                    self.put(path, text.encode())
+                update = self.update()
+                images = update.kernel_images()
+                with contextlib.redirect_stderr(io.StringIO()):
+                    self.assertEqual(update.default_kernel(images, update.boot_menu(images)), expected)
+
+    def test_a_default_stays_when_grubs_config_cannot_be_read(self):
+        self.boot_setup()
+        self.put('/etc/default/grub', f'GRUB_DEFAULT=gone-{self.OLDER}\n'.encode())
+        self.put('/boot/grub2/grub.cfg', b'')
+        update = self.update()
+        images = update.kernel_images()
+        menu = update.boot_menu(images)
+        for method, name in (('read_text', 'grub.cfg'), ('iterdir', 'grub2')):
+            real = getattr(Path, method)
+
+            def unreadable(path, *args, **kwargs):
+                if path.name == name:
+                    raise PermissionError(13, 'Permission denied', str(path))
+                return real(path, *args, **kwargs)
+
+            with self.subTest(method), patch.object(Path, method, unreadable):
+                self.assertEqual(update.default_kernel(images, menu), self.OLDER)
+
+    def test_stage2_follows_grub_when_the_default_entry_is_gone(self):
+        self.boot_setup(default=self.OLDER)
+        (self.root / f'boot/loader/entries/{self.entry_id(self.OLDER)}.conf').unlink()
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.update().apply()
+        self.assertIn('matches no boot entry', err.getvalue())
+        self.assert_trial_for(self.DEFAULT)
+
     def test_the_added_kernels_entry_counts_before_kernel_install_writes_it(self):
         self.boot_setup()
         self.install(self.NEW, 9)
@@ -4005,6 +4268,7 @@ class TrialRetryTests(unittest.TestCase):
     trial_boot = TrialTests.trial_boot
     commit = TrialTests.commit
     ordinary_boot = TrialTests.ordinary_boot
+    interrupted_twice = TrialTests.interrupted_twice
     sane = TrialTests.sane
 
     def retry(self):
@@ -4017,8 +4281,8 @@ class TrialRetryTests(unittest.TestCase):
             self.apply()
         self.assertIn('unlock the disk in that boot', out.getvalue())
 
-        # Stage 1 spent the marker and fell back (e.g., stopped at LUKS prompt).
-        self.marker.write_bytes(b'spent\nm1n1/boot.bin.next\n')
+        # Stage 1 spent both trials and fell back (e.g., stopped at LUKS prompt).
+        self.interrupted_twice()
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             self.commit()
@@ -4054,6 +4318,174 @@ class TrialRetryTests(unittest.TestCase):
         self.commit()
         self.assertEqual(self.target.read_bytes(), candidate_bytes)
         self.assertFalse(self.marker.exists())
+
+    def notice(self):
+        return self.root / 'run/aurora-stage2-notice'
+
+    def test_an_interrupted_trial_is_tried_once_more_and_commits(self):
+        self.trial_setup()
+        self.apply()
+        payload = self.candidate.read_bytes()
+        self.marker.write_bytes(b'spent\nm1n1/boot.bin.next\n')
+        self.commit()
+        self.assertEqual(self.marker.read_bytes(), b'armed\nm1n1/boot.bin.next\n')
+        self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
+        self.assertFalse(self.notice().exists())
+        # Another update run in the same boot keeps the armed trial.
+        self.apply()
+        self.assertEqual(self.marker.read_bytes(), b'armed\nm1n1/boot.bin.next\n')
+        self.sane()
+        self.trial_boot()
+        self.commit()
+        self.assertEqual(self.target.read_bytes(), payload)
+        self.assertFalse(self.marker.exists())
+        self.assertEqual(list((self.root / 'var/lib/aurora-stage2/second-tries').iterdir()), [])
+
+    def test_an_update_replaces_the_second_try_for_good(self):
+        self.trial_setup()
+        self.apply()
+        failed = self.candidate.read_bytes()
+        self.marker.write_bytes(b'spent\nm1n1/boot.bin.next\n')
+        self.commit()
+        self.put('/usr/lib64/m1n1/m1n1.bin', b'AURA-2')
+        self.apply()
+        self.assertEqual(self.marker.read_bytes(), b'armed\nm1n1/boot.bin.next\n')
+        self.assertTrue(self.candidate.read_bytes().startswith(b'AURA-2'))
+        # The first candidate did boot once and fell back: it is not armed as a fresh one.
+        self.put('/usr/lib64/m1n1/m1n1.bin', b'AURA')
+        self.apply()
+        self.assertNotEqual(self.marker.read_bytes() if self.marker.exists() else b'', b'armed\nm1n1/boot.bin.next\n')
+        self.assertFalse(self.candidate.exists() and self.candidate.read_bytes() == failed)
+        self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
+
+    def test_a_refused_newer_update_leaves_the_waiting_one(self):
+        self.trial_setup()
+        self.apply()
+        waiting = self.candidate.read_bytes()
+        self.put('/usr/lib64/m1n1/m1n1.bin', b'AURA-2')
+        for check in ('verify_stage2', 'verify_sep_identity_mirror'):
+            with self.subTest(check=check), \
+                    patch.object(bootchain.Update, check, side_effect=bootchain.Refused('bad')), \
+                    self.assertRaisesRegex(bootchain.Refused, 'bad'):
+                self.apply()
+            self.assertEqual(self.marker.read_bytes(), b'armed\nm1n1/boot.bin.next\n')
+            self.assertEqual(self.candidate.read_bytes(), waiting)
+
+    def test_a_held_newer_update_leaves_the_waiting_one(self):
+        self.trial_setup()
+        self.apply()
+        waiting = self.candidate.read_bytes()
+        self.put('/usr/lib64/m1n1/m1n1.bin', b'AURA-2')
+        with patch.object(bootchain.Update, 'downgrade_hold',
+                          side_effect=lambda payload, target: 'older' if payload != waiting else None):
+            self.apply()
+        self.assertEqual(self.marker.read_bytes(), b'armed\nm1n1/boot.bin.next\n')
+        self.assertEqual(self.candidate.read_bytes(), waiting)
+
+    def test_a_new_update_takes_the_message_away(self):
+        self.trial_setup()
+        self.apply()
+        self.interrupted_twice()
+        self.commit()
+        self.assertTrue(self.notice().exists())
+        self.put('/usr/lib64/m1n1/m1n1.bin', b'AURA-2')
+        self.apply()
+        self.assertEqual(self.marker.read_bytes(), b'armed\nm1n1/boot.bin.next\n')
+        self.assertFalse(self.notice().exists())
+
+    def test_another_tools_armed_trial_is_not_replaced(self):
+        self.trial_setup()
+        self.apply()
+        candidate = self.candidate.read_bytes()
+        self.candidate.with_name(self.candidate.name + '.json').unlink()
+        self.put('/usr/lib64/m1n1/m1n1.bin', b'AURA-2')
+        with self.assertRaisesRegex(bootchain.Refused, 'already armed'):
+            self.apply()
+        self.assertEqual(self.candidate.read_bytes(), candidate)
+
+    def test_there_is_no_third_try_and_the_user_is_told(self):
+        self.trial_setup()
+        self.apply()
+        self.interrupted_twice()
+        for _ in range(3):
+            self.commit()
+            self.assertEqual(self.marker.read_bytes(), b'spent\nm1n1/boot.bin.next\n')
+        self.assertIn('sudo update-aura --retry', self.notice().read_text())
+        self.assertEqual(self.notice().stat().st_mode & 0o777, 0o644)
+        # By hand it still works, and the message goes.
+        self.retry()
+        self.assertEqual(self.marker.read_bytes(), b'armed\nm1n1/boot.bin.next\n')
+        self.assertFalse(self.notice().exists())
+
+    def test_a_trial_that_failed_its_checks_is_not_tried_again(self):
+        self.trial_setup()
+        self.apply()
+        self.sane()
+        self.trial_boot()
+        with patch.object(bootchain.Update, 'sanity', side_effect=bootchain.Refused('DCP is not bound')):
+            with self.assertRaisesRegex(bootchain.Refused, 'DCP is not bound'):
+                self.commit()
+        self.ordinary_boot()
+        self.commit()
+        self.assertEqual(self.marker.read_bytes(), b'spent\nm1n1/boot.bin.next\n')
+        self.assertTrue(self.notice().exists())
+
+    def test_a_trial_the_guard_returned_is_not_tried_again(self):
+        self.trial_setup()
+        self.apply()
+        self.trial_boot()
+        with patch.object(bootchain.subprocess, 'run') as command:
+            bootchain.Update(self.root, self.env).guard()
+        command.assert_called_once_with(['systemctl', '--no-block', 'reboot'], check=True)
+        self.ordinary_boot()
+        self.commit()
+        self.assertEqual(self.marker.read_bytes(), b'spent\nm1n1/boot.bin.next\n')
+
+    def test_a_recorded_crash_gets_no_second_try(self):
+        for record in ('sys/fs/pstore/dmesg-ramoops-0', 'var/lib/systemd/pstore/1797900000/dmesg.txt'):
+            with self.subTest(record=record):
+                self.setUp()
+                self.trial_setup()
+                self.apply()
+                self.marker.write_bytes(b'spent\nm1n1/boot.bin.next\n')
+                self.put('/' + record, b'Kernel panic')
+                self.commit()
+                self.assertEqual(self.marker.read_bytes(), b'spent\nm1n1/boot.bin.next\n')
+                self.assertTrue(self.notice().exists())
+
+    def test_a_crash_from_before_the_update_does_not_count(self):
+        self.trial_setup()
+        self.put('/var/lib/systemd/pstore/1700000000/dmesg.txt', b'Kernel panic')
+        os.utime(self.root / 'var/lib/systemd/pstore/1700000000/dmesg.txt', (1700000000, 1700000000))
+        self.apply()
+        self.marker.write_bytes(b'spent\nm1n1/boot.bin.next\n')
+        self.commit()
+        self.assertEqual(self.marker.read_bytes(), b'armed\nm1n1/boot.bin.next\n')
+
+    def test_the_guard_reboots_even_if_it_cannot_record(self):
+        self.trial_setup()
+        self.apply()
+        self.trial_boot()
+        with patch.object(bootchain.subprocess, 'run') as command, \
+                patch.object(bootchain.Update, 'close_second_try', side_effect=OSError('read-only')):
+            bootchain.Update(self.root, self.env).guard()
+        command.assert_called_once()
+
+    def test_no_second_try_without_a_durable_record(self):
+        self.trial_setup()
+        self.apply()
+        self.marker.write_bytes(b'spent\nm1n1/boot.bin.next\n')
+        with patch.object(bootchain.Update, 'close_second_try', side_effect=OSError('read-only')):
+            self.commit()
+        self.assertEqual(self.marker.read_bytes(), b'spent\nm1n1/boot.bin.next\n')
+
+    def test_no_second_try_for_a_kernel_that_is_no_longer_the_default(self):
+        self.trial_setup()
+        self.apply()
+        self.marker.write_bytes(b'spent\nm1n1/boot.bin.next\n')
+        self.kernel('7.4', 3)
+        self.commit()
+        self.assertEqual(self.marker.read_bytes(), b'spent\nm1n1/boot.bin.next\n')
 
     def test_retry_refuses_when_no_spent_trial_or_armed_or_running_or_foreign(self):
         self.trial_setup()
@@ -4317,6 +4749,124 @@ class SepIdentityMirrorGuardTests(unittest.TestCase):
             with self.assertRaisesRegex(bootchain.Refused, 'missing on the Stage 1 ESP'):
                 self.apply()
         self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
+
+    def live_cmdline(self, extra=''):
+        self.put(
+            '/proc/cmdline',
+            f'root=UUID=abc {extra}apple_sep.os_uuid_hi=0x{self.HI:016x} '
+            f'apple_sep.os_uuid_lo=0x{self.LO:016x}\n'.encode(),
+        )
+
+    def test_live_pin_without_sep_diag_refuses_to_arm(self):
+        # Older kernel or SEP driver not loaded: no *.sep/diag/os_identity, but
+        # the running cmdline pins an explicit identity and no mirror exists.
+        self.trial_setup()
+        self.live_cmdline()
+        marker_ran = self.root / 'ran'
+        self.write_helper(f'from pathlib import Path\nPath({str(marker_ran)!r}).write_text("ran")\n')
+        with self.mock_modprobe(self.MODPROBE_OK):
+            with self.assertRaisesRegex(bootchain.Refused, 'no SEP diag/os_identity') as ctx:
+                self.apply()
+        self.assertIn('Do not re-enrol Touch ID', str(ctx.exception))
+        self.assertNotIn('11223344', str(ctx.exception))
+        self.assertNotIn('99aabbcc', str(ctx.exception))
+        self.assertFalse(marker_ran.exists())
+        self.assertFalse(self.mirror_path().exists())
+        self.assertFalse(self.marker.exists())
+        self.assertFalse(self.candidate.exists())
+        self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
+
+    def test_live_pin_without_sep_diag_refuses_even_with_a_mirror(self):
+        # A mirror on the ESP cannot be checked against a driver that is not
+        # there to report the identity; refuse rather than trust it.
+        self.trial_setup()
+        self.live_cmdline()
+        self.put('/esp/aurora/sep-os-identity', self.WANT)
+        with self.mock_modprobe(self.MODPROBE_OK):
+            with self.assertRaisesRegex(bootchain.Refused, 'no SEP diag/os_identity'):
+                self.apply()
+        self.assertFalse(self.marker.exists())
+        self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
+
+    def test_live_pin_without_sep_diag_direct_write_legacy_stage1_refuses(self):
+        self.trial_setup()
+        self.put('/proc/device-tree/chosen/asahi,m1n1-stage1-version', b'1.0.0b3\0')
+        self.live_cmdline()
+        with self.mock_modprobe(self.MODPROBE_OK):
+            with self.assertRaisesRegex(bootchain.Refused, 'no SEP diag/os_identity'):
+                self.apply()
+        self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
+
+    def test_no_sep_diag_without_live_pin_arms(self):
+        for cmdline in (
+            None,
+            b'root=UUID=abc quiet\n',
+            b'root=UUID=abc apple_sep.os_uuid_hi=0 apple_sep.os_uuid_lo=0\n',
+        ):
+            self.tearDown()
+            self.setUp()
+            self.trial_setup()
+            if cmdline is not None:
+                self.put('/proc/cmdline', cmdline)
+            with self.mock_modprobe(b''):
+                self.apply()
+            self.assertEqual(self.marker.read_bytes(), b'armed\nm1n1/boot.bin.next\n')
+
+    def test_live_malformed_pin_without_sep_diag_refuses(self):
+        self.trial_setup()
+        self.put('/proc/cmdline', b'root=UUID=abc apple_sep.os_uuid_hi=notanumber\n')
+        with self.mock_modprobe(b''):
+            with self.assertRaisesRegex(bootchain.Refused, 'no SEP diag/os_identity'):
+                self.apply()
+        self.assertFalse(self.marker.exists())
+
+    def retry(self):
+        bootchain.Update(self.root, self.env).retry_trial()
+
+    def test_retry_rechecks_a_live_pin_without_sep_diag(self):
+        # Armed while no pin was live; the pin appears before the retry.
+        self.trial_setup()
+        with self.mock_modprobe(b''):
+            self.apply()
+        self.marker.write_bytes(b'spent\nm1n1/boot.bin.next\n')
+        self.live_cmdline()
+        with self.mock_modprobe(self.MODPROBE_OK):
+            with self.assertRaisesRegex(bootchain.Refused, 'no SEP diag/os_identity'):
+                self.retry()
+        self.assertEqual(self.marker.read_bytes(), b'spent\nm1n1/boot.bin.next\n')
+        self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
+
+    def test_retry_rechecks_a_mirror_removed_since_arming(self):
+        self.trial_setup()
+        self.sep_diag('explicit')
+        mirror = self.put('/esp/aurora/sep-os-identity', self.WANT)
+        with self.mock_modprobe(self.MODPROBE_OK):
+            self.apply()
+        self.marker.write_bytes(b'spent\nm1n1/boot.bin.next\n')
+        mirror.unlink()
+        self.write_helper('import sys\nsys.exit(0)\n')
+        with self.mock_modprobe(self.MODPROBE_OK):
+            with self.assertRaisesRegex(bootchain.Refused, 'missing on the Stage 1 ESP'):
+                self.retry()
+        self.assertEqual(self.marker.read_bytes(), b'spent\nm1n1/boot.bin.next\n')
+
+    def test_retry_with_a_valid_mirror_rearms(self):
+        self.trial_setup()
+        self.sep_diag('explicit')
+        self.put('/esp/aurora/sep-os-identity', self.WANT)
+        with self.mock_modprobe(self.MODPROBE_OK):
+            self.apply()
+            self.marker.write_bytes(b'spent\nm1n1/boot.bin.next\n')
+            self.retry()
+        self.assertEqual(self.marker.read_bytes(), b'armed\nm1n1/boot.bin.next\n')
+
+    def test_offline_image_assembly_env_skips_live_pin_check(self):
+        self.trial_setup()
+        self.live_cmdline()
+        self.env['AURORA_DEVICE_TREE_ESP'] = '/run/aurora-image-esp-partuuid'
+        with self.mock_modprobe(b''):
+            self.apply()
+        self.assertEqual(self.marker.read_bytes(), b'armed\nm1n1/boot.bin.next\n')
 
     def test_offline_image_assembly_env_skips_host_sep_guard(self):
         self.trial_setup()

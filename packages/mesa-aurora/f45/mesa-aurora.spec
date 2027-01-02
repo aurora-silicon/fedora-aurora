@@ -1,10 +1,15 @@
-%global commit bf3dbbe67b2d6cdf0fe826aace5b565f412405c0
+%global commit 2529224ca88b352f41c25ad49548e920925b78aa
 %global mesa_libclc_version 22.1.8.3
 %global debug_package %{nil}
+# Like Fedora's own mesa.spec: upstream Mesa does not support LTO. Under
+# Fedora's default -flto=auto -ffat-lto-objects each of Mesa's ~370 test
+# executables ran a full LTO link, which took ~77 of the ~128 build minutes
+# on an 8-vCPU arm64 runner.
+%global _lto_cflags %{nil}
 Name: mesa-aurora
 Epoch: 1
 Version: 27.0.0
-Release: 9%{?dist}.aurora
+Release: 22%{?dist}.aurora
 Summary: Aurora OpenGL, Vulkan and VA-API drivers for Apple Silicon and PCIe eGPUs
 License: MIT
 URL: https://github.com/aurora-silicon/mesa
@@ -164,6 +169,12 @@ sed "s|^libexecdir=.*|libexecdir=$PWD/mesa-libclc|" "%{SOURCE9}" > mesa-libclc/m
 install -pm644 "%{SOURCE10}" LICENSE.mesa-libclc
 
 %build
+# CI passes CCACHE_DIR; Fedora's ccache masquerade directory then wraps gcc,
+# g++ and the gcc that rustc links with, keeping CC/CXX single words.
+if [ -n "${CCACHE_DIR:-}" ] && [ -d %{_libdir}/ccache ]; then
+  export PATH="%{_libdir}/ccache:$PATH"
+  ccache --zero-stats
+fi
 # Release archives have no .git directory; stamp both Meson builds explicitly.
 export MESA_GIT_SHA1_OVERRIDE=%{commit}
 # Mesa moves the AGX sources from src/asahi to src/aurora and prefers the
@@ -194,6 +205,9 @@ printf "[binaries]\nmesa_clc = '%s'\nvtn_bindgen2 = '%s'\nasahi_clc = '%s'\n" \
   "$PWD/tools/src/compiler/clc/mesa_clc" "$PWD/tools/src/compiler/spirv/vtn_bindgen2" "$PWD/tools/$asahi_clc" > tools.ini
 meson setup build "${options[@]}" --native-file tools.ini -Dgallium-rusticl=false -Dllvm=disabled -Ddraw-use-llvm=false -Dspirv-tools=disabled -Dmesa-clc=system -Dprecomp-compiler=system -Dbuild-tests=true
 ninja -C build %{?_smp_mflags}
+if [ -n "${CCACHE_DIR:-}" ] && [ -d %{_libdir}/ccache ]; then
+  ccache --show-stats
+fi
 
 %check
 # RPM phases use separate shells. meson test rebuilds the always-stale Git
@@ -260,6 +274,61 @@ strings "$vulkan_driver" | grep -F "Mesa " | grep -F "(git-$(echo %{commit} | cu
 %{_libdir}/libRusticlOpenCL.so
 
 %changelog
+* Thu Dec 31 2026 Aurora Silicon <hey@djdev.me> - 1:27.0.0-22
+- Update Mesa to 2529224: Fixes a crash of the graphics driver that closed Clair Obscur: Expedition 33 shortly after the start (narrow late-scalarization fix).
+
+* Thu Dec 24 2026 Erik Bourget <erik@ebourget.net> - 1:27.0.0-21
+- Pin Mesa at 6e98bc6c8765. 64-bit x86 programs get OpenGL in Steam's
+  container again; Cyberpunk 2077's launcher stopped with "Failed to create
+  OpenGL context".
+
+* Thu Dec 24 2026 Ryan Murray <ryan@aurorasilicon.org> - 1:27.0.0-20
+- Pin Mesa at 31cd8f72b079. On Macs with M3 and M4, a program that
+  computes on the graphics chip could now and then read old data, without
+  any message; on Macs with M1 and M2 only with two queues. This should no
+  longer happen.
+
+* Thu Dec 24 2026 Ryan Murray <ryan@aurorasilicon.org> - 1:27.0.0-19
+- Pin Mesa at 11abc4b30460. On the MacBook Pro with M6, the desktop no longer
+  stays black except for the mouse pointer.
+
+* Wed Dec 23 2026 Ryan Murray <ryan@aurorasilicon.org> - 1:27.0.0-18
+- Pin Mesa at 2ab6c2b1292d. KDE Plasma uses about 400 MB less memory, and
+  desktops set to draw through zink no longer lose memory with every new
+  screen buffer.
+
+* Tue Dec 22 2026 Ryan Murray <ryan@aurorasilicon.org> - 1:27.0.0-17
+- Pin Mesa at ede6b1ff5d1e. 3D games: cut-out textures such as leaves
+  and fences no longer show wrong colours in the gaps.
+
+* Tue Dec 22 2026 Ryan Murray <ryan@aurorasilicon.org> - 1:27.0.0-16
+- Rebuild in step with mesa-aurora-fex-guest (x86 expat fix).
+
+* Mon Dec 21 2026 Aurora Silicon <hey@djdev.me> - 1:27.0.0-15
+- Track aurora-wip at 5670561c7f70: Borealis now reports Apple vendor ID 0x106b instead of 0x10005 (mesa#3276; triggers one-time Vulkan pipeline cache rebuild; MESA_VK_DEVICE_SELECT=10005: stops matching); includes mesa#3396 (32-bit VkDeviceMemory size_t truncation fix), mesa#3378/#3385 (Gen1 RT ray flags & compact SCS), mesa#3358/#3377/#3379/#3383/#3384/#3386-#3392, plus mesa#3240, mesa#3287, mesa#3330, mesa#3339, mesa#3343, mesa#3348, mesa#3356, mesa#3361, mesa#3363, mesa#3368-#3371, mesa#3373-#3375, mesa#3380.
+
+* Mon Dec 21 2026 Ryan Murray <81541646+RyanTheTide@users.noreply.github.com> - 1:27.0.0-14
+- Move in lockstep with aurora-flatpak-gl; same Mesa source.
+
+* Mon Dec 21 2026 Aurora Silicon <hey@djdev.me> - 1:27.0.0-13
+- Track aurora-wip at 6ef90e980423 for FS2CS scratch spills, direct
+  barycentrics and G18G texture staging fixes.
+
+* Mon Dec 21 2026 Ryan Murray <ryan@aurorasilicon.org> - 27.0.0-12
+- Build without LTO, as Fedora's mesa.spec does; LTO-linking every unit
+  test made the arm64 build take over two hours.
+- Use ccache in the build phase when the builder provides CCACHE_DIR.
+
+* Sun Dec 20 2026 Ryan Murray <ryan@aurorasilicon.org> - 27.0.0-11
+- Track aurora-wip at ff856dd1b10b: HDR WSI: separate Wayland alpha/opaque
+  modifiers and direct-display HDR alpha fallbacks (mesa#3207), plus the AGX3,
+  Borealis and compiler work merged on 2026-12-20 (mesa#3086-#3218).
+
+* Sun Dec 20 2026 Aurora Silicon <hey@djdev.me> - 1:27.0.0-10
+- Track aurora-wip at 8cbfbe740bd5: Mesa 27.0.0 aurora-agx support for
+  drm/aurora, mesa#3083 (keep display fd when no other GPU preferred), and
+  GPU memory/performance fixes (mesa#3052-mesa#3084).
+
 * Fri Dec 18 2026 Aurora Silicon <hey@djdev.me> - 1:27.0.0-9
 - Track rtb-1 at bf3dbbe67b2d: mesa#2947 (AGX3C 8-slot ALU encoder ov[] buffers)
   and mesa#2958 (G17G general varyings with unused VS exports; M5 text fix).
@@ -547,13 +616,13 @@ strings "$vulkan_driver" | grep -F "Mesa " | grep -F "(git-$(echo %{commit} | cu
   requires, so mesa-aurora-filesystem can replace Fedora's package in the
   KDE and GNOME images.
 
+* Sun Nov 01 2026 Aurora Silicon <hey@djdev.me> - 26.3.0-15
+- Own the Mesa driver filesystem and replace Fedora's stock mesa-filesystem.
+
 * Sat Oct 31 2026 Ryan Murray <ryan@aurorasilicon.org> - 26.3.0-14
 - Track aurora-silicon/mesa aurora-wip at c208afc.
 - Upstream head: Merge pull request #126 from aurora-silicon/aurora/kernel-identity
 - Accept the "aurora" kernel DRM name next to "asahi" and ship aurora_dri.so.
-
-* Sun Nov 01 2026 Aurora Silicon <hey@djdev.me> - 26.3.0-15
-- Own the Mesa driver filesystem and replace Fedora's stock mesa-filesystem.
 
 * Sat Oct 31 2026 Ryan Murray <ryan@aurorasilicon.org> - 26.3.0-13
 - Rebuild in lockstep with the mesa-aurora-fex-guest upgrade fix.

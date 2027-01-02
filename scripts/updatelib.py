@@ -230,7 +230,7 @@ def compare(slug, base, head, branch=None, run=gh):
 
     The REST comparison also builds the diff, which GitHub refuses for a large
     range. When `head` is the tip of `branch`, the branch's GraphQL comparison
-    gives the same relation without one.
+    gives the same relation without one. `branch` may also be a full tag ref.
     """
     if base == head:
         return {'status': 'identical', 'ahead_by': 0, 'behind_by': 0, 'commits': []}
@@ -264,8 +264,9 @@ def compare_on_branch(slug, base, head, branch, run=gh):
     ahead, which is close to the REST list without being exact.
     """
     owner, name = slug.split('/')
+    qualified = branch if branch.startswith('refs/') else f'refs/heads/{branch}'
     output = run('api', 'graphql', '-f', f'query={COMPARE_ON_BRANCH}', '-f', f'owner={owner}',
-                 '-f', f'name={name}', '-f', f'ref=refs/heads/{branch}', '-f', f'base={base}').stdout
+                 '-f', f'name={name}', '-f', f'ref={qualified}', '-f', f'base={base}').stdout
     ref = (json.loads(output).get('data') or {}).get('repository', {}).get('ref')
     if not ref:
         raise RuntimeError(f'{slug}: branch {branch} not found')
@@ -900,7 +901,7 @@ def load_channels(root, repository, remote='origin'):
 
 
 def record_channel(state, channel, entry, keep=200):
-    if channel not in ('testing', 'stable', '45/testing', 'edge', '45/edge'):
+    if channel not in ('testing', 'stable', 'edge', '45/testing', '45/stable', '45/edge'):
         raise ValueError('unknown channel')
     state = json.loads(json.dumps(state))
     state['channels'][channel] = entry
@@ -909,7 +910,7 @@ def record_channel(state, channel, entry, keep=200):
     counts = {44: 0, 45: 0}
     retained = []
     for item in history:
-        fedora = 45 if item.get('channel') in ('45/testing', '45/edge') else 44
+        fedora = 45 if item.get('channel', '').startswith('45/') else 44
         if counts[fedora] < keep:
             retained.append(item)
             counts[fedora] += 1

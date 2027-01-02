@@ -4,6 +4,9 @@ import importlib.util
 import json
 from pathlib import Path
 import tempfile
+import shutil
+import subprocess
+import tarfile
 import unittest
 from unittest.mock import patch
 
@@ -29,6 +32,54 @@ class RepositoryTests(unittest.TestCase):
     def rpm(self, directory, filename, name, source):
         (directory / filename).write_text(filename)
         self.rows[filename] = (name, 'aarch64', source)
+
+    def test_deferred_recipe_keeps_all_signed_outputs_until_the_new_build(self):
+        old, new, ready = 'tools-1-1.src.rpm', 'tools-1-2.src.rpm', 'other-1-2.src.rpm'
+        self.rpm(self.base, 'one.rpm', 'one', old)
+        self.rpm(self.base, 'two.rpm', 'two', old)
+        self.rpm(self.candidates, 'fresh.rpm', 'other', ready)
+        (self.base / old).write_text('previous source')
+        expected = {new, ready}
+        with self.assertRaises(assembly.IncompleteSnapshot):
+            assembly.assemble(self.base, self.candidates, self.root / 'strict', expected)
+        selected = assembly.assemble(self.base, self.candidates, self.root / 'out', expected,
+                                     srpms_output=self.root / 'srpms', deferred_sources={new})
+        self.assertEqual(selected, ['fresh.rpm', 'one.rpm', 'two.rpm'])
+        self.assertEqual((self.root / 'srpms' / old).read_text(), 'previous source')
+        self.assertEqual(expected, {new, ready})
+
+    def test_deferred_source_cannot_be_absent_ambiguous_or_partially_replaced(self):
+        new, ready = 'tools-1-3.src.rpm', 'other-1-2.src.rpm'
+        self.rpm(self.candidates, 'fresh.rpm', 'other', ready)
+
+        def assemble():
+            assembly.assemble(self.base, self.candidates, self.root / 'out',
+                              {new, ready}, deferred_sources={new})
+
+        with self.assertRaises(assembly.IncompleteSnapshot):
+            assemble()
+        self.rpm(self.base, 'one.rpm', 'other', 'tools-1-1.src.rpm')
+        with self.assertRaisesRegex(ValueError, 'overlaps'):
+            assemble()
+        self.rpm(self.base, 'two.rpm', 'tools', 'tools-1-2.src.rpm')
+        with self.assertRaisesRegex(ValueError, 'Ambiguous'):
+            assemble()
+
+    def test_frozen_release_changes_only_the_ordered_build(self):
+        # main has moved on: a newer aura, and tools is no longer a recipe.
+        current = {'aura-1-3.src.rpm', 'kernel-aurora-7.3-84.src.rpm', 'mesa-2-1.src.rpm'}
+        self.rpm(self.base, 'aura.rpm', 'aura', 'aura-1-2.src.rpm')
+        self.rpm(self.base, 'tools.rpm', 'tools', 'tools-1-1.src.rpm')
+        self.rpm(self.base, 'old-core.rpm', 'kernel-aurora-core', 'kernel-aurora-7.3-80.src.rpm')
+        self.rpm(self.candidates, 'new-core.rpm', 'kernel-aurora-core', 'kernel-aurora-7.3-84.src.rpm')
+        with self.assertRaises(assembly.IncompleteSnapshot):
+            assembly.assemble(self.base, self.candidates, self.root / 'strict', current)
+        expected = assembly.frozen_sources(self.base, self.candidates, current)
+        self.assertEqual(expected, {'aura-1-2.src.rpm', 'tools-1-1.src.rpm', 'kernel-aurora-7.3-84.src.rpm'})
+        self.assertEqual(assembly.assemble(self.base, self.candidates, self.root / 'out', expected),
+                         ['aura.rpm', 'new-core.rpm', 'tools.rpm'])
+        with self.assertRaisesRegex(ValueError, 'current recipes'):
+            assembly.frozen_sources(self.base, self.candidates, {'aura-1-3.src.rpm'})
 
     def test_incremental_snapshot_keeps_mesa_and_retires_all_old_kernel_outputs(self):
         self.rpm(self.base, 'mesa.rpm', 'mesa-aurora', 'mesa-aurora-26.3-1.src.rpm')
@@ -197,6 +248,133 @@ class RepositoryTests(unittest.TestCase):
                         assembly.assemble(self.base, self.candidates, output, {source})
                 self.assertFalse(output.exists())
 
+    def test_srpms_output_carries_base_srpms_and_prunes_retired(self):
+        carried = 'NetworkManager-1.58.1-3.fc45.aurora1.src.rpm'
+        carried_nosrc = 'omarchy-ane-tools-0.5.14-1.fc45.nosrc.rpm'
+        retired = 'retired-package-1-1.fc45.src.rpm'
+        old_kernel = 'kernel-aurora-7.3.0-73.fc45.aurora.src.rpm'
+        new_kernel = 'kernel-aurora-7.3.0-74.fc45.aurora.src.rpm'
+
+        self.rpm(self.base, 'nm.rpm', 'NetworkManager', carried)
+        self.rpm(self.base, 'ane.rpm', 'omarchy-ane-tools', carried_nosrc)
+        self.rpm(self.base, 'retired.rpm', 'retired-package', retired)
+        self.rpm(self.base, 'kernel-73.rpm', 'kernel-aurora-core', old_kernel)
+        (self.base / carried).write_text('base nm srpm')
+        (self.base / carried_nosrc).write_text('base ane nosrc')
+        (self.base / retired).write_text('retired srpm')
+        (self.base / old_kernel).write_text('old kernel srpm')
+
+        cand_srpms = self.root / 'srpms'
+        cand_srpms.mkdir()
+        self.rpm(self.candidates, 'kernel-74.rpm', 'kernel-aurora-core', new_kernel)
+        (cand_srpms / new_kernel).write_text('new kernel srpm')
+
+        out_rpms = self.root / 'complete-rpms'
+        out_srpms = self.root / 'complete-srpms'
+        result = assembly.assemble(
+            self.base, self.candidates, out_rpms,
+            {carried, carried_nosrc, new_kernel},
+            srpms_output=out_srpms,
+        )
+        self.assertEqual(result, ['ane.rpm', 'kernel-74.rpm', 'nm.rpm'])
+        self.assertEqual(
+            sorted(p.name for p in out_srpms.iterdir()),
+            sorted([carried, carried_nosrc, new_kernel]),
+        )
+        self.assertEqual((out_srpms / carried).read_text(), 'base nm srpm')
+        self.assertEqual((out_srpms / carried_nosrc).read_text(), 'base ane nosrc')
+        self.assertEqual((out_srpms / new_kernel).read_text(), 'new kernel srpm')
+
+    def test_carried_srpm_allows_next_nonreproducible_rebuild_to_carry_forward(self):
+        nm_src = 'NetworkManager-1.58.1-3.fc45.aurora1.src.rpm'
+        k73_src = 'kernel-aurora-7.3.0-73.fc45.aurora.src.rpm'
+        k74_src = 'kernel-aurora-7.3.0-74.fc45.aurora.src.rpm'
+
+        self.rpm(self.base, 'nm-base.rpm', 'NetworkManager', nm_src)
+        self.rpm(self.base, 'k73.rpm', 'kernel-aurora-core', k73_src)
+        (self.base / nm_src).write_text('nm srpm')
+        (self.base / k73_src).write_text('k73 srpm')
+
+        # Publish 1: targeted kernel-only publish carries NM + NM's SRPM forward.
+        cand1_srpms = self.root / 'srpms'
+        cand1_srpms.mkdir()
+        self.rpm(self.candidates, 'k74.rpm', 'kernel-aurora-core', k74_src)
+        (cand1_srpms / k74_src).write_text('k74 srpm')
+        snap1_rpms = self.root / 'snap1-rpms'
+        snap1_srpms = self.root / 'snap1-srpms'
+        assembly.assemble(self.base, self.candidates, snap1_rpms, {nm_src, k74_src}, srpms_output=snap1_srpms)
+
+        # Simulate GitHub release download putting both RPMs and carried SRPMs in base-rpms.
+        snap1 = self.root / 'snap1-downloaded'
+        snap1.mkdir()
+        for src_dir in (snap1_rpms, snap1_srpms):
+            for item in src_dir.iterdir():
+                (snap1 / item.name).write_bytes(item.read_bytes())
+
+        # Publish 2: non-reproducible rebuild of NM at the same EVR carries forward cleanly.
+        cand2_root = self.root / 'cand2'
+        cand2_rpms = cand2_root / 'rpms'
+        cand2_srpms = cand2_root / 'srpms'
+        cand2_rpms.mkdir(parents=True)
+        cand2_srpms.mkdir(parents=True)
+        self.rpm(cand2_rpms, 'nm-rebuilt.rpm', 'NetworkManager', nm_src)
+        (cand2_rpms / 'nm-rebuilt.rpm').write_bytes(b'non-reproducible nm rebuild')
+        (cand2_srpms / nm_src).write_text('nm srpm')
+
+        snap2_rpms = self.root / 'snap2-rpms'
+        snap2_srpms = self.root / 'snap2-srpms'
+        patch.object(assembly, 'source_identity', return_value='same nm build').start()
+        result = assembly.assemble(snap1, cand2_rpms, snap2_rpms, {nm_src, k74_src}, srpms_output=snap2_srpms)
+        self.assertEqual(result, ['k74.rpm', 'nm-base.rpm'])
+        self.assertEqual(sorted(p.name for p in snap2_srpms.iterdir()), sorted([nm_src, k74_src]))
+
+    def test_identical_payload_rebuild_heals_missing_base_srpm(self):
+        source = 'mesa-aurora-27.0-5.fc45.aurora.src.rpm'
+        self.rpm(self.base, 'mesa-base.rpm', 'mesa-aurora', source)
+        self.rpm(self.candidates, 'mesa-rebuilt.rpm', 'mesa-aurora', source)
+        (self.base / 'mesa-base.rpm').write_bytes(b'identical payload bytes')
+        (self.candidates / 'mesa-rebuilt.rpm').write_bytes(b'identical payload bytes')
+        cand_srpms = self.root / 'srpms'
+        cand_srpms.mkdir()
+        (cand_srpms / source).write_text('healed srpm')
+        out_srpms = self.root / 'out-srpms'
+        result = assembly.assemble(self.base, self.candidates, self.root / 'result', {source}, srpms_output=out_srpms)
+        self.assertEqual(result, ['mesa-base.rpm'])
+        self.assertEqual((out_srpms / source).read_text(), 'healed srpm')
+
+    def test_publish_workflow_passes_srpms_output(self):
+        workflow = (ROOT / '.github/workflows/publish.yml').read_text()
+        self.assertIn('--srpms-output complete-srpms', workflow)
+        self.assertIn('mv complete-srpms candidate/srpms', workflow)
+
+    def test_missing_output_maps_srpm_names_to_recipe_directories(self):
+        # Recipes whose spec Name differs from their packages/<dir> name (such as
+        # packages/networkmanager-aurora -> NetworkManager and packages/upower-aurora -> upower)
+        # must emit the recipe directory names to --missing-output so rpms.yml's ci-plan.py
+        # accepts them when publish.yml dispatches recovery builds.
+        mesa_src = 'mesa-aurora-27.0-5.fc45.aurora.src.rpm'
+        nm_src = 'NetworkManager-1.58.1-3.fc45.aurora1.src.rpm'
+        upower_src = 'upower-1.91.5-7.fc45.aurora.src.rpm'
+        self.rpm(self.candidates, 'mesa.rpm', 'mesa-aurora', mesa_src)
+        missing_out = self.root / 'missing-packages.txt'
+        expected_map = {
+            mesa_src: 'mesa-aurora',
+            nm_src: 'networkmanager-aurora',
+            upower_src: 'upower-aurora',
+        }
+        argv = [
+            'assemble-repository.py',
+            '--fedora-release', '45',
+            '--candidates', str(self.candidates),
+            '--output', str(self.root / 'out'),
+            '--missing-output', str(missing_out),
+        ]
+        with patch.object(assembly, 'expected_source_recipes', return_value=expected_map), \
+                patch.object(assembly.sys, 'argv', argv):
+            with self.assertRaises(assembly.IncompleteSnapshot):
+                assembly.main()
+        self.assertEqual(missing_out.read_text().strip(), 'networkmanager-aurora upower-aurora')
+
 
 class RequiredFirefoxTests(unittest.TestCase):
     """A snapshot carries Aurora's firefox and firefox-langpacks together, or fails."""
@@ -320,3 +498,59 @@ class SignatureTests(unittest.TestCase):
         output = '    Header OpenPGP V4 EdDSA/SHA512 signature, key fingerprint: abc: OK\n'
         with patch.object(assembly.subprocess, 'check_output', return_value=output):
             assembly.verify_signature(Path('package.rpm'), Path('keydb'))
+
+class FlatpakRepoIdentityTests(unittest.TestCase):
+    """The same extension built twice differs only by the build date in its manifest."""
+    REF = 'runtime/org.freedesktop.Platform.GL.aurora/aarch64/26.08'
+    DOWNLOADED = {'type': 'archive', 'sha256': 'a' * 64, 'url': 'https://example.org/mesa.tar.gz', 'dest-filename': 'mesa.tar.gz'}
+    HANDED_OVER = {'type': 'archive', 'sha256': 'a' * 64, 'path': '/var/tmp/gl-work/mesa.tar.gz'}
+
+    def repository(self, date, driver=b'driver', name='libvulkan_aurora.so', branch='26.08', source=None):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name)
+        files = root / 'tree/files'
+        files.mkdir(parents=True)
+        (files / name).write_bytes(driver)
+        (files / 'manifest.json').write_text(json.dumps(
+            {'branch': branch, 'modules': [{'name': 'mesa', 'sources': [source or self.DOWNLOADED]}], 'source-date-epoch': date}))
+        subprocess.run(['ostree', f'--repo={root}/repo', 'init', '--mode=archive'], check=True, capture_output=True)
+        subprocess.run(['ostree', f'--repo={root}/repo', 'commit', '-b', self.REF, '--owner-uid=0', '--owner-gid=0',
+                        '--no-xattrs', f'--timestamp=@{date}', str(root / 'tree')], check=True, capture_output=True)
+        with tarfile.open(root / 'repo.tar', 'w') as tar:
+            tar.add(root / 'repo', 'repo')
+        return root / 'repo.tar'
+
+    @unittest.skipUnless(shutil.which('ostree'), 'needs ostree')
+    def test_only_the_build_date_is_left_out(self):
+        identity = assembly.flatpak_repo_identity(self.repository(1797907909))
+        self.assertRegex(identity, '^[0-9a-f]{64}$')
+        self.assertEqual(assembly.flatpak_repo_identity(self.repository(1797951822)), identity)
+        for change in ({'driver': b'drives'}, {'name': 'libvulkan_other.so'}, {'branch': '25.08'}):
+            with self.subTest(change=change):
+                self.assertNotEqual(assembly.flatpak_repo_identity(self.repository(1797951822, **change)), identity)
+
+    @unittest.skipUnless(shutil.which('ostree'), 'needs ostree')
+    def test_the_same_source_archive_may_come_from_elsewhere(self):
+        identity = assembly.flatpak_repo_identity(self.repository(1797907909))
+        self.assertEqual(assembly.flatpak_repo_identity(self.repository(1797951822, source=self.HANDED_OVER)), identity)
+        for source in (dict(self.HANDED_OVER, sha256='b' * 64), dict(self.DOWNLOADED, **{'strip-components': 0})):
+            with self.subTest(source=source):
+                self.assertNotEqual(assembly.flatpak_repo_identity(self.repository(1797951822, source=source)), identity)
+
+    def test_a_source_without_a_checksum_keeps_its_origin(self):
+        source = {'type': 'git', 'url': 'https://example.org/mesa', 'commit': 'c' * 40}
+        self.assertEqual(assembly.without_download_origin({'sources': [source]}), {'sources': [source]})
+
+    def test_an_unreadable_repository_has_no_identity(self):
+        # The caller then compares the archive's own checksum, as for any other source file.
+        with tempfile.TemporaryDirectory() as directory:
+            archive = Path(directory) / 'repo.tar'
+            archive.write_bytes(b'not a tar')
+            self.assertIsNone(assembly.flatpak_repo_identity(archive))
+
+    def test_the_publisher_has_the_tools(self):
+        workflow = (Path(__file__).resolve().parents[1] / '.github/workflows/publish.yml').read_text()
+        install = workflow.split('scripts/assemble-repository.py', 1)[0].rsplit('dnf install', 1)[1]
+        self.assertIn(' cpio ostree ', install)
+

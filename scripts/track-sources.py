@@ -83,6 +83,14 @@ def update_recipe(root, item, today):
         text = re.sub(r'^(%global snapdate )\d{8}$',
                       lambda match: match[1] + today.strftime('%Y%m%d'), text, count=1, flags=re.M)
         _, release = guard_snapshot_release(text, item['new'])
+    elif key == 'kernel-aurora':
+        # Version and Release name the shared build: 7.4.0-aurora2 -> 7.4.0-aurora2.1.
+        krel = item['payload']['payload_release']
+        new_version, build = krel.split('-aurora')
+        new_version, release = tl.rpm_version(new_version), f'aurora{build}.1'
+        text = tl.set_spec_field(text, 'Version', new_version)
+        text = tl.set_spec_field(text, 'Release', release + '%{?dist}')
+        text = re.sub(r'^(%global krel ).*$', lambda match: match[1] + krel, text, count=1, flags=re.M)
     else:
         text, release = tl.bump_spec_release(text, reset=new_version != old_version)
     setup = re.search(r'^%autosetup\b.*?-n\s+(\S+)', text, re.M)

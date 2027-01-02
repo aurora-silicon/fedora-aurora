@@ -19,7 +19,7 @@
 
 Name:    bluez
 Version: 5.88
-Release: 1%{?dist}.aurora2
+Release: 1%{?dist}.aurora5
 Summary: Bluetooth utilities
 License: GPL-2.0-or-later
 URL:     http://www.bluez.org/
@@ -28,6 +28,8 @@ Source0: https://www.kernel.org/pub/linux/bluetooth/%{name}-%{version}.tar.xz
 Source1: test-bluez-set-protocol.c
 Patch0:  0001-input-request-report-protocol-for-Apple-Touch-ID-keyboards.patch
 Patch1:  0002-input-preserve-early-keyboard-reports.patch
+Patch2:  0003-input-detach-Touch-ID-keyboards-on-disconnect.patch
+Patch3:  0004-audio-complete-released-stream.patch
 
 BuildRequires: dbus-devel >= 1.6
 BuildRequires: glib2-devel
@@ -217,6 +219,7 @@ install emulator/btvirt ${RPM_BUILD_ROOT}/%{_libexecdir}/bluetooth/
     %{SOURCE1} -o test-bluez-set-protocol $(pkg-config --libs glib-2.0 dbus-1)
 ./test-bluez-set-protocol
 rm -f test-bluez-set-protocol
+grep -Fxq 'ConfigurationDirectoryMode=0755' %{buildroot}%{_unitdir}/bluetooth.service
 
 %ldconfig_scriptlets libs
 
@@ -254,9 +257,8 @@ fi
 %files
 %license COPYING
 %doc AUTHORS ChangeLog
-# bluetooth.service expects configuration directory to be read only
-# https://github.com/bluez/bluez/issues/329#issuecomment-1102459104
-%attr(0555, root, root) %dir %{_sysconfdir}/bluetooth
+# bluetooth.service sets ConfigurationDirectoryMode=0755 (upstream BlueZ a79a955d4a8a)
+%attr(0755, root, root) %dir %{_sysconfdir}/bluetooth
 %config(noreplace) %{_sysconfdir}/bluetooth/main.conf
 %config(noreplace) %{_sysconfdir}/bluetooth/input.conf
 %config(noreplace) %{_sysconfdir}/bluetooth/network.conf
@@ -359,6 +361,17 @@ fi
 %{_userunitdir}/obex.service
 
 %changelog
+* Thu Dec 31 2026 Zeknes <zeknes@163.com> - 5.88-1.aurora5
+- Set /etc/bluetooth directory mode to 0755 to match bluetooth.service
+  ConfigurationDirectoryMode=0755 (upstream BlueZ a79a955d4a8a).
+
+* Mon Dec 28 2026 David Tal <95068538+tuxpepe1893@users.noreply.github.com> - 5.88-1.aurora4
+- Backport upstream BlueZ 8d20a6266261 to complete A2DP sink and source
+  service connection setup with -EAGAIN when a stream is released before OPEN.
+
+* Sat Dec 19 2026 DjDeveloperr <43033058+DjDeveloperr@users.noreply.github.com> - 5.88-1.aurora3
+- End outstanding reports and detach Touch ID keyboards on disconnect (#828).
+
 * Wed Dec 16 2026 Ryan Murray <ryan@aurorasilicon.org> - 5.88-1.aurora2
 - Preserve early Bluetooth keyboard input while waiting for SET_PROTOCOL.
 

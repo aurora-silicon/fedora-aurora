@@ -1,6 +1,6 @@
 Name: aurora-repos
 Version: 44
-Release: 10%{?dist}
+Release: 14%{?dist}
 Summary: Aurora Silicon package repository, signing key and dnf vendor policies
 License: MIT
 URL: https://github.com/aurora-silicon/fedora-aurora
@@ -19,6 +19,7 @@ Source102: aurora-vendors.conf
 Source103: aurora-vendors-fedora-remix.conf
 Source104: aurora-vendors-unvendored.conf
 Source105: aurora-override.repo
+Source106: aurora-forks.repo
 
 %description
 The Aurora Silicon repository definition and its signing key, together with
@@ -29,6 +30,8 @@ it, whether it runs Aurora Fedora Remix or Fedora Asahi Remix with Aurora's
 platform packages. This package has no vendor, so it installs and upgrades
 before any vendor change is needed. A dnf5 repository override sets how the
 repository is verified, even where the repository file was changed locally.
+A second override hides Fedora's builds of the packages Aurora forks, so no
+dnf5 user (GNOME Software included) offers them over Aurora's.
 
 %prep
 
@@ -41,14 +44,38 @@ install -Dm644 %{SOURCE102} %{buildroot}/usr/share/dnf5/vendors.d/aurora.conf
 install -Dm644 %{SOURCE103} %{buildroot}/usr/share/dnf5/vendors.d/aurora-fedora-remix.conf
 install -Dm644 %{SOURCE104} %{buildroot}/usr/share/dnf5/vendors.d/aurora-unvendored.conf
 install -Dm644 %{SOURCE105} %{buildroot}/usr/share/dnf5/repos.override.d/50-aurora.repo
+install -Dm644 %{SOURCE106} %{buildroot}/usr/share/dnf5/repos.override.d/60-aurora-forks.repo
 
 %files
 %config(noreplace) %{_sysconfdir}/yum.repos.d/aurora.repo
 %{_sysconfdir}/pki/rpm-gpg/RPM-GPG-KEY-aurora
 /usr/share/dnf5/vendors.d/aurora*.conf
 /usr/share/dnf5/repos.override.d/50-aurora.repo
+/usr/share/dnf5/repos.override.d/60-aurora-forks.repo
 
 %changelog
+* Sun Dec 27 2026 DjDeveloperr <hey@djdev.me> - 44-14
+- Hide Fedora's builds of waydroid and waydroid-selinux so dnf5daemon and
+  GNOME Software keep Aurora's Apple Silicon Waydroid fork.
+
+* Thu Dec 24 2026 Ryan Murray <ryan@aurorasilicon.org> - 44-13
+- Hide Fedora's builds of plasma-desktop, sddm-breeze and the lsp-plugins
+  audio libraries too. The list missed these forks, so GNOME Software could
+  still offer them from Fedora (#994).
+
+* Wed Dec 23 2026 Jordan Brough <478187+jtbrough@users.noreply.github.com> - 44-12
+- Expire the repository metadata after 6 hours, as Fedora's updates
+  repository does, instead of libdnf5's default 48. Discover showed no
+  updates for Aurora packages published since its last download.
+
+* Mon Dec 21 2026 Ryan Murray <ryan@aurorasilicon.org> - 44-11
+- Hide Fedora's builds of the packages Aurora forks (excludepkgs on the
+  fedora and updates* repositories, in a dnf5 repository override). GNOME
+  Software lists upgrades through dnf5daemon without the aurora repository's
+  priority, so it offered Fedora's newer NetworkManager, gnome-control-center,
+  gnome-settings-daemon, ffmpeg-free and abrt over Aurora's, and Restart &
+  Update then applied nothing (#994).
+
 * Tue Dec 15 2026 Dj <dj@aurorasilicon.org> - 44-10
 - Allow vendor replacement for ddcutil from Fedora to Aurora Silicon.
 

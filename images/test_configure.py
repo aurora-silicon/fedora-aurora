@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import subprocess
 import tempfile
 import unittest
@@ -17,8 +18,15 @@ configure = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(configure)
 
 
-# Fedora Asahi's config.sh enables its first-boot units like this.
-UPSTREAM_UNITS = """
+# Fedora Asahi's config.sh enables initial-setup on Minimal and its first-boot units like this.
+UPSTREAM_INITIAL_SETUP = """if [[ "$kiwi_profiles" != *"GNOME"* ]] && [[ "$kiwi_profiles" != *"KDE"* ]]; then
+	## Enable initial-setup
+	systemctl enable initial-setup.service
+	## Enable reconfig mode
+	touch /etc/reconfigSys
+fi
+"""
+UPSTREAM_UNITS = UPSTREAM_INITIAL_SETUP + """
 ## Enable swap setup on firstboot
 systemctl enable asahi-setup-swap-firstboot.service
 
@@ -70,9 +78,15 @@ class ConfigureTests(unittest.TestCase):
             "gawk -i inplace '$2 == \"/boot/efi\" { $4 = $4\",umask=0077,shortname=winnt\" } "
             "{ print $0 }' /etc/fstab\n")
         for name, arguments in (("workstation", "rhgb quiet"), ("minimal", "")):
+            profiles = '<profiles><profile name="Minimal"/></profiles>' if name == "minimal" else ""
+            pkgs = (
+                '<packages type="image" patternType="plusRecommended" profiles="Minimal">'
+                '<package name="fedora-release"/><package name="initial-setup"/></packages>'
+                if name == "minimal" else ""
+            )
             (cls.source / f"platforms/{name}.xml").write_text(
-                f'<image><preferences><type image="oem" kernelcmdline="{arguments}" '
-                'rootfs_label="fedora"/></preferences></image>')
+                f'<image>{profiles}<preferences><type image="oem" kernelcmdline="{arguments}" '
+                f'rootfs_label="fedora"/></preferences>{pkgs}</image>')
         for name in ("config.sh", "post_bootstrap.sh", "pre_disk_sync.sh"):
             (cls.source / name).write_text("#!/bin/bash\nset -euo pipefail\n# kernel-16k-core\n" + UPSTREAM_UNITS + "exit 0\n")
         (cls.source / "COPYING").write_text("upstream license fixture\n")
@@ -103,6 +117,14 @@ class ConfigureTests(unittest.TestCase):
                     key=self.key, fingerprint=self.fingerprint, lock=self.lock)
         args.update(kwargs)
         return configure.prepare(**args)
+
+    @staticmethod
+    def image_config(output, image):
+        """Redirect all image probes before the first run, including Plymouth and firewalld."""
+        config = output / "config.sh"
+        root = shlex.quote(str(image))
+        config.write_text(re.sub(r"(?<![\w/])/(?:usr|etc)/", lambda m: root + m[0], config.read_text()))
+        return config
 
     @staticmethod
     def mock_image_commands(commands, systemctl):
@@ -155,6 +177,7 @@ class ConfigureTests(unittest.TestCase):
                 # dnf5 fails on a requested package that matches only excluded ones.
                 self.assertFalse(names & exclusions, names & exclusions)
                 self.assertTrue({"amd-gpu-firmware", "intel-gpu-firmware", "nvidia-gpu-firmware"} <= names)
+                self.assertTrue({"mt7xxx-firmware", "realtek-firmware"} <= names)
                 self.assertFalse((out / "repositories/asahi.xml").exists())
                 self.assertEqual((out / "root/etc/yum.repos.d/aurora.repo").read_text(), re.sub(
                     r"(?m)^baseurl=.*$", "baseurl=https://packages.example.org/fedora/$releasever/aarch64",
@@ -236,6 +259,17 @@ class ConfigureTests(unittest.TestCase):
         ])
         self.assertEqual(configure.git(self.source, "status", "--porcelain"), "")
 
+    def test_brlapi_key_is_removed_last(self):
+        # In KIWI's last script in the image root, never in config.sh, which
+        # these tests run on the build machine.
+        for profile in configure.PROFILES:
+            with self.subTest(profile=profile):
+                out = self.root / f"keys-{profile}"
+                self.prepare(out, profile=profile)
+                last = (out / "pre_disk_sync.sh").read_text()
+                self.assertTrue(last.endswith("\nrm -f /etc/brlapi.key\n\nexit 0\n"), last)
+                self.assertNotIn("brlapi.key", (out / "config.sh").read_text())
+
     def test_every_profile_ships_sshd_off(self):
         for profile in configure.PROFILES:
             with self.subTest(profile=profile):
@@ -311,6 +345,8 @@ class ConfigureTests(unittest.TestCase):
         for alias, node in repositories.items():
             with self.subTest(alias=alias):
                 self.assertEqual(node.get("package_gpgcheck"), "true")
+                self.assertEqual(node.get("customize"),
+                                 None if alias == configure.BUILD_REPOSITORY_ALIAS else configure.REPOSITORY_SPEED)
                 self.assertIsNotNone(node.find("source/signing"))
         self.assertEqual(repositories["fedora"].find("source/signing").get("key"),
                          "file:///usr/share/distribution-gpg-keys/fedora/RPM-GPG-KEY-fedora-$releasever-primary")
@@ -359,11 +395,7 @@ class ConfigureTests(unittest.TestCase):
         output = self.root / "peripheral-preset"
         self.prepare(output)
         image_root = self.root / "peripheral-image-root"
-        config = output / "config.sh"
-        config.write_text(config.read_text().replace("/usr/lib/systemd/system", str(image_root / "usr/lib/systemd/system"))
-                          .replace("/usr/libexec/aurora", str(image_root / "usr/libexec/aurora"))
-                          .replace("/usr/lib/modules/", str(image_root / "usr/lib/modules") + "/")
-                          .replace("/etc/xdg/autostart", str(image_root / "etc/xdg/autostart")))
+        config = self.image_config(output, image_root)
         kernel = image_root / "usr/lib/modules/fixture/config"
         kernel.parent.mkdir(parents=True)
         kernel.write_text("CONFIG_SECURITY_SELINUX=y\nCONFIG_SND_SOC_MAX98357A=m\n")
@@ -371,7 +403,7 @@ class ConfigureTests(unittest.TestCase):
         self.mock_image_commands(commands, 'printf "%s\\n" "$AURORA_TEST_UNIT_STATE"\n')
         for state in ("enabled", "disabled", "masked", "static"):
             with self.subTest(state=state):
-                result = subprocess.run(["bash", str(output / "config.sh")],
+                result = subprocess.run(["bash", str(config)],
                                         env={**os.environ, "PATH": str(commands) + ":" + os.environ["PATH"],
                                              "AURORA_TEST_UNIT_STATE": state},
                                         stdout=subprocess.PIPE, stderr=subprocess.PIPE)
@@ -383,11 +415,7 @@ class ConfigureTests(unittest.TestCase):
         image = self.root / "plasma-image-root"
         units = image / "usr/lib/systemd/system"
         units.mkdir(parents=True)
-        config = output / "config.sh"
-        config.write_text(config.read_text().replace("/usr/lib/systemd/system", str(units))
-                          .replace("/usr/libexec/aurora", str(image / "usr/libexec/aurora"))
-                          .replace("/usr/lib/modules/", str(image / "usr/lib/modules") + "/")
-                          .replace("/etc/xdg/autostart", str(image / "etc/xdg/autostart")))
+        config = self.image_config(output, image)
         kernel = image / "usr/lib/modules/fixture/config"
         kernel.parent.mkdir(parents=True)
         kernel.write_text("CONFIG_SECURITY_SELINUX=y\nCONFIG_SND_SOC_MAX98357A=m\n")
@@ -424,11 +452,7 @@ class ConfigureTests(unittest.TestCase):
         units = image / "usr/lib/systemd/system"
         units.mkdir(parents=True)
         sessions = image / "usr/share/gnome-session/sessions"
-        config = output / "config.sh"
-        config.write_text(config.read_text().replace("/usr/lib/systemd/system", str(units))
-                          .replace("/usr/share/gnome-session/sessions", str(sessions))
-                          .replace("/usr/lib/modules/", str(image / "usr/lib/modules") + "/")
-                          .replace("/etc/xdg/autostart", str(image / "etc/xdg/autostart")))
+        config = self.image_config(output, image)
         kernel = image / "usr/lib/modules/fixture/config"
         kernel.parent.mkdir(parents=True)
         kernel.write_text("CONFIG_SECURITY_SELINUX=y\nCONFIG_SND_SOC_MAX98357A=m\n")
@@ -464,18 +488,6 @@ class ConfigureTests(unittest.TestCase):
         kmscon_dropin.parent.mkdir()
         kmscon_dropin.touch()
         self.assertTrue(accepted())
-        # Desktop images boot to the Aurora splash, never to the Fedora default.
-        config.write_text(config.read_text().replace("/usr/share/plymouth/themes",
-                                                     str(image / "usr/share/plymouth/themes")))
-        theme = image / "usr/share/plymouth/themes/aurora/aurora.plymouth"
-        theme.parent.mkdir(parents=True)
-        theme.touch()
-        chooser = commands / "plymouth-set-default-theme"
-        chooser.write_text("#!/bin/sh\necho bgrt\n")
-        chooser.chmod(0o755)
-        self.assertFalse(accepted())
-        chooser.write_text("#!/bin/sh\necho aurora\n")
-        self.assertTrue(accepted())
         desktop = ET.parse(output / "components/desktop-environments.xml").getroot()
         desktop_packages = {n.get("name") for g in desktop.iter("packages")
                             if g.get("profiles") == "DesktopCommon" for n in g.iter("package")}
@@ -484,6 +496,64 @@ class ConfigureTests(unittest.TestCase):
         self.assertLessEqual({"gamemode", "aurora-gamemode"}, desktop_packages)
         base = ET.parse(output / "components/base.xml").getroot()
         self.assertFalse({"gamemode", "aurora-gamemode"} & {n.get("name") for n in base.iter("package")})
+
+    def desktop_fixture(self, name, profile):
+        output = self.root / name
+        self.prepare(output, profile=profile)
+        image = self.root / f"{name} image"
+        config = self.image_config(output, image)
+        kernel = image / "usr/lib/modules/fixture/config"
+        kernel.parent.mkdir(parents=True)
+        kernel.write_text("CONFIG_SECURITY_SELINUX=y\nCONFIG_SND_SOC_MAX98357A=m\n")
+        commands = self.root / f"{name}-commands"
+        self.mock_image_commands(commands, "printf 'enabled\\n'\n")
+        return config, image, commands
+
+    def test_firewalld_check_runs_the_image_helper(self):
+        config, image, commands = self.desktop_fixture("firewall", "fedora-kde")
+        firewall = image / "etc/firewalld"
+        firewall.mkdir(parents=True)
+        (firewall / "firewalld-workstation.conf").touch()
+        helper = image / "usr/libexec/aurora-release/firewalld-desktop-defaults"
+        helper.parent.mkdir(parents=True)
+        helper.write_text('#!/bin/sh\ntouch "$FIREWALL_MARKER"\n')
+        helper.chmod(0o755)
+        marker = self.root / "firewall.called"
+        env = {**os.environ, "PATH": f"{commands}:{os.environ['PATH']}", "FIREWALL_MARKER": str(marker)}
+
+        result = subprocess.run(["bash", str(config)], env=env, capture_output=True, text=True)
+        self.assertTrue(marker.is_file())
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Desktop images must use the FedoraWorkstation firewalld zone", result.stderr)
+        (firewall / "firewalld.conf").symlink_to("firewalld-workstation.conf")
+        result = subprocess.run(["bash", str(config)], env=env, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_splash_check_uses_only_the_image_theme(self):
+        config, image, commands = self.desktop_fixture("splash", "fedora-gnome")
+        chooser = commands / "plymouth-set-default-theme"
+        chooser.write_text('#!/bin/sh\necho "$SPLASH" >> "$SPLASH_LOG"\necho "$SPLASH"\n')
+        chooser.chmod(0o755)
+        log = self.root / "splash.log"
+
+        def run(splash):
+            env = {**os.environ, "PATH": f"{commands}:{os.environ['PATH']}",
+                   "SPLASH": splash, "SPLASH_LOG": str(log)}
+            return subprocess.run(["bash", str(config)], env=env, capture_output=True, text=True)
+
+        # Even on an Aurora host, only an installed image theme should invoke the chooser.
+        result = run("bgrt")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(log.exists())
+        theme = image / "usr/share/plymouth/themes/aurora/aurora.plymouth"
+        theme.parent.mkdir(parents=True)
+        theme.touch()
+        result = run("bgrt")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Desktop images must boot to the Aurora splash", result.stderr)
+        result = run("aurora")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(log.read_text().splitlines(), ["bgrt", "aurora"])
 
     def test_tg3_firmware_is_common_without_split_firmware(self):
         for release in ("44", "45"):
@@ -498,19 +568,15 @@ class ConfigureTests(unittest.TestCase):
                 self.assertLessEqual({"brcmfmac-firmware", "iwlwifi-mvm-firmware", "cirrus-audio-firmware",
                                       "amd-ucode-firmware"}, excluded)
 
-    def test_mpv_defaults_are_fedora_45_desktop_only(self):
-        component = "components/desktop-environments.xml"
-        for release in ("44", "45"):
-            with self.subTest(release=release):
-                output = self.root / f"mpv-{release}"
-                receipt = self.prepare(output, lock={**self.lock, "fedora_release": release})
-                groups = ET.parse(output / component).iter("packages")
-                profiles = [group.get("profiles") for group in groups
-                            if group.find("package[@name='aurora-mpv-defaults']") is not None]
-                self.assertEqual(profiles, ["DesktopCommon"] if release == "45" else [])
-                self.assertEqual("aurora-mpv-defaults" in receipt["packages"][component], release == "45")
-                base = ET.parse(output / "components/base.xml")
-                self.assertIsNone(base.find(".//package[@name='aurora-mpv-defaults']"))
+    def test_images_keep_the_stock_video_player(self):
+        for profile in ("fedora-gnome", "fedora-kde", "fedora-minimal"):
+            with self.subTest(profile=profile):
+                output = self.root / f"video-{profile}"
+                self.prepare(output, profile=profile, lock={**self.lock, "fedora_release": "45"})
+                named = {n.get("name") for path in (output / "components").glob("*.xml")
+                         for n in ET.parse(path).iter("package")}
+                self.assertIn("aurora-platform", named)
+                self.assertFalse({"mpv", "aurora-mpv-defaults"} & named)
 
     def test_gnome_images_ship_extensions_app(self):
         component = "components/desktop-environments.xml"
@@ -539,11 +605,7 @@ class ConfigureTests(unittest.TestCase):
         kernel = image / "usr/lib/modules/fixture/config"
         kernel.parent.mkdir(parents=True)
         kernel.write_text("CONFIG_SECURITY_SELINUX=y\nCONFIG_SND_SOC_MAX98357A=m\n")
-        config = output / "config.sh"
-        config.write_text(config.read_text().replace("/usr/lib/systemd/system", str(units))
-                          .replace("/usr/share/gnome-session/sessions", str(sessions))
-                          .replace("/usr/lib/modules/", str(image / "usr/lib/modules") + "/")
-                          .replace("/etc/xdg/autostart", str(image / "etc/xdg/autostart")))
+        config = self.image_config(output, image)
         commands = self.root / "gnome-ext-commands"
         self.mock_image_commands(commands, "printf 'enabled\\n'\n")
         (commands / "rpm").write_text(
@@ -559,14 +621,61 @@ class ConfigureTests(unittest.TestCase):
                                 capture_output=True, text=True)
         self.assertEqual(res_ok.returncode, 0, res_ok.stderr)
 
+    def test_gnome_initial_setup_has_no_user_of_its_own(self):
+        output = self.root / "gnome-setup-user"
+        self.prepare(output, profile="fedora-gnome")
+        image = self.root / "gnome-setup-root"
+        kernel = image / "usr/lib/modules/fixture/config"
+        kernel.parent.mkdir(parents=True)
+        kernel.write_text("CONFIG_SECURITY_SELINUX=y\nCONFIG_SND_SOC_MAX98357A=m\n")
+        packaged = image / "usr/lib/sysusers.d/gnome-initial-setup.conf"
+        packaged.parent.mkdir()
+        # The line of Fedora's gnome-initial-setup package.
+        packaged.write_text("u gnome-initial-setup - - /run/gnome-initial-setup/ /sbin/nologin\n")
+        passwd, group = image / "etc/passwd", image / "etc/group"
+        passwd.parent.mkdir()
+        config = self.image_config(output, image)
+        commands = self.root / "gnome-setup-commands"
+        self.mock_image_commands(commands, "printf 'enabled\\n'\n")
+        etc = shlex.quote(str(image / "etc"))
+        # Like the real ones: userdel takes the user's own group along, and
+        # systemd-sysusers prefers the file in /etc.
+        (commands / "userdel").write_text(
+            f'#!/bin/sh\nsed -i "/^$1:/d" {etc}/passwd {etc}/group\n')
+        (commands / "systemd-sysusers").write_text(
+            f'#!/bin/sh\nread -r kind name rest < {etc}/sysusers.d/"$1"\n'
+            f'[ "$kind" = g ] && echo "$name:x:970:" >> {etc}/group\n'
+            'exit "${MOCK_SYSUSERS_RC:-0}"\n')
+        for name in ("userdel", "systemd-sysusers"):
+            (commands / name).chmod(0o755)
+
+        def run(**extra):
+            passwd.write_text("root:x:0:0::/root:/bin/bash\n"
+                              "gnome-initial-setup:x:971:970::/run/gnome-initial-setup/:/sbin/nologin\n")
+            group.write_text("root:x:0:\ngnome-initial-setup:x:970:\n")
+            return subprocess.run(["bash", str(config)], capture_output=True, text=True,
+                                  env={**os.environ, "PATH": f"{commands}:{os.environ['PATH']}", **extra})
+
+        result = run()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(passwd.read_text(), "root:x:0:0::/root:/bin/bash\n")
+        self.assertIn("gnome-initial-setup:x:970:", group.read_text())
+        self.assertEqual((image / "etc/sysusers.d/gnome-initial-setup.conf").read_text(),
+                         "g gnome-initial-setup -\n")
+        self.assertEqual((image / "etc/tmpfiles.d/gnome-initial-setup.conf").read_text(),
+                         "d /var/lib/gnome-initial-setup 0755 root gnome-initial-setup -\n")
+
+        self.assertNotEqual(run(MOCK_SYSUSERS_RC="1").returncode, 0)
+        (commands / "userdel").write_text("#!/bin/sh\nexit 0\n")
+        result = run()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("a group and no user", result.stderr)
+
     def test_image_rejects_a_stale_kernel_before_export(self):
         output = self.root / "kernel-gate"
         self.prepare(output)
         image = self.root / "kernel-image-root"
-        config = output / "config.sh"
-        config.write_text(config.read_text().replace("/usr/lib/systemd/system", str(image / "usr/lib/systemd/system"))
-                          .replace("/usr/lib/modules/", str(image / "usr/lib/modules") + "/")
-                          .replace("/etc/xdg/autostart", str(image / "etc/xdg/autostart")))
+        config = self.image_config(output, image)
         kernel = image / "usr/lib/modules/fixture/config"
         kernel.parent.mkdir(parents=True)
         commands = self.root / "kernel-commands"
@@ -610,13 +719,13 @@ class ConfigureTests(unittest.TestCase):
                               'is-enabled "$unit"'):
                     self.assertLess(preset, script.index(check), check)
         image = self.root / "presets-image-root"
-        config = self.root / "presets-fedora-minimal/config.sh"
-        config.write_text(config.read_text().replace("/usr/lib/systemd/system", str(image / "usr/lib/systemd/system"))
-                          .replace("/usr/lib/modules/", str(image / "usr/lib/modules") + "/")
-                          .replace("/etc/xdg/autostart", str(image / "etc/xdg/autostart")))
+        config = self.image_config(self.root / "presets-fedora-minimal", image)
         kernel = image / "usr/lib/modules/fixture/config"
         kernel.parent.mkdir(parents=True)
         kernel.write_text("CONFIG_SECURITY_SELINUX=y\nCONFIG_SND_SOC_MAX98357A=m\n")
+        autovt = image / "etc/systemd/system/autovt@.service"
+        autovt.parent.mkdir(parents=True)
+        autovt.symlink_to("/usr/lib/systemd/system/getty@.service")
         commands = self.root / "presets-commands"
         self.mock_image_commands(commands, 'echo "$*" >> "$AURORA_TEST_LOG"; printf "enabled\\n"\n')
 
@@ -650,10 +759,105 @@ class ConfigureTests(unittest.TestCase):
         self.assertEqual(receipt["excluded_packages"]["components/desktop-environments.xml"],
                          configure.EXCLUDED["components/desktop-environments.xml"][1])
 
+    def test_minimal_images_use_getty_instead_of_kmscon(self):
+        preset_rel = Path("root/usr/lib/systemd/system-preset/80-aurora-minimal-getty.preset")
+        for profile in ("fedora-kde", "fedora-gnome"):
+            out = self.root / f"getty-skip-{profile}"
+            self.prepare(out, profile=profile)
+            self.assertFalse((out / preset_rel).exists())
+            self.assertNotIn("Minimal images must not ship kmscon", (out / "config.sh").read_text())
+
+        out = self.root / "minimal-getty"
+        receipt = self.prepare(out, profile="fedora-minimal",
+                               lock={**self.lock, "fedora_release": "45"})
+        tree = ET.parse(out / "platforms/minimal.xml").getroot()
+        requested = {node.get("name") for node in tree.iter("package")}
+        self.assertNotIn("initial-setup", requested)
+        ignored = {node.get("name") for group in tree.iter("packages")
+                   if group.get("profiles") == "Minimal" for node in group.iter("ignore")}
+        self.assertTrue({"initial-setup", "kmscon", "kmscon-freetype", "kmscon-pango", "kmscon-gl"} <= ignored)
+        self.assertEqual(receipt["excluded_packages"]["platforms/minimal.xml"],
+                         configure.EXCLUDED["platforms/minimal.xml"][1])
+        preset = (out / preset_rel).read_text()
+        self.assertIn("disable kmsconvt@.service\n", preset)
+        self.assertIn("enable getty@.service\n", preset)
+        script = (out / "config.sh").read_text()
+        self.assertNotIn("systemctl enable initial-setup.service", script)
+        self.assertNotIn("touch /etc/reconfigSys", script)
+        self.assertLess(script.index("\nsystemctl preset-all\n"),
+                        script.index("Minimal images must not ship kmscon"))
+
+        image = self.root / "minimal-getty-image"
+        config = self.image_config(out, image)
+        kernel = image / "usr/lib/modules/fixture/config"
+        kernel.parent.mkdir(parents=True)
+        kernel.write_text("CONFIG_SECURITY_SELINUX=y\nCONFIG_SND_SOC_MAX98357A=m\n")
+        commands = self.root / "minimal-getty-commands"
+        self.mock_image_commands(
+            commands,
+            'case "$*" in "is-enabled getty@tty1.service") echo "$FAKE_GETTY_STATE"; '
+            '[ "$FAKE_GETTY_STATE" = enabled ] ;; *) echo enabled ;; esac\n',
+        )
+
+        def run(getty_state="enabled"):
+            env = {**os.environ, "PATH": f"{commands}:{os.environ['PATH']}",
+                   "AURORA_TEST_DEFAULT_TARGET": "multi-user.target",
+                   "FAKE_GETTY_STATE": getty_state}
+            return subprocess.run(["bash", str(config)], env=env, capture_output=True, text=True)
+
+        # Missing autovt@.service symlink fails.
+        result = run()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("autovt@.service", result.stderr)
+
+        # autovt@.service pointing at kmsconvt@.service fails.
+        autovt = image / "etc/systemd/system/autovt@.service"
+        autovt.parent.mkdir(parents=True)
+        autovt.symlink_to("/usr/lib/systemd/system/kmsconvt@.service")
+        result = run()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("autovt@.service", result.stderr)
+
+        # Correct autovt@.service passes when getty@tty1 is enabled and kmscon is absent.
+        autovt.unlink()
+        autovt.symlink_to("/usr/lib/systemd/system/getty@.service")
+        result = run("enabled")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+        # Disabled getty@tty1 fails.
+        result = run("disabled")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("getty@tty1.service", result.stderr)
+
+        # Shipped kmsconvt@.service fails even when first-boot ordering is present.
+        kmscon_unit = image / "usr/lib/systemd/system/kmsconvt@.service"
+        kmscon_unit.parent.mkdir(parents=True)
+        kmscon_unit.touch()
+        kmscon_dropin = image / "usr/lib/systemd/system/kmsconvt@.service.d/aurora-firstboot.conf"
+        kmscon_dropin.parent.mkdir(parents=True)
+        kmscon_dropin.touch()
+        result = run("enabled")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("must not ship kmscon", result.stderr)
+        kmscon_unit.unlink()
+
+        # Shipped initial-setup.service or /etc/reconfigSys fails.
+        reconfig = image / "etc/reconfigSys"
+        reconfig.parent.mkdir(parents=True, exist_ok=True)
+        reconfig.touch()
+        result = run("enabled")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("initial-setup", result.stderr)
+        reconfig.unlink()
+
     def test_rejects_changed_upstream_units_and_desktop_profiles(self):
         def drop_units(source):
             path = source / "config.sh"
             path.write_text(path.read_text().replace(UPSTREAM_UNITS, ""))
+
+        def drop_initial_setup(source):
+            path = source / "config.sh"
+            path.write_text(path.read_text().replace(UPSTREAM_INITIAL_SETUP, ""))
 
         def rename_profile(source):
             path = source / "components/desktop-environments.xml"

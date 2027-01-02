@@ -1,10 +1,10 @@
 # Based on Fedora's libinput-1.32.0-1.fc45 spec. Keep its subpackages.
 %global udevdir %(pkg-config --variable=udevdir udev)
-%global commit e6f68066b6ec52df195ec6c8cb1dfb26c45ea1e0
+%global commit be012da2ee6d1a734b73100db87d07a0ed69a33e
 
 Name:           libinput
-Version:        1.32.0
-Release:        1%{?dist}.aurora1
+Version:        1.33.1
+Release:        1%{?dist}.aurora2
 Summary:        Input device library
 License:        MIT
 URL:            https://libinput.freedesktop.org/
@@ -165,6 +165,12 @@ done
 
 
 %changelog
+* Tue Dec 22 2026 DjDeveloperr <hey@djdev.me> - 1.33.1-1.aurora2
+- Sync ALARM libinput patch series for Apple MacBook Air M5 (J813) AttrTouchSizeRange=20:10 quirk.
+
+* Mon Dec 21 2026 Ryan Murray <ryan@aurorasilicon.org> - 1.33.1-1.aurora1
+- Update to 1.33.1 with the matching Aurora touchpad patches.
+
 * Mon Dec 14 2026 Erik Bourget <erik@ebourget.net> - 1.32.0-1.aurora1
 - Apply Aurora Apple trackpad palm and gesture handling.
 

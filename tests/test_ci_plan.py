@@ -15,7 +15,7 @@ import fedoralib  # noqa: E402
 
 class PlanTests(unittest.TestCase):
     def plan(self, changed_sources, shared_tooling=False, split=False, event_name="push", requires=None,
-             requested='', heavy_change=False, cancelled_sources=None, last_build='base', called=None):
+             requested='', heavy_change=False, cancelled_sources=None, last_build='base', called=None, late=None):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / 'scripts').mkdir()
@@ -74,15 +74,31 @@ class PlanTests(unittest.TestCase):
             heads = {'base': [base], 'none': [], 'foreign': ['f' * 40]}[last_build]
             runs = root / 'runs.json'
             runs.write_text(json.dumps({'workflow_runs': [
-                {'id': 100 - i, 'head_sha': head, 'created_at': f'2026-11-12T0{9 - i}:00:00Z'}
+                {'id': 100 - i, 'head_sha': head, 'created_at': f'2026-11-12T0{9 - i}:00:00Z',
+                 'status': 'completed', 'conclusion': 'success'}
                 for i, head in enumerate(heads)]}))
+            single = root / 'single.json'
+            # GitHub's status=success list lags too: it doesn't have a run that ended a moment ago.
+            successful = root / 'successful.json'
+            successful.write_text(runs.read_text())
+            if late:
+                # The list still shows the previous run as running; asked by number it has ended.
+                listed = json.loads(runs.read_text())['workflow_runs']
+                previous = {'id': 200, 'head_sha': before, 'created_at': '2026-11-12T10:00:00Z',
+                            'status': 'in_progress', 'conclusion': None}
+                own = {'id': 201, 'head_sha': git('rev-parse', 'HEAD'), 'created_at': '2026-11-12T11:00:00Z',
+                       'status': 'in_progress', 'conclusion': None}
+                runs.write_text(json.dumps({'workflow_runs': [own, previous, *listed]}))
+                single.write_text(json.dumps({**previous, 'status': 'completed', 'conclusion': late}))
             marker = root / 'gh-called'
             fake = root / 'fake-gh'
-            fake.write_text(f'#!/bin/sh\ntouch {marker}\ncat {runs}\n')
+            fake.write_text(f'#!/bin/sh\ntouch {marker}\ncase "$*" in\n'
+                            f'*status=success*) cat {successful};;\n*actions/runs/200) cat {single};;\n'
+                            f'*actions/runs/*) exit 1;;\n*) cat {runs};;\nesac\n')
             fake.chmod(0o755)
             env = {**os.environ, 'GITHUB_EVENT_PATH': str(event), 'GITHUB_EVENT_NAME': event_name,
                    'GITHUB_SHA': git('rev-parse', 'HEAD'), 'GITHUB_REPOSITORY': 'aurora-silicon/fedora-aurora',
-                   'GH_RETRY_GH': str(fake)}
+                   'GITHUB_RUN_ID': '201', 'GH_RETRY_GH': str(fake)}
             output = subprocess.check_output(['python3', str(root / 'scripts/ci-plan.py')], env=env, text=True,
                                              stderr=subprocess.DEVNULL)
             if called is not None:
@@ -105,7 +121,7 @@ class PlanTests(unittest.TestCase):
     def test_x86_payload_recipes_are_planned_for_the_x86_builder_only(self):
         self.assertEqual(self.plan({'mesa-aurora': {'commit': 'new'}, 'mesa-aurora-fex-guest': {'commit': 'new'}},
                                    split=True),
-                         {'full': True, 'packages': ['mesa-aurora'], 'x86_packages': ['mesa-aurora-fex-guest'],
+                         {'full': False, 'packages': ['mesa-aurora'], 'x86_packages': ['mesa-aurora-fex-guest'],
                           'heavy_packages': []})
 
     def test_flatpak_repository_builder_invalidates_native_build_receipts(self):
@@ -139,13 +155,20 @@ class PlanTests(unittest.TestCase):
         self.assertFalse(self.plan({'mesa-aurora': {'commit': 'new'}}, split=True,
                                    event_name='pull_request')['full'])
 
-    def test_push_is_a_full_run(self):
-        self.assertTrue(self.plan({'mesa-aurora': {'commit': 'new'}}, split=True)['full'])
+    def test_push_subset_is_not_a_full_run(self):
+        self.assertFalse(self.plan({'mesa-aurora': {'commit': 'new'}}, split=True)['full'])
 
-    def test_pr_change_rebuilds_recipes_that_build_require_it(self):
-        self.assertEqual(self.plan({'kernel-aurora': {'commit': 'new'}}, event_name='pull_request',
-                                   requires={'avd-fw': 'kernel-aurora-devel'}),
-                         ['avd-fw', 'kernel-aurora'])
+    def test_manual_run_without_list_is_a_full_run(self):
+        plan = self.plan({'mesa-aurora': {'commit': 'new'}}, split=True, event_name='workflow_dispatch')
+        self.assertTrue(plan['full'])
+        self.assertEqual(plan['heavy_packages'], [])
+
+    def test_pr_and_push_changes_rebuild_recipes_that_build_require_them(self):
+        for event in ('pull_request', 'push'):
+            with self.subTest(event=event):
+                self.assertEqual(self.plan({'kernel-aurora': {'commit': 'new'}}, event_name=event,
+                                           requires={'avd-fw': 'kernel-aurora-devel'}),
+                                 ['avd-fw', 'kernel-aurora'])
 
     def test_heavy_recipe_change_is_not_built_by_a_push_or_pull_request(self):
         for event in ('push', 'pull_request'):
@@ -177,6 +200,16 @@ class PlanTests(unittest.TestCase):
                     ['avd-fw', 'kernel-aurora', 'mesa-aurora', 'upower-aurora', 'mesa-aurora-fex-guest'])
     def test_push_builds_what_a_cancelled_push_changed_too(self):
         self.assertEqual(self.plan({'mesa-aurora': {'commit': 'new'}},
+                                   cancelled_sources={'kernel-aurora': {'commit': 'new'}}),
+                         ['kernel-aurora', 'mesa-aurora'])
+
+    def test_push_does_not_repeat_a_build_that_ended_a_moment_ago(self):
+        self.assertEqual(self.plan({'mesa-aurora': {'commit': 'new'}}, late='success',
+                                   cancelled_sources={'kernel-aurora': {'commit': 'new'}}),
+                         ['mesa-aurora'])
+
+    def test_push_repeats_a_build_that_failed_a_moment_ago(self):
+        self.assertEqual(self.plan({'mesa-aurora': {'commit': 'new'}}, late='failure',
                                    cancelled_sources={'kernel-aurora': {'commit': 'new'}}),
                          ['kernel-aurora', 'mesa-aurora'])
 

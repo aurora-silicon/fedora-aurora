@@ -72,7 +72,7 @@ class FedoraSpecTests(unittest.TestCase):
         text = self.spec('aura')
         self.assertIn(f'%global commit {NEW}\n', text)
         self.assertIn(f'%global stage1_commit {stage1}\n', text)
-        self.assertIn(f'%autosetup -n aura-{NEW}\n', text)
+        self.assertIn(f'%autosetup -p1 -n aura-{NEW}\n', text)
         self.assertEqual(int(module.tl.spec_field(text, 'Release').split('%')[0]), before + 1)
         self.assertIn(f'%changelog\n* Fri Oct 23 2026 Aurora Silicon <hey@djdev.me> - {version}-{before + 1}\n'
                       f'- Track aurora-silicon/x main at {NEW[:7]}.\n', text)
@@ -94,16 +94,22 @@ class FedoraSpecTests(unittest.TestCase):
                 self.assertTrue(any(re.fullmatch(pattern, f'packages/{name}/{name}.spec')
                                     for pattern in module.PATCH_PATHS))
 
-    def test_kernel_release_candidate_uses_an_rpm_safe_version_and_resets_release(self):
-        item = self.item('kernel-aurora', version='7.9.0-rc1')
-        notes = module.update_recipe(self.root, item, TODAY)
-        text = self.spec('kernel-aurora')
-        self.assertEqual(module.tl.spec_field(text, 'Version'), '7.9.0~rc1')
-        self.assertTrue(module.tl.spec_field(text, 'Release').startswith('1%{?dist}'))
-        self.assertTrue(any('Version' in note for note in notes))
+    def test_kernel_follows_the_shared_build(self):
+        old = self.pins['kernel-aurora']['commit']
+        for number, (krel, version) in enumerate((('7.9.0-rc1-aurora1', '7.9.0~rc1-aurora1.1.fc44'),
+                                                  ('7.9.0-rc1-aurora2', '7.9.0~rc1-aurora2.1.fc44'),
+                                                  ('7.9.0-aurora1', '7.9.0-aurora1.1.fc44'),
+                                                  ('7.9.0-aurora10', '7.9.0-aurora10.1.fc44'))):
+            with self.subTest(krel=krel):
+                item = self.item('kernel-aurora', payload={'payload_release': krel})
+                item.update(old=old, new=str(number) * 40)
+                self.assertEqual(module.update_recipe(self.root, item, TODAY), [])
+                self.assertEqual(item['package_version'], version)
+                self.assertIn(f'%global krel {krel}\n', self.spec('kernel-aurora'))
+                old = item['new']
 
     def test_mismatched_unpack_directory_needs_review(self):
-        item = self.item('kernel-aurora', version=self.pins['kernel-aurora']['version'])
+        item = self.item('mesa-aurora', version=self.pins['mesa-aurora']['version'])
         item['archive_root'] = 'unexpected-root-' + NEW
         module.update_recipe(self.root, item, TODAY)
         self.assertTrue(item.get('needs_review'))
@@ -165,6 +171,12 @@ class FedoraSpecTests(unittest.TestCase):
         self.assertIn('Name: aura\n', text)
         self.assertIn('%{?release_tag:AURA_VERSION_TAG=%{release_tag}}', text)
 
+    def test_aura_is_updated_by_hand_only_while_it_is_patched(self):
+        # Moving the pin drops release_tag, and a patched Stage 2 needs one.
+        entry = module.tl.load_tracking(ROOT)['sources']['aura']
+        patched = re.search(r'^Patch\d+:', self.spec('aura'), re.M)
+        self.assertEqual('manual_update_reason' in entry, patched is not None)
+
     def test_changelog_history_is_never_rewritten(self):
         spec = self.root / 'packages/aura/aura.spec'
         old = self.pins['aura']['commit']
@@ -174,7 +186,7 @@ class FedoraSpecTests(unittest.TestCase):
 
     def test_a_lower_version_is_refused(self):
         with self.assertRaisesRegex(ValueError, 'would not upgrade'):
-            module.update_recipe(self.root, self.item('kernel-aurora', version='1.0.0'), TODAY)
+            module.update_recipe(self.root, self.item('kernel-aurora', payload={'payload_release': '1.0.0-aurora1'}), TODAY)
 
     def test_tracked_sources_have_specs(self):
         tracking = json.loads((ROOT / 'tracking.json').read_text())
@@ -211,6 +223,26 @@ class FexSourceTests(unittest.TestCase):
         items = module.tl.plan(ROOT, {'sources': {'fex-emu': entry}}, pins, lambda *_: tip)
         self.assertEqual(items[0]['status'], 'current')
         self.assertEqual(module.tl.merge_decision(items, None), (True, []))
+
+    def test_tracker_takes_the_newest_released_kernel_and_no_test_build(self):
+        tags = {'release-7.3.0-aurora9': 'a', 'release-7.3.0-aurora10': 'b', '7.4.0-aurora6': 'd', 'release-7.3.9': 'e'}
+
+        def api(route, paginate=False):
+            if paginate:
+                self.assertTrue(route.endswith('/tags/dist-release-'), route)
+                return [[{'ref': f'refs/tags/dist-{name}', 'object': {'sha': sha * 40}} for name, sha in tags.items()]]
+            if '/releases/tags/' in route:
+                name = f"kernel-dist-{route.rsplit('dist-release-', 1)[1]}.tar.xz"
+                return {'assets': [{'name': name, 'digest': 'sha256:' + 'e' * 64, 'browser_download_url': name}]}
+            return {'sha': route.rsplit('/', 1)[1], 'commit': {'committer': {'date': 'now'}, 'message': 'subject'}}
+
+        self.assertEqual(module.tl.published_kernel('x/linux', api=api)['payload']['payload_release'], '7.3.0-aurora10')
+        tags['release-7.4.0-aurora1'] = 'f'
+        self.assertEqual(module.tl.published_kernel('x/linux', api=api)['sha'], 'f' * 40)
+
+    def test_a_person_decides_about_every_new_kernel(self):
+        kernels = [entry for entry in module.tl.load_tracking(ROOT)['sources'].values() if entry.get('published')]
+        self.assertEqual([entry['merge'] for entry in kernels], ['manual'])
 
 
 if __name__ == '__main__':

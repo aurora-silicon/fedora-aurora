@@ -1,10 +1,6 @@
 Name:    kwin
-Version: 6.8.2
-%if 0%{?fedora} >= 45
-Release: 4%{?dist}.aurora1
-%else
-Release: 3%{?dist}.aurora3
-%endif
+Version: 6.8.4
+Release: 3%{?dist}.aurora10
 Summary: KDE Window manager
 
 License: BSD-2-Clause AND BSD-3-Clause AND CC0-1.0 AND GPL-2.0-only AND GPL-2.0-or-later AND GPL-3.0-only AND GPL-3.0-or-later AND LGPL-2.0-only AND LGPL-2.0-or-later AND LGPL-2.1-only AND LGPL-2.1-or-later AND LGPL-3.0-only AND (GPL-2.0-only OR GPL-3.0-only) AND (LGPL-2.1-only OR LGPL-3.0-only) AND MIT
@@ -18,18 +14,47 @@ Source0: http://download.kde.org/%{stable_kf6}/plasma/%{maj_ver_kf6}.%{min_ver_k
 Source10: macros.kwin.in
 
 ## upstream patches
-# compositor: handle possibly missing render device
-# https://invent.kde.org/plasma/kwin/-/commit/c9d720793bbcef9483ab290673032d39441c0e6f
-Patch1: c9d720793bbcef9483ab290673032d39441c0e6f.patch
+
+# scene/surfaceitem_wayland: ignore screencast views for primary view selection
+# https://invent.kde.org/plasma/kwin/-/commit/610e4f3b0fa4c97838f28c981321e8ec2068aef2
+Patch0:   610e4f3b0fa4c97838f28c981321e8ec2068aef2.patch
 
 ## proposed patches
 
 # Aurora: ambient white point in Night Light, on by default where a light
 # sensor reports colour
-Patch0: 0001-nightlight-ambient-white-point.patch
+Patch1: 0001-nightlight-ambient-white-point.patch
 # Aurora: the Mission Control key (F3 on Apple keyboards, Qt::Key_LaunchA)
 # also toggles the overview, next to Meta+W
 Patch2: 0002-overview-mission-control-key.patch
+# Keep fractional-scale output sizes independent of the desktop origin
+Patch3: 0003-output-viewport.patch
+# Keep a snapped output edge free of windows confined to an adjacent display
+Patch4: 0004-output-boundary.patch
+Patch5: 0005-map-xf86info.patch
+# Bound DRM retries when layer configuration or a link recovery modeset fails
+Patch6: 0006-drm-bound-presentation-repair.patch
+# Learn how early the display wants a frame, so that frames stop slipping by a
+# whole refresh (from alarm-aurora#825)
+Patch7: 0007-drm-adaptive-async-commit-safety-margin.patch
+# Brightness steps on built-in panels that look even
+Patch8: 0008-perceived-brightness.patch
+# A saved HDR setting on an output that doesn't offer HDR: keep brightness control
+Patch9: 0009-hdr-not-offered.patch
+# Fullscreen windows go straight to an sRGB or P3 panel with the EDID profile too
+Patch10: 0010-edid-standard-primaries.patch
+# Automatic brightness follows the light before the user has taught it, instead
+# of staying at 100%
+Patch11: 0011-default-auto-brightness-curve.patch
+# 0012 is taken by another pull request (camera area)
+# The maximize animation runs at fractional scales too; fixed by a rewrite in KWin's main branch
+Patch13: 0013-maximize-ignore-rounding.patch
+# The pointer keeps moving next to a window that sets the pace with adaptive sync
+Patch14: 0014-vrr-fallback-timer.patch
+# The pointer keeps moving while the Alt-Tab switcher opens
+Patch15: 0015-tabbox-keep-switcher.patch
+# Survive shader compilation failure after a GPU reset instead of dereferencing null (#1212)
+Patch16: 0016-opengl-guard-null-shader-after-reset.patch
 
 
 # Base
@@ -135,11 +160,14 @@ Requires:       %{name}-common%{?_isa} = %{version}-%{release}
 Requires:       kscreenlocker%{?_isa}
 Requires:       kf6-kirigami2%{?_isa}
 Requires:       kf6-kdeclarative%{?_isa}
+# older versions write an image cache to disk in KWin's drawing thread
+Requires:       kf6-ksvg%{?_isa} >= 6.33.0
 Requires:       libplasma%{?_isa} >= %{plasma_version}
 Requires:       qt6-qtmultimedia%{?_isa}
 Requires:       qt6-qtdeclarative%{?_isa}
 Requires:       aurorae%{?_isa}
 Requires:       iio-sensor-proxy%{?_isa}
+Requires:       plasma-milou%{?_isa}
 
 # Before kwin was split out from kde-workspace into a subpackage
 Conflicts:      kde-workspace%{?_isa} < 4.11.14-2
@@ -309,6 +337,49 @@ sed -i \
 
 
 %changelog
+* Sun Dec 27 2026 Ryan Murray <ryan@aurorasilicon.org> - 6.8.4-3.aurora10
+- Keep the pointer moving while the Alt-Tab switcher opens
+- Keep the pointer moving next to a drawing window with adaptive sync
+- Run the maximize animation at fractional scales such as 150 %
+- Don't crash when a graphics reset leaves KWin without a shader (#1212)
+
+* Thu Dec 24 2026 DjDeveloperr <hey@djdev.me> - 6.8.4-3.aurora9
+- Give automatic brightness a default curve that follows the light, and use it
+  in place of the flat one existing configurations have saved
+
+* Thu Dec 24 2026 DjDeveloperr <43033058+DjDeveloperr@users.noreply.github.com> - 6.8.4-3.aurora8
+- Show fullscreen windows without compositing on sRGB panels that use the
+  built-in (EDID) color profile
+
+* Thu Dec 24 2026 Ryan Murray <ryan@aurorasilicon.org> - 6.8.4-3.aurora7
+- Keep the brightness keys and slider working when HDR was switched on and the
+  display doesn't offer it any more, instead of staying at full brightness
+
+* Thu Dec 24 2026 Ryan Murray <ryan@aurorasilicon.org> - 6.8.4-3.aurora6
+- Make the brightness slider and keys change built-in panels in steps that look
+  even; the first key press no longer jumps from 1 to 25 nits
+- Tell clients which brightness scale built-in panels use
+
+* Thu Dec 24 2026 Ryan Murray <ryan@aurorasilicon.org> - 6.8.4-3.aurora5
+- Learn how early the display controller needs a frame: windows and scrolling
+  no longer stutter at 30 to 48 frames per second on 60 Hz panels, or at 85
+  on 120 Hz ones
+
+* Sun Dec 20 2026 DjDeveloperr <43033058+DjDeveloperr@users.noreply.github.com> - 6.8.4-3.aurora4
+- Bound compositor retries after DRM presentation and modeset failures
+
+* Sun Dec 20 2026 DjDeveloperr <43033058+DjDeveloperr@users.noreply.github.com> - 6.8.4-3.aurora3
+- Map XF86Info to Qt Key_Info for Force Click shortcuts.
+
+* Sat Dec 19 2026 DjDeveloperr <hey@djdev.me> - 6.8.4-3.aurora2
+- Preserve viewport dimensions at fractional output scales.
+
+* Sat Dec 19 2026 DjDeveloperr <hey@djdev.me> - 6.8.4-3.aurora1
+- Rebase onto Fedora 6.8.4-3 across Fedora 44 and 45 (#876): drop c9d72079
+  (upstream in 6.8.4), pick up Fedora's 610e4f3b screencast primary-view fix
+  and plasma-milou runtime dependency, and keep Aurora's ambient white point
+  and Mission Control overview patches.
+
 * Sun Dec 13 2026 Ryan Murray <ryan@aurorasilicon.org> - 6.8.2-4.aurora1
 - Rebuild for the Qt 6.12 private ABI on Fedora 45 (#774)
 
