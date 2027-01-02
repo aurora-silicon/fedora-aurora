@@ -198,7 +198,7 @@ ExcludeArch: i686
 Summary:        Mozilla Firefox Web browser
 Name:           firefox
 Version:        162.0.2
-Release:        1%{?dist}.aurora7
+Release:        1%{?dist}.aurora8
 URL:            https://www.mozilla.org/firefox/
 # Automatically converted from old format: MPLv1.1 or GPLv2+ or LGPLv2+ - review is highly recommended.
 License:        LicenseRef-Callaway-MPLv1.1 OR GPL-2.0-or-later OR LicenseRef-Callaway-LGPLv2+
@@ -286,6 +286,8 @@ Patch903:       sanitize-agx-renderer.patch
 Patch904:       v4l2m2m-hw-encode.patch
 # Aurora: report the WebGPU DMA-BUF allocation hint once per process
 Patch905:       wgpu-dmabuf-once.patch
+# Aurora: Wayland native video layers for SDR underlay/scanout on Apple Silicon (Mesa/AGX)
+Patch906:       wayland-native-video-layers-sdr-scanout.patch
 
 %if %{?system_nss}
 BuildRequires:  pkgconfig(nspr) >= %{nspr_version}
@@ -575,6 +577,7 @@ patch -p1 -b --suffix .wasi < wasi.patch
 %patch -P903 -p1 -b .sanitize-agx-renderer
 %patch -P904 -p1 -b .v4l2m2m-hw-encode
 %patch -P905 -p1 -b .wgpu-dmabuf-once
+%patch -P906 -p1 -b .wayland-native-video-layers-sdr-scanout
 python3 -c 'import hashlib,json,pathlib; p=pathlib.Path("third_party/rust/wgpu-hal/.cargo-checksum.json"); d=json.loads(p.read_text()); d["files"]["src/vulkan/adapter.rs"]=hashlib.sha256(pathlib.Path("third_party/rust/wgpu-hal/src/vulkan/adapter.rs").read_bytes()).hexdigest(); p.write_text(json.dumps(d))'
 
 rm -f .mozconfig
@@ -1221,6 +1224,10 @@ fi
 #---------------------------------------------------------------------
 
 %changelog
+* Fri Jan 01 2027 Aurora Silicon <hey@djdev.me> - 162.0.2-1.aurora8
+- Enable Wayland native video layers on Apple Silicon (Mesa/AGX) and use
+  masked underlays for rounded-corner <video> elements on Linux.
+
 * Tue Dec 29 2026 Aurora Silicon <hey@djdev.me> - 162.0.2-1.aurora7
 - Rebuild of Fedora's firefox-162.0.2-1.
 - Allow V4L2 stateless (Request API) decoders in the RDD sandbox.

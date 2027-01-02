@@ -36,9 +36,10 @@ OURS = (
     'sanitize-agx-renderer.patch',
     'v4l2m2m-hw-encode.patch',
     'wgpu-dmabuf-once.patch',
+    'wayland-native-video-layers-sdr-scanout.patch',
 )
 SKIP = {'.git', '.gitignore', 'sources'} | set(FETCHED)
-AURORA_RELEASE = '.aurora7'
+AURORA_RELEASE = '.aurora8'
 CHANGELOG_TEXTURE2D = """\
 - Tag SHM video frames on the Wayland WebRender compositor path as Texture2D
   (backport from Mozilla bug 2084900): fixes the parent-process panic
@@ -61,6 +62,8 @@ CHANGELOG = """\
   keyframe extradata) in RDD when a V4L2 M2M encoder is present, and enable
   media.use-remote-encoder.video.platform by default.
 - Report the WebGPU DMA-BUF dedicated allocation hint once per process.
+- Enable Wayland native video layers on Apple Silicon (Mesa/AGX) and use
+  masked underlays for rounded-corner <video> elements on Linux.
 - Build aarch64 with clang, lld, ThinLTO and mozjemalloc, as Mozilla builds
   its Linux aarch64 release (no PGO: it does not fit the native builder).
 
@@ -144,7 +147,9 @@ def edit_spec(text, commit, date):
             '\n# Aurora: enable V4L2 M2M hardware H.264/HEVC encoding in RDD\n'
             'Patch904:       v4l2m2m-hw-encode.patch'
             '\n# Aurora: report the WebGPU DMA-BUF allocation hint once per process\n'
-            'Patch905:       wgpu-dmabuf-once.patch' + text[end:])
+            'Patch905:       wgpu-dmabuf-once.patch'
+            '\n# Aurora: Wayland native video layers for SDR underlay/scanout on Apple Silicon (Mesa/AGX)\n'
+            'Patch906:       wayland-native-video-layers-sdr-scanout.patch' + text[end:])
     text = once(
         text,
         r'^rm -f \.mozconfig$',
@@ -154,6 +159,7 @@ def edit_spec(text, commit, date):
         '%patch -P903 -p1 -b .sanitize-agx-renderer\n'
         '%patch -P904 -p1 -b .v4l2m2m-hw-encode\n'
         '%patch -P905 -p1 -b .wgpu-dmabuf-once\n'
+        '%patch -P906 -p1 -b .wayland-native-video-layers-sdr-scanout\n'
         'python3 -c \'import hashlib,json,pathlib; '
         'p=pathlib.Path("third_party/rust/wgpu-hal/.cargo-checksum.json"); '
         'd=json.loads(p.read_text()); '
