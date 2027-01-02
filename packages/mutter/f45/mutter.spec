@@ -20,7 +20,7 @@
 
 Name:          mutter
 Version:       51.2
-Release:       9%{?dist}.aurora
+Release:       10%{?dist}.aurora
 Summary:       Window and compositing manager based on Clutter
 
 # Automatically converted from old format: GPLv2+ - review is highly recommended.
@@ -131,6 +131,9 @@ Patch72:       0072-kms-plane-fix-ycbcr-color-range-prop-index.patch
 
 # Do not lock Wayland SSD title width across relayouts.
 Patch73:       0073-compositor-Do-not-lock-Wayland-SSD-title-width-acros.patch
+
+# Clean up size-change clone actor and effect state in the default plugin.
+Patch74:       0074-plugins-default-Clean-up-size-change-clone-and-effec.patch
 
 BuildRequires: cvt
 BuildRequires: desktop-file-utils
@@ -377,6 +380,11 @@ xvfb-run -a meson test -C %{_vpath_builddir} --no-rebuild --print-errorlogs --nu
 %{_libexecdir}/mutter-devkit
 
 %changelog
+* Tue Dec 29 2026 Ryan Murray <ryan@aurorasilicon.org> - 51.2-10.aurora
+- Clean up size-change clone actors and pending size-change effects in the
+  default Mutter plugin so closed windows do not retain window actors and
+  offscreen GPU buffers, with a headless Wayland regression test.
+
 * Mon Dec 28 2026 Cameron VanNatta <33290963+Noremacam@users.noreply.github.com> - 51.2-9.aurora
 - Stop locking Wayland SSD title width across relayouts so titles re-measure
   instead of staying ellipsized after a shorter title or narrower window.

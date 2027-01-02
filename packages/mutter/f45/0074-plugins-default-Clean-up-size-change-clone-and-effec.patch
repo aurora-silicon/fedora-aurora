@@ -1,0 +1,1013 @@
+From ee1f1bafdfc3e2ca8bade4f9e443df15fbd314a7 Mon Sep 17 00:00:00 2001
+From: Ryan Murray <ryan@aurorasilicon.org>
+Date: Tue, 29 Dec 2026 16:00:51 +1100
+Subject: [PATCH] plugins/default: Clean up size-change clone and effect on all
+ exit paths
+
+Commit 5d6d76bb ("plugins/default: Animate size changes") introduced
+ActorPrivate.actor_clone and ActorPrivate.tml_size_changed in the
+default Mutter plugin, but missed four lifecycle paths:
+
+1. size_changed() added actor_clone to the stage, then only queried the
+   "scale-x" transition returned by actor_animate(). When scale-x did
+   not change (e.g. a full-width or oversized window auto-maximizing) or
+   animations were disabled, actor_animate() returned NULL and the else
+   branch completed the size change without destroying actor_clone,
+   leaving it and its CLUTTER_OFFSCREEN_REDIRECT_ALWAYS offscreen FBO on
+   the stage for the lifetime of the compositor.
+2. kill_window_effects() stopped minimize, map and destroy timelines but
+   ignored tml_size_changed and pending actor_clone state. When a window
+   closed before size_changed() ran or mid-animation,
+   size_change_in_progress stayed non-zero so MetaWindowActor was never
+   destroyed either, leaking both the client texture and the clone FBO
+   (~30 MB at 1080p, ~50-115 MB at 4K per closed window).
+3. size_change() overwrote apriv->actor_clone and froze window_actor
+   without finishing any earlier pending size change, and stored an
+   unsunk floating ClutterActor reference.
+4. free_actor_private() freed ActorPrivate without destroying and
+   unreffing any remaining actor_clone.
+
+Sink the actor_clone reference on creation, track whether size_change()
+froze the actor, check all four animated properties in size_changed(),
+and route completion, repeated size changes, kill_window_effects() and
+free_actor_private() through a single cleanup path.
+
+Add a headless Wayland regression test covering close-while-pending,
+no-transition same-width maximize, close-mid-animation and repeated
+size-change sequences.
+
+Signed-off-by: Ryan Murray <ryan@aurorasilicon.org>
+---
+ src/compositor/plugins/default.c             | 111 ++-
+ src/tests/default-plugin-size-change-tests.c | 729 +++++++++++++++++++
+ src/tests/meson.build                        |   9 +
+ 3 files changed, 837 insertions(+), 12 deletions(-)
+ create mode 100644 src/tests/default-plugin-size-change-tests.c
+
+diff --git a/src/compositor/plugins/default.c b/src/compositor/plugins/default.c
+index 7de2647..2f0eb4a 100644
+--- a/src/compositor/plugins/default.c
++++ b/src/compositor/plugins/default.c
+@@ -108,6 +108,8 @@ static void kill_window_effects   (MetaPlugin      *plugin,
+                                    MetaWindowActor *actor);
+ static void kill_switch_workspace (MetaPlugin      *plugin);
+ 
++static void finish_timeline (ClutterTimeline *timeline);
++
+ static void show_tile_preview (MetaPlugin   *plugin,
+                                MetaWindow   *window,
+                                MtkRectangle *tile_rect,
+@@ -147,6 +149,7 @@ typedef struct _ActorPrivate
+ 
+   MtkRectangle old_buffer_rect;
+   ClutterActor *actor_clone;
++  gboolean size_change_frozen;
+ } ActorPrivate;
+ 
+ /* callback data for when animations complete */
+@@ -206,11 +209,28 @@ meta_default_plugin_init (MetaDefaultPlugin *self)
+ /*
+  * Actor private data accessor
+  */
++static void
++clear_size_change_clone (ActorPrivate *apriv)
++{
++  if (apriv->actor_clone)
++    {
++      ClutterActor *actor_clone = g_steal_pointer (&apriv->actor_clone);
++
++      clutter_actor_destroy (actor_clone);
++      g_object_unref (actor_clone);
++    }
++}
++
+ static void
+ free_actor_private (gpointer data)
+ {
+   if (G_LIKELY (data != NULL))
+-    g_free (data);
++    {
++      ActorPrivate *apriv = data;
++
++      clear_size_change_clone (apriv);
++      g_free (apriv);
++    }
+ }
+ 
+ static ActorPrivate *
+@@ -710,6 +730,46 @@ minimize (MetaPlugin *plugin, MetaWindowActor *window_actor)
+     meta_plugin_minimize_completed (plugin, window_actor);
+ }
+ 
++static void
++remove_transition_if_not (ClutterActor    *actor,
++                          const char      *name,
++                          ClutterTimeline *stopping_timeline)
++{
++  ClutterTransition *transition;
++
++  transition = clutter_actor_get_transition (actor, name);
++  if (transition && CLUTTER_TIMELINE (transition) != stopping_timeline)
++    clutter_actor_remove_transition (actor, name);
++}
++
++static void
++finish_size_change (MetaPlugin      *plugin,
++                    MetaWindowActor *window_actor,
++                    ClutterTimeline *stopping_timeline)
++{
++  ActorPrivate *apriv = get_actor_private (window_actor);
++  ClutterActor *actor = CLUTTER_ACTOR (window_actor);
++
++  clear_size_change_clone (apriv);
++
++  if (apriv->size_change_frozen)
++    {
++      apriv->size_change_frozen = FALSE;
++      meta_window_actor_thaw (window_actor);
++    }
++  else
++    {
++      remove_transition_if_not (actor, "scale-x", stopping_timeline);
++      remove_transition_if_not (actor, "scale-y", stopping_timeline);
++      remove_transition_if_not (actor, "translation-x", stopping_timeline);
++      remove_transition_if_not (actor, "translation-y", stopping_timeline);
++      clutter_actor_set_scale (actor, 1.0, 1.0);
++      clutter_actor_set_translation (actor, 0.0f, 0.0f, 0.0f);
++    }
++
++  meta_plugin_size_change_completed (plugin, window_actor);
++}
++
+ static void
+ size_change (MetaPlugin      *plugin,
+              MetaWindowActor *window_actor,
+@@ -723,6 +783,11 @@ size_change (MetaPlugin      *plugin,
+   g_autoptr (ClutterActor) actor_clone = NULL;
+   MetaWindowType type;
+ 
++  if (apriv->tml_size_changed)
++    finish_timeline (apriv->tml_size_changed);
++  else if (apriv->actor_clone)
++    finish_size_change (plugin, window_actor, NULL);
++
+   type = meta_window_get_window_type (meta_window);
+   if (type != META_WINDOW_NORMAL)
+     {
+@@ -730,16 +795,15 @@ size_change (MetaPlugin      *plugin,
+       return;
+     }
+ 
+-  if (mtk_rectangle_is_empty (old_frame_rect))
++  if (mtk_rectangle_is_empty (old_frame_rect) ||
++      mtk_rectangle_is_empty (old_buffer_rect))
+     {
+       meta_plugin_size_change_completed (plugin, window_actor);
+       return;
+     }
+ 
+-  apriv = get_actor_private (window_actor);
+-
+   actor_content = meta_window_actor_paint_to_content (window_actor, NULL, NULL);
+-  actor_clone = clutter_actor_new ();
++  actor_clone = g_object_ref_sink (clutter_actor_new ());
+   clutter_actor_set_content (actor_clone, actor_content);
+   clutter_actor_set_offscreen_redirect (actor_clone, CLUTTER_OFFSCREEN_REDIRECT_ALWAYS);
+   clutter_actor_set_position (actor_clone,
+@@ -749,6 +813,7 @@ size_change (MetaPlugin      *plugin,
+                           old_buffer_rect->width,
+                           old_buffer_rect->height);
+   meta_window_actor_freeze (window_actor);
++  apriv->size_change_frozen = TRUE;
+ 
+   apriv->old_buffer_rect = *old_buffer_rect;
+   apriv->actor_clone = g_steal_pointer (&actor_clone);
+@@ -764,9 +829,7 @@ on_size_changed_effect_stopped (ClutterTimeline    *timeline,
+   ActorPrivate *apriv = get_actor_private (window_actor);
+ 
+   apriv->tml_size_changed = NULL;
+-  g_clear_pointer (&apriv->actor_clone, clutter_actor_destroy);
+-
+-  meta_plugin_size_change_completed (plugin, window_actor);
++  finish_size_change (plugin, window_actor, timeline);
+   g_free (data);
+ }
+ 
+@@ -790,11 +853,20 @@ size_changed (MetaPlugin      *plugin,
+   if (clutter_actor_get_parent (apriv->actor_clone))
+     return;
+ 
+-  clutter_actor_add_child (stage, apriv->actor_clone);
+-  meta_window_actor_thaw (window_actor);
+-
+   window = meta_window_actor_get_meta_window (window_actor);
+   meta_window_get_buffer_rect (window, &rect);
++  if (mtk_rectangle_is_empty (&rect))
++    {
++      finish_size_change (plugin, window_actor, NULL);
++      return;
++    }
++
++  clutter_actor_add_child (stage, apriv->actor_clone);
++  if (apriv->size_change_frozen)
++    {
++      apriv->size_change_frozen = FALSE;
++      meta_window_actor_thaw (window_actor);
++    }
+ 
+   actor_animate (apriv->actor_clone,
+                  CLUTTER_EASE_OUT_QUAD,
+@@ -825,6 +897,16 @@ size_changed (MetaPlugin      *plugin,
+                                            "translation-x", 0.0f,
+                                            "translation-y", 0.0f,
+                                            NULL);
++  if (!apriv->tml_size_changed)
++    apriv->tml_size_changed =
++      CLUTTER_TIMELINE (clutter_actor_get_transition (actor, "scale-y"));
++  if (!apriv->tml_size_changed)
++    apriv->tml_size_changed =
++      CLUTTER_TIMELINE (clutter_actor_get_transition (actor, "translation-x"));
++  if (!apriv->tml_size_changed)
++    apriv->tml_size_changed =
++      CLUTTER_TIMELINE (clutter_actor_get_transition (actor, "translation-y"));
++
+   if (apriv->tml_size_changed)
+     {
+       EffectCompleteData *data;
+@@ -839,7 +921,7 @@ size_changed (MetaPlugin      *plugin,
+     }
+   else
+     {
+-      meta_plugin_size_change_completed (plugin, window_actor);
++      finish_size_change (plugin, window_actor, NULL);
+     }
+ }
+ 
+@@ -1106,4 +1188,9 @@ kill_window_effects (MetaPlugin      *plugin,
+ 
+   if (apriv->tml_destroy)
+     finish_timeline (apriv->tml_destroy);
++
++  if (apriv->tml_size_changed)
++    finish_timeline (apriv->tml_size_changed);
++  else if (apriv->actor_clone)
++    finish_size_change (plugin, window_actor, NULL);
+ }
+diff --git a/src/tests/default-plugin-size-change-tests.c b/src/tests/default-plugin-size-change-tests.c
+new file mode 100644
+index 0000000..839425e
+--- /dev/null
++++ b/src/tests/default-plugin-size-change-tests.c
+@@ -0,0 +1,729 @@
++/*
++ * Copyright (C) 2026 Aurora Silicon
++ *
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU General Public License as
++ * published by the Free Software Foundation; either version 2 of the
++ * License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful, but
++ * WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program; if not, see <http://www.gnu.org/licenses/>.
++ */
++
++#ifndef _GNU_SOURCE
++#define _GNU_SOURCE
++#endif
++#include "config.h"
++
++#include <errno.h>
++#include <fcntl.h>
++#include <glib.h>
++#include <string.h>
++#include <sys/mman.h>
++#include <unistd.h>
++#include <wayland-client.h>
++
++#include "clutter/clutter.h"
++#include "meta/compositor.h"
++#include "meta/display.h"
++#include "meta/meta-backend.h"
++#include "meta/meta-context.h"
++#include "meta/meta-window-actor.h"
++#include "meta/window.h"
++#include "xdg-shell-client-protocol.h"
++
++typedef struct
++{
++  const char *display_name;
++  int initial_width;
++  int initial_height;
++  gboolean ack_resizes;
++
++  GMutex lock;
++  GCond cond;
++  gboolean should_close;
++  gboolean mapped;
++  gboolean resized;
++  int configured_count;
++
++  struct wl_display *wl_display;
++  struct wl_compositor *compositor;
++  struct wl_shm *shm;
++  struct xdg_wm_base *wm_base;
++  struct wl_surface *surface;
++  struct xdg_surface *xdg_surface;
++  struct xdg_toplevel *toplevel;
++  struct wl_buffer *buffer;
++  int cur_width;
++  int cur_height;
++  int pending_width;
++  int pending_height;
++  gboolean got_configure;
++} TestClient;
++
++static int
++create_shm_fd (size_t size)
++{
++  int fd;
++
++  fd = memfd_create ("mutter-default-plugin-test", MFD_CLOEXEC);
++  g_assert_cmpint (fd, >=, 0);
++  g_assert_cmpint (ftruncate (fd, size), ==, 0);
++
++  return fd;
++}
++
++static struct wl_buffer *
++create_shm_buffer (struct wl_shm *shm,
++                   int            width,
++                   int            height)
++{
++  int stride = width * 4;
++  size_t size = (size_t) stride * height;
++  int fd;
++  void *data;
++  struct wl_shm_pool *pool;
++  struct wl_buffer *buffer;
++
++  fd = create_shm_fd (size);
++  data = mmap (NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
++  g_assert_true (data != MAP_FAILED);
++  memset (data, 0x80, size);
++  munmap (data, size);
++
++  pool = wl_shm_create_pool (shm, fd, size);
++  buffer = wl_shm_pool_create_buffer (pool, 0, width, height, stride,
++                                      WL_SHM_FORMAT_XRGB8888);
++  wl_shm_pool_destroy (pool);
++  close (fd);
++
++  return buffer;
++}
++
++static void
++client_commit_size (TestClient *client,
++                    int         width,
++                    int         height)
++{
++  if (client->buffer &&
++      (client->cur_width != width || client->cur_height != height))
++    {
++      wl_buffer_destroy (client->buffer);
++      client->buffer = NULL;
++    }
++
++  if (!client->buffer)
++    {
++      client->buffer = create_shm_buffer (client->shm, width, height);
++      client->cur_width = width;
++      client->cur_height = height;
++    }
++
++  wl_surface_attach (client->surface, client->buffer, 0, 0);
++  wl_surface_damage_buffer (client->surface, 0, 0, width, height);
++  wl_surface_commit (client->surface);
++}
++
++static void
++wm_base_ping (void               *data,
++              struct xdg_wm_base *wm_base,
++              uint32_t            serial)
++{
++  xdg_wm_base_pong (wm_base, serial);
++}
++
++static const struct xdg_wm_base_listener wm_base_listener = {
++  .ping = wm_base_ping,
++};
++
++static void
++xdg_surface_configure (void               *data,
++                       struct xdg_surface *xdg_surface,
++                       uint32_t            serial)
++{
++  TestClient *client = data;
++  int width, height;
++
++  client->configured_count++;
++
++  if (client->configured_count > 1 && !client->ack_resizes)
++    return;
++
++  xdg_surface_ack_configure (xdg_surface, serial);
++
++  width = client->pending_width > 0 ? client->pending_width : client->initial_width;
++  height = client->pending_height > 0 ? client->pending_height : client->initial_height;
++
++  client_commit_size (client, width, height);
++
++  g_mutex_lock (&client->lock);
++  client->got_configure = TRUE;
++  if (client->configured_count == 1)
++    client->mapped = TRUE;
++  else
++    client->resized = TRUE;
++  g_cond_broadcast (&client->cond);
++  g_mutex_unlock (&client->lock);
++}
++
++static const struct xdg_surface_listener xdg_surface_listener = {
++  .configure = xdg_surface_configure,
++};
++
++static void
++xdg_toplevel_configure (void                *data,
++                        struct xdg_toplevel *toplevel,
++                        int32_t              width,
++                        int32_t              height,
++                        struct wl_array     *states)
++{
++  TestClient *client = data;
++
++  client->pending_width = width;
++  client->pending_height = height;
++}
++
++static void
++xdg_toplevel_close (void                *data,
++                    struct xdg_toplevel *toplevel)
++{
++  TestClient *client = data;
++
++  g_mutex_lock (&client->lock);
++  client->should_close = TRUE;
++  g_cond_broadcast (&client->cond);
++  g_mutex_unlock (&client->lock);
++}
++
++static const struct xdg_toplevel_listener toplevel_listener = {
++  .configure = xdg_toplevel_configure,
++  .close = xdg_toplevel_close,
++};
++
++static void
++registry_global (void               *data,
++                 struct wl_registry *registry,
++                 uint32_t            id,
++                 const char         *interface,
++                 uint32_t            version)
++{
++  TestClient *client = data;
++
++  if (strcmp (interface, wl_compositor_interface.name) == 0)
++    {
++      client->compositor = wl_registry_bind (registry, id,
++                                             &wl_compositor_interface, 4);
++    }
++  else if (strcmp (interface, wl_shm_interface.name) == 0)
++    {
++      client->shm = wl_registry_bind (registry, id, &wl_shm_interface, 1);
++    }
++  else if (strcmp (interface, xdg_wm_base_interface.name) == 0)
++    {
++      client->wm_base = wl_registry_bind (registry, id,
++                                          &xdg_wm_base_interface, 1);
++      xdg_wm_base_add_listener (client->wm_base, &wm_base_listener, client);
++    }
++}
++
++static void
++registry_global_remove (void               *data,
++                        struct wl_registry *registry,
++                        uint32_t            id)
++{
++}
++
++static const struct wl_registry_listener registry_listener = {
++  .global = registry_global,
++  .global_remove = registry_global_remove,
++};
++
++static gpointer
++client_thread_func (gpointer user_data)
++{
++  TestClient *client = user_data;
++  struct wl_registry *registry;
++  int fd;
++
++  client->wl_display = wl_display_connect (client->display_name);
++  g_assert_nonnull (client->wl_display);
++
++  registry = wl_display_get_registry (client->wl_display);
++  wl_registry_add_listener (registry, &registry_listener, client);
++  wl_display_roundtrip (client->wl_display);
++
++  g_assert_nonnull (client->compositor);
++  g_assert_nonnull (client->shm);
++  g_assert_nonnull (client->wm_base);
++
++  client->surface = wl_compositor_create_surface (client->compositor);
++  client->xdg_surface = xdg_wm_base_get_xdg_surface (client->wm_base,
++                                                     client->surface);
++  xdg_surface_add_listener (client->xdg_surface, &xdg_surface_listener, client);
++  client->toplevel = xdg_surface_get_toplevel (client->xdg_surface);
++  xdg_toplevel_add_listener (client->toplevel, &toplevel_listener, client);
++  xdg_toplevel_set_title (client->toplevel, "default-plugin-size-change-test");
++  wl_surface_commit (client->surface);
++  wl_display_flush (client->wl_display);
++
++  fd = wl_display_get_fd (client->wl_display);
++  while (TRUE)
++    {
++      gboolean stop;
++
++      g_mutex_lock (&client->lock);
++      stop = client->should_close;
++      g_mutex_unlock (&client->lock);
++      if (stop)
++        break;
++
++      while (wl_display_prepare_read (client->wl_display) != 0)
++        wl_display_dispatch_pending (client->wl_display);
++      wl_display_flush (client->wl_display);
++
++      GPollFD pfd = { .fd = fd, .events = G_IO_IN };
++      if (g_poll (&pfd, 1, 10) > 0)
++        {
++          if (wl_display_read_events (client->wl_display) == 0)
++            wl_display_dispatch_pending (client->wl_display);
++        }
++      else
++        {
++          wl_display_cancel_read (client->wl_display);
++        }
++    }
++
++  if (client->buffer)
++    wl_buffer_destroy (client->buffer);
++  xdg_toplevel_destroy (client->toplevel);
++  xdg_surface_destroy (client->xdg_surface);
++  wl_surface_destroy (client->surface);
++  wl_display_flush (client->wl_display);
++  xdg_wm_base_destroy (client->wm_base);
++  wl_shm_destroy (client->shm);
++  wl_compositor_destroy (client->compositor);
++  wl_registry_destroy (registry);
++  wl_display_disconnect (client->wl_display);
++
++  return NULL;
++}
++
++static TestClient *
++start_client (const char *display_name,
++              int         width,
++              int         height,
++              gboolean    ack_resizes,
++              GThread   **out_thread)
++{
++  TestClient *client = g_new0 (TestClient, 1);
++
++  client->display_name = display_name;
++  client->initial_width = width;
++  client->initial_height = height;
++  client->ack_resizes = ack_resizes;
++  g_mutex_init (&client->lock);
++  g_cond_init (&client->cond);
++
++  *out_thread = g_thread_new ("test-wl-client", client_thread_func, client);
++  return client;
++}
++
++static void
++stop_client (TestClient *client,
++             GThread    *thread)
++{
++  g_mutex_lock (&client->lock);
++  client->should_close = TRUE;
++  g_cond_broadcast (&client->cond);
++  g_mutex_unlock (&client->lock);
++
++  g_thread_join (thread);
++  g_cond_clear (&client->cond);
++  g_mutex_clear (&client->lock);
++  g_free (client);
++}
++
++static gboolean
++wait_until (gboolean (*predicate) (gpointer),
++            gpointer   user_data,
++            int64_t    timeout_us)
++{
++  int64_t deadline = g_get_monotonic_time () + timeout_us;
++
++  while (!predicate (user_data))
++    {
++      if (g_get_monotonic_time () >= deadline)
++        return FALSE;
++
++      g_main_context_iteration (NULL, FALSE);
++      g_usleep (2000);
++    }
++
++  return TRUE;
++}
++
++static gboolean
++is_ptr_nonnull (gpointer data)
++{
++  return *(gpointer *) data != NULL;
++}
++
++static gboolean
++is_ptr_null (gpointer data)
++{
++  return *(gpointer *) data == NULL;
++}
++
++typedef struct
++{
++  ClutterActor *stage;
++  int expected_n_children;
++} StageCountCheck;
++
++static gboolean
++stage_count_matches (gpointer data)
++{
++  StageCountCheck *check = data;
++
++  return clutter_actor_get_n_children (check->stage) == check->expected_n_children;
++}
++
++static void
++on_window_created (MetaDisplay  *display,
++                   MetaWindow   *window,
++                   MetaWindow  **out_window)
++{
++  *out_window = window;
++}
++
++typedef struct
++{
++  ClutterActor *clone;
++  gboolean seen;
++} StageCloneTracker;
++
++static void
++on_stage_child_added (ClutterActor      *stage,
++                      ClutterActor      *child,
++                      StageCloneTracker *tracker)
++{
++  if (!tracker->seen)
++    {
++      tracker->seen = TRUE;
++      tracker->clone = child;
++      g_object_add_weak_pointer (G_OBJECT (child),
++                                 (gpointer *) &tracker->clone);
++    }
++}
++
++static void
++on_first_frame (MetaWindowActor *window_actor,
++                gboolean        *done)
++{
++  *done = TRUE;
++}
++
++static gboolean
++is_bool_true (gpointer data)
++{
++  return *(gboolean *) data;
++}
++
++static MetaWindow *
++spawn_and_wait_mapped (MetaDisplay  *display,
++                       const char   *display_name,
++                       int           width,
++                       int           height,
++                       gboolean      ack_resizes,
++                       TestClient  **out_client,
++                       GThread     **out_thread)
++{
++  MetaWindow *window = NULL;
++  gulong created_id;
++  MetaWindowActor *window_actor;
++  gboolean first_frame = FALSE;
++  gulong first_frame_id;
++
++  created_id = g_signal_connect (display, "window-created",
++                                 G_CALLBACK (on_window_created), &window);
++
++  *out_client = start_client (display_name, width, height, ack_resizes, out_thread);
++  g_assert_true (wait_until (is_ptr_nonnull, &window, 5 * G_USEC_PER_SEC));
++  g_signal_handler_disconnect (display, created_id);
++
++  window_actor = META_WINDOW_ACTOR (meta_window_get_compositor_private (window));
++  g_assert_nonnull (window_actor);
++  first_frame_id = g_signal_connect (window_actor, "first-frame",
++                                     G_CALLBACK (on_first_frame), &first_frame);
++  g_assert_true (wait_until (is_bool_true, &first_frame, 5 * G_USEC_PER_SEC));
++  g_signal_handler_disconnect (window_actor, first_frame_id);
++
++  /* Let initial map animation settle. */
++  int64_t settle = g_get_monotonic_time () + 350 * 1000;
++  while (g_get_monotonic_time () < settle)
++    {
++      g_main_context_iteration (NULL, FALSE);
++      g_usleep (2000);
++    }
++
++  return window;
++}
++
++static void
++run_case_close_pending (MetaDisplay *display,
++                        ClutterActor *stage,
++                        const char   *display_name)
++{
++  TestClient *client = NULL;
++  GThread *thread = NULL;
++  MetaWindow *window;
++  MetaWindowActor *window_actor;
++  int base_children = clutter_actor_get_n_children (stage);
++  StageCountCheck count_check = { stage, base_children };
++
++  /* Client refuses resize configures, so size_change() runs and freezes the
++   * actor while size_changed() never runs before the client disconnects. */
++  window = spawn_and_wait_mapped (display, display_name, 320, 240, FALSE,
++                                  &client, &thread);
++  window_actor = META_WINDOW_ACTOR (meta_window_get_compositor_private (window));
++  g_object_add_weak_pointer (G_OBJECT (window_actor), (gpointer *) &window_actor);
++
++  meta_window_maximize (window);
++  for (int i = 0; i < 20; i++)
++    {
++      g_main_context_iteration (NULL, FALSE);
++      g_usleep (5000);
++    }
++
++  stop_client (client, thread);
++
++  g_assert_true (wait_until (is_ptr_null, &window_actor, 3 * G_USEC_PER_SEC));
++  g_assert_true (wait_until (stage_count_matches, &count_check, 3 * G_USEC_PER_SEC));
++}
++
++static void
++run_case_same_width_no_transition (MetaDisplay  *display,
++                                   ClutterActor *stage,
++                                   const char   *display_name)
++{
++  TestClient *client = NULL;
++  GThread *thread = NULL;
++  MetaWindow *window;
++  MetaWindowActor *window_actor;
++  StageCloneTracker tracker = { 0 };
++  gulong child_added_id;
++  int base_children = clutter_actor_get_n_children (stage);
++  StageCountCheck count_check = { stage, base_children };
++
++  /* Monitor is 640x480: a 640x480 floating window maximizing to 640x480 has
++   * scale_x == 1.0, scale_y == 1.0, translation == 0, so actor_animate()
++   * returns NULL. The clone added to the stage must still be destroyed. */
++  window = spawn_and_wait_mapped (display, display_name, 640, 480, TRUE,
++                                  &client, &thread);
++  window_actor = META_WINDOW_ACTOR (meta_window_get_compositor_private (window));
++  g_object_add_weak_pointer (G_OBJECT (window_actor), (gpointer *) &window_actor);
++
++  child_added_id = g_signal_connect (stage, "child-added",
++                                     G_CALLBACK (on_stage_child_added),
++                                     &tracker);
++
++  meta_window_maximize (window);
++  for (int i = 0; i < 60; i++)
++    {
++      g_main_context_iteration (NULL, FALSE);
++      g_usleep (5000);
++    }
++
++  g_signal_handler_disconnect (stage, child_added_id);
++
++  g_assert_true (wait_until (is_ptr_null, &tracker.clone, 3 * G_USEC_PER_SEC));
++  g_assert_true (wait_until (stage_count_matches, &count_check, 3 * G_USEC_PER_SEC));
++
++  stop_client (client, thread);
++  g_assert_true (wait_until (is_ptr_null, &window_actor, 3 * G_USEC_PER_SEC));
++  g_assert_true (wait_until (stage_count_matches, &count_check, 3 * G_USEC_PER_SEC));
++}
++
++static void
++run_case_close_mid_animation (MetaDisplay  *display,
++                              ClutterActor *stage,
++                              const char   *display_name)
++{
++  TestClient *client = NULL;
++  GThread *thread = NULL;
++  MetaWindow *window;
++  MetaWindowActor *window_actor;
++  StageCloneTracker tracker = { 0 };
++  gulong child_added_id;
++  int base_children = clutter_actor_get_n_children (stage);
++  StageCountCheck count_check = { stage, base_children };
++
++  window = spawn_and_wait_mapped (display, display_name, 320, 240, TRUE,
++                                  &client, &thread);
++  window_actor = META_WINDOW_ACTOR (meta_window_get_compositor_private (window));
++  g_object_add_weak_pointer (G_OBJECT (window_actor), (gpointer *) &window_actor);
++
++  child_added_id = g_signal_connect (stage, "child-added",
++                                     G_CALLBACK (on_stage_child_added),
++                                     &tracker);
++
++  meta_window_maximize (window);
++  g_assert_true (wait_until (is_bool_true, &tracker.seen, 5 * G_USEC_PER_SEC));
++  g_signal_handler_disconnect (stage, child_added_id);
++
++  /* Close immediately while the 250 ms size-change animation is running. */
++  stop_client (client, thread);
++
++  g_assert_true (wait_until (is_ptr_null, &tracker.clone, 3 * G_USEC_PER_SEC));
++  g_assert_true (wait_until (is_ptr_null, &window_actor, 3 * G_USEC_PER_SEC));
++  g_assert_true (wait_until (stage_count_matches, &count_check, 3 * G_USEC_PER_SEC));
++}
++
++static void
++run_case_repeated_size_change (MetaDisplay  *display,
++                               ClutterActor *stage,
++                               const char   *display_name)
++{
++  TestClient *client = NULL;
++  GThread *thread = NULL;
++  MetaWindow *window;
++  MetaWindowActor *window_actor;
++  int base_children = clutter_actor_get_n_children (stage);
++  StageCountCheck count_check = { stage, base_children };
++
++  window = spawn_and_wait_mapped (display, display_name, 320, 240, FALSE,
++                                  &client, &thread);
++  window_actor = META_WINDOW_ACTOR (meta_window_get_compositor_private (window));
++  g_object_add_weak_pointer (G_OBJECT (window_actor), (gpointer *) &window_actor);
++
++  meta_window_maximize (window);
++  meta_window_unmaximize (window);
++  meta_window_maximize (window);
++  for (int i = 0; i < 20; i++)
++    {
++      g_main_context_iteration (NULL, FALSE);
++      g_usleep (5000);
++    }
++
++  stop_client (client, thread);
++
++  g_assert_true (wait_until (is_ptr_null, &window_actor, 3 * G_USEC_PER_SEC));
++  g_assert_true (wait_until (stage_count_matches, &count_check, 3 * G_USEC_PER_SEC));
++}
++
++typedef struct
++{
++  MetaContext *context;
++  const char *display_name;
++  int result;
++} TestRunData;
++
++static MetaDisplay *test_display;
++static ClutterActor *test_stage;
++static const char *test_display_name;
++
++static void
++test_close_pending (void)
++{
++  run_case_close_pending (test_display, test_stage, test_display_name);
++}
++
++static void
++test_same_width_no_transition (void)
++{
++  run_case_same_width_no_transition (test_display, test_stage, test_display_name);
++}
++
++static void
++test_close_mid_animation (void)
++{
++  run_case_close_mid_animation (test_display, test_stage, test_display_name);
++}
++
++static void
++test_repeated_size_change (void)
++{
++  run_case_repeated_size_change (test_display, test_stage, test_display_name);
++}
++
++static gboolean
++run_tests_idle (gpointer user_data)
++{
++  TestRunData *data = user_data;
++  MetaCompositor *compositor;
++
++  test_display = meta_context_get_display (data->context);
++  compositor = meta_display_get_compositor (test_display);
++  test_stage = CLUTTER_ACTOR (meta_compositor_get_stage (compositor));
++  test_display_name = data->display_name;
++
++  data->result = g_test_run ();
++
++  meta_context_terminate (data->context);
++  return G_SOURCE_REMOVE;
++}
++
++int
++main (int    argc,
++      char **argv)
++{
++  g_autoptr (MetaContext) context = NULL;
++  g_autoptr (GError) error = NULL;
++  const char *plugin_path;
++  g_autofree char *display_name = NULL;
++  int fake_argc;
++  char *fake_argv[9];
++  char **fake_argv_ptr = fake_argv;
++  TestRunData run_data = { 0 };
++
++  g_test_init (&argc, &argv, NULL);
++  g_setenv ("GSETTINGS_BACKEND", "memory", TRUE);
++
++  g_test_add_func ("/compositor/default-plugin/size-change/close-pending",
++                   test_close_pending);
++  g_test_add_func ("/compositor/default-plugin/size-change/same-width-no-transition",
++                   test_same_width_no_transition);
++  g_test_add_func ("/compositor/default-plugin/size-change/close-mid-animation",
++                   test_close_mid_animation);
++  g_test_add_func ("/compositor/default-plugin/size-change/repeated-size-change",
++                   test_repeated_size_change);
++
++  plugin_path = g_getenv ("MUTTER_TEST_PLUGIN_PATH");
++  if (!plugin_path)
++    plugin_path = "libdefault";
++
++  display_name = g_strdup_printf ("mutter-default-size-change-%d", getpid ());
++
++  fake_argv[0] = argv[0];
++  fake_argv[1] = (char *) "--headless";
++  fake_argv[2] = (char *) "--no-x11";
++  fake_argv[3] = (char *) "--virtual-monitor";
++  fake_argv[4] = (char *) "640x480";
++  fake_argv[5] = (char *) "--wayland-display";
++  fake_argv[6] = display_name;
++  fake_argv[7] = NULL;
++  fake_argc = 7;
++
++  context = meta_create_context ("default-plugin-size-change-tests");
++  meta_context_set_plugin_name (context, plugin_path);
++  g_assert_true (meta_context_configure (context, &fake_argc, &fake_argv_ptr, &error));
++  g_assert_no_error (error);
++  g_assert_true (meta_context_setup (context, &error));
++  g_assert_no_error (error);
++  g_assert_true (meta_context_start (context, &error));
++  g_assert_no_error (error);
++
++  run_data.context = context;
++  run_data.display_name = display_name;
++  g_idle_add (run_tests_idle, &run_data);
++
++  g_assert_true (meta_context_run_main_loop (context, &error));
++  g_assert_no_error (error);
++
++  return run_data.result;
++}
+diff --git a/src/tests/meson.build b/src/tests/meson.build
+index d4d31fd..e074ae7 100644
+--- a/src/tests/meson.build
++++ b/src/tests/meson.build
+@@ -1365,6 +1365,15 @@ test_cases += [
+       test_client_executables.get('service-client'),
+     ],
+   },
++  {
++    'name': 'default-plugin-size-change',
++    'suite': 'compositor',
++    'sources': [
++      'default-plugin-size-change-tests.c',
++      wayland_protocol_client_headers,
++      wayland_protocol_sources,
++    ],
++  },
+ ]
+ 
+ foreach test_case: test_cases
+-- 
+2.98.0
+
