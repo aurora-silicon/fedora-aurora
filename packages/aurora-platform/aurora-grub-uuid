@@ -31,7 +31,7 @@ if diff "$cfg" "$current" | grep -qE '^[0-9,]+[ad][0-9,]+$'; then
     exit 0
 fi
 if printf '%s\n' "$changed" |
-   grep -vqE '^[<>] search (--no-floppy )?--fs-uuid --set=[a-z]+ [0-9A-Fa-f-]+$'; then
+   grep -vqE '^[<>] [[:space:]]*search (--no-floppy )?--fs-uuid --set=[a-z]+([[:space:]]+--hint(-[a-z0-9]+)?=[A-Za-z0-9,._:/-]+)*[[:space:]]+[0-9A-Fa-f-]+$'; then
     exit 0
 fi
 

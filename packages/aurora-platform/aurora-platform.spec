@@ -3,7 +3,7 @@
 
 Name: aurora-platform
 Version: 44
-Release: 104%{?dist}
+Release: 105%{?dist}
 Summary: Aurora Apple Silicon hardware stack
 License: MIT
 URL: https://github.com/aurora-silicon/fedora-aurora
@@ -539,6 +539,10 @@ fi
 %{_unitdir}/user@.service.d/60-aurora-gdm-monitors-sync.conf
 
 %changelog
+* Sat Jan 02 2027 kaczordodgers <336236323+kaczordodgers@users.noreply.github.com> - 44-105
+- aurora-platform-core: allow indented and --hint-* search --fs-uuid lines
+  in aurora-grub-uuid so grub2-mkconfig output refreshes stale ESP UUIDs.
+
 * Thu Dec 31 2026 DjDeveloperr <hey@djdev.me> - 44-104
 - aurora-mpv-defaults: disable redundant Vulkan async compute/transfer
   queues and add the [aurora-sdr] conditional profile to turn off
