@@ -112,5 +112,37 @@ class FeedVersionPayloadDriftTests(unittest.TestCase):
                 self.assertEqual(len(drift), 1)
                 self.assertEqual(drift[0][0], 'demo.noarch')
 
+    def test_rpm_versions_batches_200_rpms_and_handles_empty_dir(self):
+        calls = []
+        with patch.object(feed_versions.subprocess, 'check_output', side_effect=lambda cmd, **kw: calls.append(cmd)):
+            self.assertEqual(feed_versions.rpm_versions(self.old), {})
+        self.assertEqual(calls, [])
+
+        for i in range(210):
+            (self.old / f'pkg-{i:03d}-1.0-1.fc45.aarch64.rpm').write_bytes(b'rpm')
+        (self.old / 'ignored-1.0-1.fc45.src.rpm').write_bytes(b'srpm')
+
+        def fake_rpm(cmd, **kw):
+            calls.append(cmd)
+            self.assertEqual(cmd[4], '--')
+            rpm_args = cmd[cmd.index('--') + 1:]
+            rows = []
+            for p in rpm_args:
+                stem = Path(p).name.split('-1.0-')[0]
+                rows.append(f'{stem}\taarch64\t0\t1.0\t1.fc45')
+            return '\n'.join(rows) + '\n'
+
+        with patch.object(feed_versions.subprocess, 'check_output', side_effect=fake_rpm):
+            result = feed_versions.rpm_versions(self.old)
+        self.assertEqual(len(result), 210)
+        self.assertEqual(len(calls), 1)
+
+    def test_rpm_paths_by_key_fails_closed_on_malformed_row(self):
+        (self.old / 'a.rpm').write_bytes(b'rpm')
+        (self.old / 'b.rpm').write_bytes(b'rpm')
+        with patch.object(feed_versions.subprocess, 'check_output', return_value='a\taarch64\t0\t1.0\t1.fc45\nbad-row\n'):
+            with self.assertRaisesRegex(ValueError, 'Unexpected rpm -qp output'):
+                feed_versions.rpm_paths_by_key(self.old)
+
 if __name__ == '__main__':
     unittest.main()

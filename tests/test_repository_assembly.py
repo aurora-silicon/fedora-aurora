@@ -499,6 +499,119 @@ class SignatureTests(unittest.TestCase):
         with patch.object(assembly.subprocess, 'check_output', return_value=output):
             assembly.verify_signature(Path('package.rpm'), Path('keydb'))
 
+    def test_verify_base_and_metadata_batch_across_200_rpms(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            key = base / 'RPM-GPG-KEY-aurora'
+            key.write_bytes(b'public key')
+            fingerprint = 'a' * 40
+            entries = []
+            paths = []
+            for i in range(205):
+                name = f'pkg-{i:03d}-1.0-1.fc45.aarch64.rpm'
+                content = f'rpm-{i}'.encode()
+                path = base / name
+                path.write_bytes(content)
+                paths.append(path)
+                entries.append({
+                    'filename': name,
+                    'sha256': hashlib.sha256(content).hexdigest(),
+                    'bytes': len(content),
+                })
+            (base / 'manifest.json').write_text(json.dumps({
+                'signing_key': fingerprint,
+                'packages': entries,
+            }))
+            import_calls = []
+            list_calls = []
+            checksig_calls = []
+            query_calls = []
+
+            def fake_run(cmd, **kw):
+                import_calls.append(list(cmd))
+
+            def fake_check_output(cmd, **kw):
+                if cmd[0] == 'rpmkeys' and '--list' in cmd:
+                    list_calls.append(cmd)
+                    return f'{fingerprint} Aurora fixture public key\n'
+                if cmd[0] == 'rpmkeys' and '--checksig' in cmd:
+                    checksig_calls.append(cmd)
+                    self.assertEqual(cmd[cmd.index('--verbose') + 1], '--')
+                    rpm_args = cmd[cmd.index('--') + 1:]
+                    return ''.join(
+                        f'{p}:\n    Header OpenPGP V4 EdDSA/SHA512 signature, key fingerprint: {fingerprint}: OK\n'
+                        for p in rpm_args
+                    )
+                if cmd[0] == 'rpm':
+                    query_calls.append(cmd)
+                    self.assertEqual(cmd[4], '--')
+                    rpm_args = cmd[cmd.index('--') + 1:]
+                    return ''.join(f'pkg-{i}\taarch64\tpkg-{i}-1.0-1.fc45.src.rpm\n' for i in range(len(rpm_args)))
+                raise AssertionError(cmd)
+
+            with (patch.object(assembly.subprocess, 'run', side_effect=fake_run),
+                  patch.object(assembly.subprocess, 'check_output', side_effect=fake_check_output)):
+                assembly.verify_base(base, key, fingerprint)
+                rows = assembly.metadata_batch(paths)
+            self.assertEqual(len(import_calls), 1)
+            self.assertEqual(import_calls[0][-2:], ['--', str(key)])
+            self.assertEqual(len(list_calls), 1)
+            self.assertEqual(len(checksig_calls), 1)
+            self.assertEqual(len(query_calls), 1)
+            self.assertEqual(len(rows), 205)
+
+    def test_verify_base_single_rpm_uses_rpmtrust_init_and_verify(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            key = base / 'RPM-GPG-KEY-aurora'
+            key.write_bytes(b'public key')
+            fingerprint = 'a' * 40
+            other_fingerprint = 'b' * 40
+            name = 'pkg-single-1.0-1.fc45.aarch64.rpm'
+            content = b'single rpm'
+            rpm_path = base / name
+            rpm_path.write_bytes(content)
+            (base / 'manifest.json').write_text(json.dumps({
+                'signing_key': fingerprint,
+                'packages': [{
+                    'filename': name,
+                    'sha256': hashlib.sha256(content).hexdigest(),
+                    'bytes': len(content),
+                }],
+            }))
+            import_calls = []
+            list_calls = []
+            checksig_calls = []
+
+            def make_check_output(sig_key):
+                def fake_check_output(cmd, **kw):
+                    if cmd[0] == 'rpmkeys' and '--list' in cmd:
+                        list_calls.append(cmd)
+                        return f'{fingerprint} Aurora fixture public key\n'
+                    if cmd[0] == 'rpmkeys' and '--checksig' in cmd:
+                        checksig_calls.append(cmd)
+                        self.assertEqual(cmd[-2:], ['--', str(rpm_path)])
+                        return (
+                            f'{rpm_path}:\n'
+                            f'    Header OpenPGP V4 EdDSA/SHA512 signature, key fingerprint: {sig_key}: OK\n'
+                        )
+                    raise AssertionError(cmd)
+                return fake_check_output
+
+            with (patch.object(assembly.subprocess, 'run', side_effect=lambda cmd, **kw: import_calls.append(list(cmd))),
+                  patch.object(assembly.subprocess, 'check_output', side_effect=make_check_output(fingerprint))):
+                assembly.verify_base(base, key, fingerprint)
+            self.assertEqual(len(import_calls), 1)
+            self.assertEqual(import_calls[0][-2:], ['--', str(key)])
+            self.assertEqual(len(list_calls), 1)
+            self.assertEqual(len(checksig_calls), 1)
+
+            # Even for a 1-RPM base snapshot, wrong-key signatures are rejected via rpmtrust.
+            with (patch.object(assembly.subprocess, 'run'),
+                  patch.object(assembly.subprocess, 'check_output', side_effect=make_check_output(other_fingerprint))):
+                with self.assertRaisesRegex(ValueError, f'RPM signed by {other_fingerprint}'):
+                    assembly.verify_base(base, key, fingerprint)
+
 class FlatpakRepoIdentityTests(unittest.TestCase):
     """The same extension built twice differs only by the build date in its manifest."""
     REF = 'runtime/org.freedesktop.Platform.GL.aurora/aarch64/26.08'

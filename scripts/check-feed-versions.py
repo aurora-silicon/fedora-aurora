@@ -16,6 +16,7 @@ import xml.etree.ElementTree as ET
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import rpmtrust  # noqa: E402
 import updatelib as lib  # noqa: E402
 
 REPO = '{http://linux.duke.edu/metadata/repo}'
@@ -75,17 +76,7 @@ def repository_versions(directory):
 
 
 def rpm_versions(directory):
-    versions = {}
-    for path in sorted(directory.glob('*.rpm')):
-        if path.name.endswith(('.src.rpm', '.nosrc.rpm')):
-            continue
-        row = subprocess.check_output(['rpm', '-qp', '--qf', '%{NAME}\t%{ARCH}\t%{EPOCHNUM}\t%{VERSION}\t%{RELEASE}',
-                                       str(path)], text=True).split('\t')
-        key = f'{row[0]}.{row[1]}'
-        evr = (row[2], row[3], row[4])
-        if key not in versions or lib.rpm_evr_compare(evr, versions[key]) > 0:
-            versions[key] = evr
-    return versions
+    return {key: evr for key, (evr, _) in rpm_paths_by_key(directory).items()}
 
 
 def versions(source):
@@ -149,7 +140,7 @@ def rpm_payload_digest(path):
     """
     try:
         rows = subprocess.check_output(
-            ['rpm', '-qp', '--qf', RPM_CONTENT_QUERY, str(path)],
+            ['rpm', '-qp', '--qf', RPM_CONTENT_QUERY, '--', str(path)],
             stderr=subprocess.DEVNULL,
             text=True,
         )
@@ -161,14 +152,24 @@ def rpm_payload_digest(path):
 
 
 def rpm_paths_by_key(directory):
+    rpm_files = [
+        path for path in sorted(Path(directory).glob('*.rpm'))
+        if not path.name.endswith(('.src.rpm', '.nosrc.rpm'))
+    ]
+    if not rpm_files:
+        return {}
+    rows = rpmtrust.query_rpms(
+        rpm_files,
+        '%{NAME}\t%{ARCH}\t%{EPOCHNUM}\t%{VERSION}\t%{RELEASE}',
+        check_output=subprocess.check_output,
+    )
     paths = {}
-    for path in sorted(directory.glob('*.rpm')):
-        if path.name.endswith(('.src.rpm', '.nosrc.rpm')):
-            continue
-        row = subprocess.check_output(['rpm', '-qp', '--qf', '%{NAME}\t%{ARCH}\t%{EPOCHNUM}\t%{VERSION}\t%{RELEASE}',
-                                       str(path)], text=True).split('\t')
-        key = f'{row[0]}.{row[1]}'
-        evr = (row[2], row[3], row[4])
+    for path, raw in zip(rpm_files, rows):
+        fields = raw.split('\t')
+        if len(fields) != 5:
+            raise ValueError(f'Unexpected rpm -qp output for {path.name}: {raw!r}')
+        key = f'{fields[0]}.{fields[1]}'
+        evr = (fields[2], fields[3], fields[4])
         if key not in paths or lib.rpm_evr_compare(evr, paths[key][0]) > 0:
             paths[key] = (evr, path)
     return paths

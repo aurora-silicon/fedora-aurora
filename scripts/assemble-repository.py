@@ -13,6 +13,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fedoralib
+import rpmtrust
 
 ROOT = Path(__file__).resolve().parents[1]
 # The prebuilt Flatpak extension inside the aurora-flatpak-gl source RPM.
@@ -78,7 +79,7 @@ def payload_digest(path):
     """
     try:
         rows = subprocess.check_output(
-            ['rpm', '-qp', '--qf', RPM_CONTENT_QUERY, str(path)],
+            ['rpm', '-qp', '--qf', RPM_CONTENT_QUERY, '--', str(path)],
             stderr=subprocess.DEVNULL,
             text=True,
         )
@@ -96,12 +97,29 @@ def asset_name(filename):
     return re.sub(r'[^A-Za-z0-9._-]', '.', filename)
 
 
-def metadata(path):
-    row = subprocess.check_output(['rpm', '-qp', '--qf', '%{NAME}\t%{ARCH}\t%{SOURCERPM}\n', str(path)],
-                                  text=True).strip().split('\t')
+def _parse_metadata(path, raw):
+    row = raw.strip().split('\t')
     if len(row) != 3 or row[1] not in ('aarch64', 'noarch') or not row[2].endswith(('.src.rpm', '.nosrc.rpm')):
         raise ValueError(f'Unsupported binary RPM: {path.name}')
     return tuple(row)
+
+
+def metadata(path):
+    raw = rpmtrust.query_rpms([path], '%{NAME}\t%{ARCH}\t%{SOURCERPM}', check_output=subprocess.check_output)[0]
+    return _parse_metadata(path, raw)
+
+
+_DEFAULT_METADATA = metadata
+
+
+def metadata_batch(paths):
+    paths = list(paths)
+    if not paths:
+        return []
+    if metadata is not _DEFAULT_METADATA:
+        return [metadata(path) for path in paths]
+    rows = rpmtrust.query_rpms(paths, '%{NAME}\t%{ARCH}\t%{SOURCERPM}', check_output=subprocess.check_output)
+    return [_parse_metadata(path, raw) for path, raw in zip(paths, rows)]
 
 
 def expected_source_recipes(fedora=44):
@@ -121,11 +139,16 @@ def expected_sources(fedora=44):
 
 
 def verify_signature(path, database):
+    path = Path(path)
+    rpmtrust._validate_path_chars(path, label='RPM path')
     output = subprocess.check_output([
-        'rpmkeys', '--dbpath', str(database), '--checksig', '--verbose', str(path),
+        'rpmkeys', '--dbpath', str(database), '--checksig', '--verbose', '--', str(path),
     ], text=True)
-    if not any(re.search(r'\bsignature\b.*:\s*OK\s*$', line, re.I) for line in output.splitlines()):
+    if not any(re.search(r'\bsignature\b.*:\s*OK\s*$', line, re.I) for line in rpmtrust._split_lines(output)):
         raise ValueError(f'Base RPM has no authenticated signature: {path.name}')
+
+
+_DEFAULT_VERIFY_SIGNATURE = verify_signature
 
 
 def verify_base(directory, key, fingerprint):
@@ -136,13 +159,27 @@ def verify_base(directory, key, fingerprint):
     names = {asset_name(row['filename']) for row in entries}
     if len(names) != len(entries) or names != {path.name for path in directory.glob('*.rpm') if not path.name.endswith(('.src.rpm', '.nosrc.rpm'))}:
         raise ValueError('The base RPM inventory differs from its manifest')
+    paths = []
+    for entry in entries:
+        path = directory / asset_name(entry['filename'])
+        if path.is_symlink() or path.parent != directory or path.stat().st_size != entry['bytes'] or digest(path) != entry['sha256']:
+            raise ValueError(f'Base package checksum mismatch: {path.name}')
+        paths.append(path)
     with tempfile.TemporaryDirectory(prefix='aurora-base-rpm-keys-') as temporary:
-        subprocess.run(['rpmkeys', '--dbpath', temporary, '--import', str(key)], check=True)
-        for entry in entries:
-            path = directory / asset_name(entry['filename'])
-            if path.is_symlink() or path.parent != directory or path.stat().st_size != entry['bytes'] or digest(path) != entry['sha256']:
-                raise ValueError(f'Base package checksum mismatch: {path.name}')
-            verify_signature(path, temporary)
+        if verify_signature is not _DEFAULT_VERIFY_SIGNATURE:
+            subprocess.run(['rpmkeys', '--dbpath', temporary, '--import', '--', str(key)], check=True)
+            for path in paths:
+                verify_signature(path, temporary)
+        else:
+            rpmtrust.init_trust_db(
+                Path(temporary),
+                key,
+                fingerprint,
+                run=lambda *args, **kwargs: subprocess.run(args, check=True, **kwargs),
+                check_output=subprocess.check_output,
+            )
+            if paths:
+                rpmtrust.verify_rpm_signatures(paths, Path(temporary), fingerprint, check_output=subprocess.check_output)
 
 
 class IncompleteSnapshot(ValueError):
@@ -279,7 +316,7 @@ def source_identity(path):
     extension counts by its contents, see flatpak_repo_identity().
     """
     try:
-        rows = subprocess.check_output(['rpm', '-qp', '--qf', '[%{FILENAMES}\t%{FILEDIGESTS}\n]', str(path)],
+        rows = subprocess.check_output(['rpm', '-qp', '--qf', '[%{FILENAMES}\t%{FILEDIGESTS}\n]', '--', str(path)],
                                        stderr=subprocess.DEVNULL, text=True).splitlines()
         specs = [row.split('\t', 1)[0] for row in rows if row.split('\t', 1)[0].endswith('.spec')]
         if len(specs) != 1:
@@ -352,25 +389,28 @@ def carry_forward_sources(base, base_items, fresh, conflicts, candidate_srpms):
 
 def assemble(base, candidates, output, expected, candidate_srpms=None, srpms_output=None,
              deferred_sources=()):
-    fresh = {}
+    candidate_paths = []
     for path in sorted(candidates.glob('*.rpm')):
         if path.name.endswith(('.src.rpm', '.nosrc.rpm')):
             continue
         if path.is_symlink():
             raise ValueError('RPM input is a symlink')
-        name, arch, source = metadata(path)
+        candidate_paths.append(path)
+    fresh = {}
+    for path, (name, arch, source) in zip(candidate_paths, metadata_batch(candidate_paths)):
         if (name, arch) in fresh:
             raise ValueError(f'Duplicate candidate package: {name}.{arch}')
         fresh[name, arch] = (path, source)
     if not fresh:
         raise ValueError('No candidate RPMs')
     rebuilt = {source.rsplit('-', 2)[0] for _, source in fresh.values()}
+    base_paths = [
+        path for path in (sorted(base.glob('*.rpm')) if base else [])
+        if not path.name.endswith(('.src.rpm', '.nosrc.rpm'))
+    ]
     base_items = {}
     selected = {}
-    for path in sorted(base.glob('*.rpm')) if base else []:
-        if path.name.endswith(('.src.rpm', '.nosrc.rpm')):
-            continue
-        name, arch, source = metadata(path)
+    for path, (name, arch, source) in zip(base_paths, metadata_batch(base_paths)):
         if (name, arch) in base_items:
             raise ValueError(f'Duplicate base package: {name}.{arch}')
         base_items[name, arch] = (path, source)
@@ -445,8 +485,11 @@ def assemble(base, candidates, output, expected, candidate_srpms=None, srpms_out
 def frozen_sources(base, candidates, current):
     """The source set of a frozen release: the base snapshot plus one ordered build of current recipes."""
     def sources(directory):
-        return {metadata(path)[2] for path in directory.glob('*.rpm')
-                if not path.name.endswith(('.src.rpm', '.nosrc.rpm'))}
+        rpm_paths = [
+            path for path in sorted(directory.glob('*.rpm'))
+            if not path.name.endswith(('.src.rpm', '.nosrc.rpm'))
+        ]
+        return {row[2] for row in metadata_batch(rpm_paths)}
 
     built = sources(candidates)
     if not built or not built <= set(current):
