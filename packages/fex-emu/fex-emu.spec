@@ -7,7 +7,8 @@
 %global commit 5e6559c6aaba71e11df2e2c3761b1c4adea4eb09
 %global shortcommit %(c=%{commit}; echo ${c:0:7})
 %global fex_describe FEX-%{version}-aurora-g%{shortcommit}
-%global steamtool %{_datadir}/steam/compatibilitytools.d/fex-aurora
+%global steamtool /opt/aurora-fex-steam
+%global steamentry %{_datadir}/steam/compatibilitytools.d/fex-aurora
 
 # FEX upstream only supports building with clang
 %global toolchain clang
@@ -19,7 +20,7 @@
 
 Name:       fex-emu
 Version:    2610
-Release: 32%{?dist}.aurora
+Release: 33%{?dist}.aurora
 Summary:    Fast usermode x86 and x86-64 emulator for ARM64
 
 # FEX itself is MIT, see below for the bundled libraries
@@ -300,7 +301,20 @@ install -Dm644 %{SOURCE13} %{buildroot}%{_datadir}/fex-emu/Config.json
 # toolmanifest.vdf starts /fex-compat-tool in the tool's root.
 ln -s FEXCompatTool %{buildroot}%{steamtool}/fex-compat-tool
 
+# Sniper maps emulator executables under /usr to /run/host/usr, which
+# need not contain the host tool. It exports the real manifest directory
+# outside /usr. Keep Steam discovery and existing paths working without
+# replacing an RPM-owned directory with a symlink on upgrade.
+(
+  cd %{buildroot}%{steamtool}
+  entry=%{buildroot}%{steamentry}
+  find . -type d -exec mkdir -p "$entry/{}" \;
+  find . ! -type d -exec ln -sr {} "$entry/{}" \;
+)
+
 %check
+test "$(realpath -e %{buildroot}%{steamentry}/emulator.json)" = "%{buildroot}%{steamtool}/emulator.json"
+test %{buildroot}%{steamentry}/fex-compat-tool -ef %{buildroot}%{steamtool}/FEXCompatTool
 for f in FEXCompatTool usr/bin/FEX usr/bin/FEXServerManager toolmanifest.vdf emulator.json VERSIONS.txt; do
   test -e %{buildroot}%{steamtool}/$f
 done
@@ -394,6 +408,7 @@ fi
 
 %files steam
 %{steamtool}/
+%{steamentry}/
 
 %files filesystem
 %dir %{_datadir}/fex-emu/
@@ -418,6 +433,9 @@ fi
 %endif
 
 %changelog
+* Sat Jan 02 2027 Ryan Murray <ryan@aurorasilicon.org> - 2610-33.aurora
+- Keep the Steam emulator outside the runtime's reserved /usr tree.
+
 * Tue Dec 29 2026 Ryan Murray <ryan@aurorasilicon.org> - 2610-32.aurora
 - Bump aurora-silicon/fex to 5e6559c6aaba (aligns Update 2 across all five distros; includes #564-#570).
 
