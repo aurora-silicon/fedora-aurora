@@ -1,6 +1,6 @@
 Name: update-aura
 Version: 20261124
-Release: 45%{?dist}.aurora
+Release: 46%{?dist}.aurora
 Summary: Transactional Aurora Stage 2 updates with retained-kernel DTB checks
 License: MIT
 URL: https://github.com/aurora-silicon/fedora-aurora
@@ -258,6 +258,9 @@ AURORA_RPM_TRANSACTION_PID=$PPID %{_sbindir}/update-aura --transaction-begin || 
 %config(noreplace) %{_sysconfdir}/profile.d/aurora-upgrade-offer.sh
 
 %changelog
+* Sat Jan 02 2027 Ryan Murray <ryan@aurorasilicon.org> - 20261124-46
+- Explain when the legacy disable flag prevents Stage 2 updates.
+
 * Fri Dec 25 2026 kaczordodgers <336236323+kaczordodgers@users.noreply.github.com> - 20261124-45
 - Compose Stage 2 from the kernel of GRUB's first entry when the GRUB default
   names an entry that is gone, even if that kernel is still installed.

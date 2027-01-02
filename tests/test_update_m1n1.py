@@ -935,7 +935,7 @@ class Recipes(unittest.TestCase):
                 legacy.rename(rpmsave)
                 # Place conflict at active destination before %posttrans.
                 if conflict_kind == 'file':
-                    legacy.write_text('CONFLICT_FILE\n')
+                    legacy.write_text('M1N1_UPDATE_DISABLED=1\n')
                 elif conflict_kind == 'dir':
                     legacy.mkdir()
                 else:
@@ -948,6 +948,8 @@ class Recipes(unittest.TestCase):
                 self.assertEqual((mdir / 'prior-rpmsave').read_text(), 'OLD_BACKUP=1\n')
                 self.assertTrue((mdir / 'enabled-units').is_file())
                 self.assertEqual(rpmsave.read_text(), 'MODIFIED_ACTIVE=1\n')
+                if conflict_kind == 'file':
+                    self.assertEqual(legacy.read_text(), 'M1N1_UPDATE_DISABLED=1\n')
                 # Operator clears conflict and reinstalls -> %pre preserves state, %posttrans recovers all!
                 if conflict_kind == 'dir':
                     legacy.rmdir()
