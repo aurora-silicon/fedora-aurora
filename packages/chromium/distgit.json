@@ -1,0 +1,6 @@
+{
+  "repository": "https://src.fedoraproject.org/rpms/chromium.git",
+  "branch": "f44",
+  "commit": "9afe1d3f7e21dbb395c6f430f04e0e8d4d5b4bb0",
+  "fetch": {}
+}
