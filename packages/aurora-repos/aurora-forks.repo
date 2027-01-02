@@ -216,6 +216,7 @@ excludepkgs=
   plymouth-theme-spinner
   power-profiles-daemon
   power-profiles-daemon-docs
+  powerdevil
   python3-abrt
   python3-abrt-addon
   python3-abrt-doc
@@ -448,6 +449,7 @@ excludepkgs=
   plymouth-theme-spinner
   power-profiles-daemon
   power-profiles-daemon-docs
+  powerdevil
   python3-abrt
   python3-abrt-addon
   python3-abrt-doc

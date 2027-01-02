@@ -1,6 +1,6 @@
 Name: aurora-repos
 Version: 44
-Release: 14%{?dist}
+Release: 15%{?dist}
 Summary: Aurora Silicon package repository, signing key and dnf vendor policies
 License: MIT
 URL: https://github.com/aurora-silicon/fedora-aurora
@@ -54,6 +54,10 @@ install -Dm644 %{SOURCE106} %{buildroot}/usr/share/dnf5/repos.override.d/60-auro
 /usr/share/dnf5/repos.override.d/60-aurora-forks.repo
 
 %changelog
+* Wed Dec 30 2026 DjDeveloperr <hey@djdev.me> - 44-15
+- Hide Fedora's build of powerdevil so dnf5daemon and GNOME Software keep
+  Aurora's build with external DRM connector backlight support.
+
 * Sun Dec 27 2026 DjDeveloperr <hey@djdev.me> - 44-14
 - Hide Fedora's builds of waydroid and waydroid-selinux so dnf5daemon and
   GNOME Software keep Aurora's Apple Silicon Waydroid fork.

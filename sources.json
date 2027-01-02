@@ -785,6 +785,15 @@
     "archive_file": "power-profiles-daemon-0.30.tar.bz2",
     "sha256": "528ee5b8ca0a27d8d66128ebf850e23be9571dc130cf2a82dd2463dac7d3a92f"
   },
+  "powerdevil": {
+    "repository": "https://invent.kde.org/plasma/powerdevil",
+    "commit": "a6d85e064d7351bd89dbc19b23a49645942cee60",
+    "version": "6.8.4",
+    "source_url": "https://download.kde.org/stable/plasma/6.8.4/powerdevil-6.8.4.tar.xz",
+    "archive_root": "powerdevil-6.8.4",
+    "archive_file": "powerdevil-6.8.4.tar.xz",
+    "sha256": "a36bac1adc9819a93b8a5dcdb89e9b377c89af95be52012c4c4345a80addb224"
+  },
   "fwupd": {
     "repository": "https://github.com/fwupd/fwupd",
     "commit": "985c4cdc618377cd8aac96a3866230ed5a8602a2",
