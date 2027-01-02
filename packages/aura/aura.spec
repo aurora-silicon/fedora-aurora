@@ -1,9 +1,8 @@
 %global debug_package %{nil}
-%global commit c4de841f0bb7688824ddddbe892be85ed1edf91e
-# Stage 2 is b23.2 plus Patch0 and Patch1. aura commit f9939cd4 (b23.2 + a
-# cherry-pick of b63959a9 + the Neo fix) is that exact tree, so use its describe label.
-# Installed update-aura versions can order it; they cannot order a +suffix.
-%global release_tag v1.0.0b23.2-2-gf9939cd4
+%global commit 97081056c2dd2ca60e79e786904046b7c774c009
+# Stage 2 is release/1.0.0b23.4 (97081056c2dd), carrying both former patches
+# upstream (e709328e J614s ISP, d8426321 T8140 encoder 1 off) plus aura#1156.
+%global release_tag v1.0.0b23.4
 # Isolate the Stage 1 build and its tools even when the release pins match.
 %global stage1_commit 11f47bfdc777da4dbbc44524ffe83883099c4c5e
 # 1 once the pinned source has no monitor (aura#77); %%prep checks it. Such an aura
@@ -11,16 +10,14 @@
 # CONFIG_ARM64_CTXR_EXECMEM, which kernel-aurora-core provides as aurora-ctxr-execmem.
 %global monitor_free 1
 Name: aura
-Version: 1.0.0~b23.2
-Release: 2%{?dist}
+Version: 1.0.0~b23.4
+Release: 1%{?dist}
 Summary: Aurora bootloader for Apple Silicon
 License: MIT AND GPL-2.0-only
 URL: https://github.com/aurora-silicon/aura
 Source0: aura-%{commit}.tar.gz
 Source1: aura-stage1-%{stage1_commit}.tar.gz
 Source2: aura-1.0.0b23-stage1.zip
-Patch0: 0001-kboot-j614s-isp-handoff.patch
-Patch1: 0002-kboot-t8140-encoder-1-off.patch
 %global stage1_raw_sha256 c127a22605d6e6d1173fbab5f17e7006d8ec7c826216a6377c8ec5753204b5fe
 %global stage1_macho_sha256 ee6b7a511ab14384f2b03c2991da1f6f3c57c4d46b5c857f2237e2e49d679cf3
 %global stage1_boot_macho_sha256 ba4e99ca191dae351fb81d3ac30743b3e04edc9e4bc032575d2ed1de9a03b7d2
@@ -44,7 +41,7 @@ Requires: aurora-ctxr-execmem
 Aurora bootloader for Apple Silicon. Built from the recorded Aurora source revision.
 
 %prep
-%autosetup -p1 -n aura-c4de841f0bb7688824ddddbe892be85ed1edf91e
+%autosetup -p1 -n aura-97081056c2dd2ca60e79e786904046b7c774c009
 mkdir -p ../stage1-src
 tar -xzf %{SOURCE1} --strip-components=1 -C ../stage1-src
 rm -rf ../stage1-release
@@ -118,6 +115,19 @@ install -Dm644 ../stage1-src/tools/recovery/enroll-stage1.sh %{buildroot}%{_data
 %{_datadir}/aura/
 
 %changelog
+* Thu Dec 31 2026 Ryan Murray <ryan@aurorasilicon.org> - 1.0.0~b23.4-1
+- Build ESP Stage 2 from release/1.0.0b23.4 (97081056c2dd): enables 27.2 GPU
+  handoff on M3 Max (J514c, J514m, J516m) and 27.2 native internal display on
+  J514m/J516m (aura#1030), adds M4 Pro Mac mini dcpext-only 27.2 display
+  handoff (aura#1083), M5 Pro Mac mini disp0-absent HDMI routing (aura#1099)
+  with second-die HDMI left to Linux for M5 Ultra J775d (aura#1156) and T6050
+  HDMI PHY calibration (aura#1038), NVRAM read-only guard on ADT/DT mismatch
+  (aura#1040), ADT PCIe lane-cfg programming (aura#1041), multi-die SMP bank
+  decoding (aura#1032), and sparse T8152 SMP (aura#1034), while retaining both
+  1.0.0~b23.2-2 fixes (J614s ISP handoff and MacBook Neo encoder 1 off,
+  dropping Patch0/Patch1). Stage 1, its tools, and the vendored published
+  Stage 1 binaries stay at v1.0.0b23.
+
 * Sun Dec 27 2026 Ryan Murray <ryan@aurorasilicon.org> - 1.0.0~b23.2-2
 - MacBook Neo: leave the second video encoder off (Patch1). With system
   firmware 27.2 the start stopped at the logo on the Neos that have it.
