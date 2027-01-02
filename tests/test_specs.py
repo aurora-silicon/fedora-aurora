@@ -489,6 +489,65 @@ class SpecTests(unittest.TestCase):
             self.assertIn('%{buildroot}' + path, install)
             self.assertIn(path + '\n', core_files)
 
+    def test_oomd_monitors_user_manager_user_slice(self):
+        d = ROOT / 'packages' / 'aurora-platform'
+        user_oomd = (d / '50-aurora-user-slice-oomd.conf').read_text()
+        self.assertIn('[Slice]', user_oomd.splitlines())
+        self.assertNotRegex(user_oomd, r'(?m)^\s*MemoryHigh=')
+        self.assertIn('ManagedOOMMemoryPressure=kill', user_oomd.splitlines())
+        self.assertIn('ManagedOOMMemoryPressureLimit=50%', user_oomd.splitlines())
+        self.assertIn('ManagedOOMSwap=kill', user_oomd.splitlines())
+        text = (d / 'aurora-platform.spec').read_text()
+        src = re.search(r'(?m)^Source(\d+): 50-aurora-user-slice-oomd\.conf$', text)
+        self.assertIsNotNone(src)
+        install = text.split('%install', 1)[1].split('%posttrans core', 1)[0]
+        core_files = text.split('%files core', 1)[1].split('%files selinux', 1)[0]
+        path = '%{_prefix}/lib/systemd/user/user.slice.d/50-aurora-oomd.conf'
+        self.assertIn(f'%{{SOURCE{src[1]}}} %{{buildroot}}{path}', install)
+        self.assertIn('%dir %{_prefix}/lib/systemd/user/user.slice.d\n', core_files)
+        self.assertIn(path + '\n', core_files)
+        # Keep ManagedOOMSwap=kill on the user manager's user.slice, never on
+        # the system manager's user.slice (which contains session.slice).
+        self.assertNotIn('%{_unitdir}/user.slice.d/50-aurora-oomd.conf', install)
+        self.assertNotIn('%{_unitdir}/user.slice.d/50-aurora-oomd.conf', core_files)
+
+        analyze = shutil.which('systemd-analyze')
+        if analyze:
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                sysdir = root / 'usr/lib/systemd/system'
+                (sysdir / 'slice.d').mkdir(parents=True)
+                (sysdir / 'user.slice.d').mkdir()
+                (sysdir / 'slice.d/10-oomd-per-slice-defaults.conf').write_text(
+                    '[Slice]\nManagedOOMMemoryPressure=kill\nManagedOOMMemoryPressureLimit=80%\n'
+                )
+                (sysdir / 'user.slice.d/50-aurora-oomd.conf').write_text(user_oomd)
+                res = subprocess.run(
+                    [analyze, f'--root={root}', 'verify', '--man=no',
+                     '--recursive-errors=no', 'user.slice'],
+                    capture_output=True, text=True,
+                    env={**os.environ, 'LC_ALL': 'C', 'SYSTEMD_LOG_LEVEL': 'debug'},
+                )
+                self.assertEqual(res.returncode, 0, res.stderr)
+                units = {}
+                current = None
+                for line in res.stdout.splitlines():
+                    m = re.match(r'^\s*-> Unit (\S+):$', line)
+                    if m:
+                        current = m[1]
+                        units[current] = []
+                    elif current is not None:
+                        units[current].append(line.strip())
+                self.assertIn('user.slice', units)
+                user_lines = units['user.slice']
+                user_dropins = [l.split(':', 1)[1].strip() for l in user_lines if l.startswith('DropIn Path:')]
+                slice_def = next(i for i, p in enumerate(user_dropins) if p.endswith('/slice.d/10-oomd-per-slice-defaults.conf'))
+                aurora_user = next(i for i, p in enumerate(user_dropins) if p.endswith('/user.slice.d/50-aurora-oomd.conf'))
+                self.assertGreater(aurora_user, slice_def, user_dropins)
+                self.assertIn('ManagedOOMSwap: kill', user_lines)
+                self.assertIn('ManagedOOMMemoryPressure: kill', user_lines)
+                self.assertIn('ManagedOOMMemoryPressureLimit: 50.00%', user_lines)
+
     def test_mthp_2m_tmpfiles_dropin(self):
         # 16 KiB Apple Silicon kernels: demote 32 MiB PMD THP to madvise,
         # enable 2 MiB contpte mTHP unconditionally, and set khugepaged
