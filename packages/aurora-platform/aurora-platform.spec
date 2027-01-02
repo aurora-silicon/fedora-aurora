@@ -3,7 +3,7 @@
 
 Name: aurora-platform
 Version: 44
-Release: 104%{?dist}
+Release: 105%{?dist}
 Summary: Aurora Apple Silicon hardware stack
 License: MIT
 URL: https://github.com/aurora-silicon/fedora-aurora
@@ -96,6 +96,7 @@ Source172: aurora-mem-8gb.service
 Source173: aurora-mem-8gb.conf
 Source174: 50-aurora-mem-8gb
 Source175: aurora-indexer-8gb.conf
+Source176: 65-aurora-usb-bdi-strict-limit.rules
 
 %description
 Aurora Apple Silicon hardware stack.
@@ -291,6 +292,7 @@ install -Dm755 %{SOURCE142} %{buildroot}%{_libexecdir}/aurora/aurora-wifi-regdom
 install -Dm644 %{SOURCE143} %{buildroot}%{_unitdir}/aurora-wifi-regdom.service
 install -Dm644 %{SOURCE144} %{buildroot}%{_unitdir}/aurora-wifi-regdom.timer
 install -Dm644 %{SOURCE145} %{buildroot}%{_udevrulesdir}/65-aurora-wifi-regdom.rules
+install -Dm644 %{SOURCE176} %{buildroot}%{_udevrulesdir}/65-aurora-usb-bdi-strict-limit.rules
 install -Dm644 %{SOURCE162} %{buildroot}%{_udevrulesdir}/66-aurora-ddc-i2c.rules
 install -d %{buildroot}%{_unitdir}/multi-user.target.wants
 ln -s ../aurora-wifi-regdom.service %{buildroot}%{_unitdir}/multi-user.target.wants/aurora-wifi-regdom.service
@@ -450,6 +452,7 @@ fi
 %{_udevrulesdir}/63-aurora-wake-for-network.rules
 %{_udevrulesdir}/63-aurora-wake-usb-hid.rules
 %{_udevrulesdir}/64-aurora-trackpad-clicks.rules
+%{_udevrulesdir}/65-aurora-usb-bdi-strict-limit.rules
 %{_udevrulesdir}/65-aurora-wifi-regdom.rules
 %{_udevrulesdir}/66-aurora-ddc-i2c.rules
 %{_udevrulesdir}/70-aurora-accel.rules
@@ -539,6 +542,12 @@ fi
 %{_unitdir}/user@.service.d/60-aurora-gdm-monitors-sync.conf
 
 %changelog
+* Sat Jan 02 2027 Ben Gubler <git@bgub.dev> - 44-105
+- aurora-platform-core: ship 65-aurora-usb-bdi-strict-limit.rules setting
+  bdi/max_ratio=40 and bdi/strict_limit=1 on USB block disks so sustained
+  external writes cannot exhaust global dirty headroom and stall internal NVMe
+  (matching alarm-aurora#1122).
+
 * Thu Dec 31 2026 DjDeveloperr <hey@djdev.me> - 44-104
 - aurora-mpv-defaults: disable redundant Vulkan async compute/transfer
   queues and add the [aurora-sdr] conditional profile to turn off
