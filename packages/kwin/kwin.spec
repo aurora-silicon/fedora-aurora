@@ -1,6 +1,6 @@
 Name:    kwin
 Version: 6.8.4
-Release: 3%{?dist}.aurora10
+Release: 3%{?dist}.aurora11
 Summary: KDE Window manager
 
 License: BSD-2-Clause AND BSD-3-Clause AND CC0-1.0 AND GPL-2.0-only AND GPL-2.0-or-later AND GPL-3.0-only AND GPL-3.0-or-later AND LGPL-2.0-only AND LGPL-2.0-or-later AND LGPL-2.1-only AND LGPL-2.1-or-later AND LGPL-3.0-only AND (GPL-2.0-only OR GPL-3.0-only) AND (LGPL-2.1-only OR LGPL-3.0-only) AND MIT
@@ -55,6 +55,8 @@ Patch14: 0014-vrr-fallback-timer.patch
 Patch15: 0015-tabbox-keep-switcher.patch
 # Survive shader compilation failure after a GPU reset instead of dereferencing null (#1212)
 Patch16: 0016-opengl-guard-null-shader-after-reset.patch
+# Restore a failed display configuration when the session regains DRM master
+Patch17: 0017-retry-output-on-activation.patch
 
 
 # Base
@@ -337,6 +339,9 @@ sed -i \
 
 
 %changelog
+* Sat Jan 02 2027 Ryan Murray <ryan@aurorasilicon.org> - 6.8.4-3.aurora11
+- Restore disabled outputs on session or device resume after a permission failure
+
 * Sun Dec 27 2026 Ryan Murray <ryan@aurorasilicon.org> - 6.8.4-3.aurora10
 - Keep the pointer moving while the Alt-Tab switcher opens
 - Keep the pointer moving next to a drawing window with adaptive sync
