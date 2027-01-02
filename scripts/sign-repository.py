@@ -134,8 +134,8 @@ def main():
             parser.error("unsafe RPM input")
     if len({asset_name(package.name) for package in packages}) != len(packages):
         parser.error("two RPMs would share one release asset name")
-    for package in packages:
-        rpm_release = subprocess.check_output(['rpm', '-qp', '--qf', '%{RELEASE}', str(package)], text=True)
+    releases = rpmtrust.query_rpms(packages, '%{RELEASE}', check_output=subprocess.check_output)
+    for package, rpm_release in zip(packages, releases):
         if not re.search(rf'\.fc{args.fedora_release}(?:[.~-]|$)', rpm_release):
             parser.error('RPM belongs to another Fedora release: ' + package.name)
     credentials = (json.load(sys.stdin) if args.credentials_stdin else {
@@ -171,20 +171,23 @@ def main():
         rpmdb = home / "rpmdb"
         rpmdb.mkdir(mode=0o700)
         rpmtrust.init_trust_db(rpmdb, public_key, expected, run=run, check_output=subprocess.check_output)
-        manifest = []
+        targets = []
         for package in packages:
             target = destination / asset_name(package.name)
             shutil.copyfile(package, target)
-            if args.presigned_rpms:
-                rpmtrust.verify_rpm_signature(target, rpmdb, expected, check_output=subprocess.check_output)
-            else:
+            targets.append(target)
+        if not args.presigned_rpms:
+            sign_mode = "--resign" if args.dry_run_public_key else "--addsign"
+            for batch in rpmtrust.chunk_paths(targets):
                 run("rpmsign", "--define", f"_gpg_path {home}",
                     "--define", f"_openpgp_sign_id {expected}",
                     "--define", f"_gpg_sign_cmd_extra_args --batch --pinentry-mode loopback --passphrase-file {passfile}",
                     # Published packages carry the release signature. rpm skips them for the same key,
                     # but refuses to add the throwaway one, so a dry run replaces it.
-                    "--resign" if args.dry_run_public_key else "--addsign", str(target))
-                rpmtrust.verify_rpm_signature(target, rpmdb, expected, check_output=subprocess.check_output)
+                    sign_mode, "--", *(str(path) for path in batch))
+        rpmtrust.verify_rpm_signatures(targets, rpmdb, expected, check_output=subprocess.check_output)
+        manifest = []
+        for target in targets:
             with target.open("rb") as stream:
                 digest = hashlib.file_digest(stream, "sha256").hexdigest()
             manifest.append({"filename": target.name, "sha256": digest, "bytes": target.stat().st_size})
