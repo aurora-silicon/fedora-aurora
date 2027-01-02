@@ -2066,11 +2066,42 @@ class SpecTests(unittest.TestCase):
         version = re.search(r'(?m)^%global sysroot_version (\S+)$', spec).group(1)
         self.assertEqual(sysroot['archive_file'], f'fex-sysroot-{version}.tar.gz')
 
+    def test_fex_steam_emulator_is_exportable_by_pressure_vessel(self):
+        # Run the registration part of %install on a portable depot. Sniper
+        # resolves the manifest before resolving the executable paths in it.
+        pkg = ROOT / 'packages/fex-emu'
+        spec = (pkg / 'fex-emu.spec').read_text()
+        macros = dict(re.findall(r'(?m)^%global (steam\w+) (\S+)$', spec))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            macros.update(buildroot=str(root), _datadir='/usr/share')
+
+            def expand(text):
+                for name, value in macros.items():
+                    text = text.replace('%{' + name + '}', value)
+                return text
+
+            tool = Path(expand('%{buildroot}%{steamtool}'))
+            (tool / 'usr/bin').mkdir(parents=True)
+            for name in ('FEXCompatTool', 'usr/bin/FEX', 'emulator.json', 'compatibilitytool.vdf'):
+                (tool / name).touch()
+            install = spec.split('\n%install\n', 1)[1].split('\n%check\n', 1)[0]
+            register = install[install.index('ln -s FEXCompatTool '):]
+            subprocess.run(['bash', '-eu', '-c', expand(register)], cwd=root, check=True)
+
+            entry = root / 'usr/share/steam/compatibilitytools.d/fex-aurora'
+            manifest = (entry / 'emulator.json').resolve(strict=True)
+            self.assertNotEqual(manifest.relative_to(root).parts[0], 'usr')
+            self.assertEqual(manifest.parent, tool)
+            for name in ('compatibilitytool.vdf', 'fex-compat-tool', 'usr/bin/FEX'):
+                self.assertTrue((entry / name).samefile(tool / name))
+
     def test_fex_steam_tool_ships_vulkan_thunks_at_config_template_paths(self):
         spec = (ROOT / 'packages' / 'fex-emu' / 'fex-emu.spec').read_text()
         self.assertRegex(spec, r'(?m)^%bcond thunks 1$')
-        steamtool = '/usr/share/steam/compatibilitytools.d/fex-aurora'
-        self.assertRegex(spec, r'(?m)^%global steamtool %\{_datadir\}/steam/compatibilitytools\.d/fex-aurora$')
+        steamtool = '/opt/aurora-fex-steam'
+        self.assertIn(f'%global steamtool {steamtool}\n', spec)
+        self.assertRegex(spec, r'(?m)^%global steamentry %\{_datadir\}/steam/compatibilitytools\.d/fex-aurora$')
 
         def expand_macros(pattern):
             return (pattern
@@ -2126,7 +2157,7 @@ class SpecTests(unittest.TestCase):
             self.assertIn(expected, check_thunks)
 
         steam_files = spec.split('\n%files steam\n', 1)[1].split('\n%files ', 1)[0].strip().splitlines()
-        self.assertEqual(steam_files, ['%{steamtool}/'])
+        self.assertEqual(steam_files, ['%{steamtool}/', '%{steamentry}/'])
         thunks_files = spec.split('\n%files thunks\n', 1)[1].split('\n%endif\n', 1)[0].strip().splitlines()
         for entry in thunks_files:
             self.assertFalse(entry.startswith('%{steamtool}'), entry)
