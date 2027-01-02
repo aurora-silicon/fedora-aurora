@@ -1,6 +1,6 @@
-%global commit aada1a356c8713039c4bc4c3754197a8c4ef53c5
+%global commit c89aea12365e131823bd7f19f1e1508f50d16975
 %global shortcommit %{lua:print(string.sub(rpm.expand("%{commit}"), 1, 12))}
-%global snapdate 20261229
+%global snapdate 20270101
 %global selinuxtype targeted
 %global modulename speakerguardd
 # The crates this package ships; the rig and benchmark crates stay out.
@@ -8,7 +8,7 @@
 
 Name: speakerguardd-v2
 Version: 1.0.0~alpha.2
-Release: 0.97.%{snapdate}git%{shortcommit}%{?dist}
+Release: 0.98.%{snapdate}git%{shortcommit}%{?dist}
 Summary: In-graph speaker protection for Apple Silicon Macs (speakerguardd 1.0)
 # aurora-speaker-tuning is based on aurora-audio-dsp by saku, also MIT.
 License: MIT
@@ -281,6 +281,9 @@ fi
 %ghost %verify(not md5 size mode mtime) %{_sharedstatedir}/selinux/%{selinuxtype}/active/modules/200/%{modulename}
 
 %changelog
+* Fri Jan 01 2027 Ryan Murray <ryan@aurorasilicon.org> - 1.0.0~alpha.2-0.98.20270101gitc89aea12365e
+- Update to speakerguardd c89aea12365e (joint 3 January speaker candidate: #527 playback/pacing fixes and #526 boot allowlist + v2-only consent/notice hardening).
+
 * Tue Dec 29 2026 Ryan Murray <ryan@aurorasilicon.org> - 1.0.0~alpha.2-0.97.20261229gitaada1a356c87
 - Serialize first-boot speaker preparation between aurora-speaker-upgrade and
   speakerguardd-v2-provision, resolve the packaged speakerguardd-v2-graph.service
