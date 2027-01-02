@@ -1,0 +1,3 @@
+; Allow SELinux extended attributes (security.selinux) on APFS filesystems
+; so an experimental APFS root boots under enforcing targeted policy.
+(fsuse xattr "apfs" (system_u object_r fs_t ((s0) (s0))))
