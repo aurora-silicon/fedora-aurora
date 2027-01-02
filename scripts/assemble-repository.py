@@ -139,10 +139,12 @@ def expected_sources(fedora=44):
 
 
 def verify_signature(path, database):
+    path = Path(path)
+    rpmtrust._validate_path_chars(path, label='RPM path')
     output = subprocess.check_output([
         'rpmkeys', '--dbpath', str(database), '--checksig', '--verbose', '--', str(path),
     ], text=True)
-    if not any(re.search(r'\bsignature\b.*:\s*OK\s*$', line, re.I) for line in output.splitlines()):
+    if not any(re.search(r'\bsignature\b.*:\s*OK\s*$', line, re.I) for line in rpmtrust._split_lines(output)):
         raise ValueError(f'Base RPM has no authenticated signature: {path.name}')
 
 

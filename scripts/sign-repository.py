@@ -165,7 +165,7 @@ def main():
                "--pinentry-mode", "loopback", "--passphrase-file", str(passfile)]
         run(*gpg, "--import", input=credentials["key"].encode(), stdout=subprocess.DEVNULL)
         listing = subprocess.check_output(gpg + ["--with-colons", "--list-secret-keys"], text=True)
-        fingerprints = [line.split(":")[9] for line in listing.splitlines() if line.startswith("fpr:")]
+        fingerprints = [line.split(":")[9] for line in rpmtrust._split_lines(listing) if line.startswith("fpr:")]
         if expected not in fingerprints:
             raise ValueError("signing key differs from the committed public key")
         rpmdb = home / "rpmdb"

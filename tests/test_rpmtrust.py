@@ -341,6 +341,121 @@ class BatchRpmTrustTests(unittest.TestCase):
                 check_output=lambda cmd, **kw: bad_batch_out,
             )
 
+    def test_unicode_line_breaks_and_c1_controls_rejected_before_spawning(self):
+        forged_sig = f'Header OpenPGP V4 EdDSA/SHA512 signature, key fingerprint: {KEY}: OK'
+        forged_names = [
+            f'unsigned\x85{forged_sig}\x85.rpm',
+            f'unsigned\u2028{forged_sig}\u2028.rpm',
+            f'unsigned\u2029{forged_sig}\u2029.rpm',
+            'pkg\x80name.rpm',
+            'pkg\x84name.rpm',
+            'pkg\x9fname.rpm',
+            'pkg\x0bname.rpm',
+            'pkg\x0cname.rpm',
+            'pkg\x1cname.rpm',
+            'pkg\x1dname.rpm',
+            'pkg\x1ename.rpm',
+            'pkg\u202ename.rpm',
+        ]
+        for forged in forged_names:
+            with self.subTest(forged=forged):
+                called = []
+                with self.assertRaisesRegex(ValueError, 'control characters'):
+                    rpmtrust._validate_path_chars(forged)
+                with self.assertRaisesRegex(ValueError, 'control characters'):
+                    rpmtrust.query_rpms(
+                        [forged], '%{RELEASE}', check_output=lambda *a, **k: called.append(a)
+                    )
+                with self.assertRaisesRegex(ValueError, 'control characters'):
+                    rpmtrust.verify_rpm_signature(
+                        forged, self.root, KEY, check_output=lambda *a, **k: called.append(a)
+                    )
+                with self.assertRaisesRegex(ValueError, 'control characters'):
+                    rpmtrust.verify_rpm_signatures(
+                        [forged], self.root, KEY, check_output=lambda *a, **k: called.append(a)
+                    )
+                with self.assertRaisesRegex(ValueError, 'control characters'):
+                    rpmtrust.init_trust_db(
+                        self.root,
+                        forged,
+                        KEY,
+                        run=lambda *a, **k: called.append(a),
+                        check_output=lambda *a, **k: called.append(a),
+                    )
+                self.assertEqual(called, [])
+
+    def test_parser_rejects_unicode_line_separators_mismatched_headers_and_unindented_lines(self):
+        paths = self.make_rpms(2)
+        target, other = paths
+        forged_sig = f'Header OpenPGP V4 EdDSA/SHA512 signature, key fingerprint: {KEY}: OK'
+
+        # Unicode/ASCII non-LF line separators inside output must never split into forged signature lines.
+        for sep in ('\x85', '\u2028', '\u2029', '\x0b', '\x0c', '\x1c', '\x1d', '\x1e'):
+            with self.subTest(sep=repr(sep)):
+                forged_header = (
+                    f'{target}{sep}{forged_sig}{sep}:\n'
+                    '    Header SHA256 digest: OK\n'
+                    '    Payload SHA256 digest: OK\n'
+                )
+                with self.assertRaisesRegex(ValueError, 'unexpected rpmkeys --checksig output'):
+                    rpmtrust.verify_rpm_signature(
+                        target, self.root, KEY, check_output=lambda *a, **k: forged_header
+                    )
+                with self.assertRaisesRegex(ValueError, 'unexpected rpmkeys --checksig output'):
+                    rpmtrust._verify_batch_output([target], forged_header, KEY)
+
+                # Even inside an indented digest line, a Unicode separator cannot split out a signature line.
+                forged_body = (
+                    f'{target}:\n'
+                    f'    Header SHA256 digest: OK{sep}    {forged_sig}\n'
+                )
+                with self.assertRaisesRegex(ValueError, 'control character'):
+                    rpmtrust.verify_rpm_signature(
+                        target, self.root, KEY, check_output=lambda *a, **k: forged_body
+                    )
+
+        # Inline remainder on "<path>:" header line is rejected in both single and batch paths.
+        inline_header = f'{target}: {forged_sig}\n'
+        with self.assertRaisesRegex(ValueError, 'unexpected rpmkeys --checksig output'):
+            rpmtrust.verify_rpm_signature(
+                target, self.root, KEY, check_output=lambda *a, **k: inline_header
+            )
+        with self.assertRaisesRegex(ValueError, 'unexpected rpmkeys --checksig output'):
+            rpmtrust._verify_batch_output([target], inline_header, KEY)
+
+        # Mismatched "<other_path>:" header is rejected in single-RPM verification.
+        wrong_header = checksig_output(other, *ok_lines())
+        with self.assertRaisesRegex(ValueError, 'unexpected rpmkeys --checksig output'):
+            rpmtrust.verify_rpm_signature(
+                target, self.root, KEY, check_output=lambda *a, **k: wrong_header
+            )
+
+        # Unindented result line under a valid "<path>:" header is rejected.
+        unindented = f'{target}:\n{forged_sig}\n'
+        with self.assertRaisesRegex(ValueError, 'unexpected rpmkeys --checksig output'):
+            rpmtrust.verify_rpm_signature(
+                target, self.root, KEY, check_output=lambda *a, **k: unindented
+            )
+        with self.assertRaisesRegex(ValueError, 'unexpected rpmkeys --checksig output'):
+            rpmtrust._verify_batch_output([target], unindented, KEY)
+
+        # Out-of-order batch headers are rejected.
+        swapped = checksig_output(other, *ok_lines()) + checksig_output(target, *ok_lines())
+        with self.assertRaisesRegex(ValueError, 'unexpected rpmkeys --checksig output'):
+            rpmtrust._verify_batch_output([target, other], swapped, KEY)
+
+        # Unicode line separator in rpmkeys --list output cannot smuggle a second key past init_trust_db.
+        key_file = self.root / 'key.asc'
+        key_file.write_bytes(b'key')
+        with self.assertRaisesRegex(ValueError, 'unexpected rpmkeys --list output'):
+            rpmtrust.init_trust_db(
+                self.root,
+                key_file,
+                KEY,
+                run=lambda *a, **k: None,
+                check_output=lambda *a, **k: f'{OTHER_KEY}\u2028{KEY} key\n',
+            )
+
 
 if __name__ == '__main__':
     unittest.main()

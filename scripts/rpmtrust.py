@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+import unicodedata
 
 ROOT = Path(__file__).resolve().parents[1]
 FINGERPRINT = re.compile(r'[0-9a-f]{40}')
@@ -42,9 +43,27 @@ def chunk_paths(paths, *, max_bytes=DEFAULT_BATCH_MAX_BYTES, max_items=DEFAULT_B
         yield batch
 
 
+def _split_lines(output):
+    """Split command output strictly on ASCII LF (stripping optional CR), never Unicode line breaks."""
+    lines = output.split('\n')
+    if lines and lines[-1] == '':
+        lines.pop()
+    return [line[:-1] if line.endswith('\r') else line for line in lines]
+
+
+def _is_unsafe_path_char(ch):
+    code = ord(ch)
+    if code < 32 or code == 127:
+        return True
+    category = unicodedata.category(ch)
+    if category[0] == 'C' or category in ('Zl', 'Zp'):
+        return True
+    return len((ch + 'x').splitlines()) > 1
+
+
 def _validate_path_chars(path, *, label='RPM path'):
     text = os.fspath(path)
-    if any(ord(ch) < 32 or ord(ch) == 127 for ch in text):
+    if any(_is_unsafe_path_char(ch) for ch in text):
         raise ValueError(f'unsafe {label} with control characters: {text!r}')
     return path
 
@@ -63,8 +82,7 @@ def query_rpms(paths, queryformat, *, check_output=None,
             ['rpm', '-qp', '--qf', qf, '--', *(os.fspath(path) for path in batch)],
             text=True,
         )
-        raw = output[:-1] if output.endswith('\n') else output
-        batch_rows = raw.split('\n') if raw else []
+        batch_rows = _split_lines(output)
         if len(batch_rows) != len(batch):
             raise ValueError(
                 f'rpm -qp returned {len(batch_rows)} record(s) for {len(batch)} RPM(s)'
@@ -86,6 +104,8 @@ def _verify_signature_lines(path, lines, expected):
         line = line.strip()
         if not line:
             continue
+        if any(_is_unsafe_path_char(ch) for ch in line):
+            raise ValueError(f'unexpected control character in rpmkeys --checksig output for {path.name}')
         if FAILURE_LINE.search(line):
             raise ValueError(f'RPM signature check failed for {path.name}: {line}')
         if SIGNATURE_OK_LINE.search(line):
@@ -101,49 +121,22 @@ def _verify_signature_lines(path, lines, expected):
 
 
 def _verify_batch_output(batch, output, expected):
-    exact_headers = {f'{os.fspath(path)}:': path for path in batch}
-    ordered_prefixes = sorted(
-        ((f'{os.fspath(path)}:', path) for path in batch),
-        key=lambda item: len(item[0]),
-        reverse=True,
-    )
-    seen = set()
+    expected_headers = {f'{os.fspath(path)}:': path for path in batch}
+    seen_headers = {}
     sections = {}
     current = None
     next_idx = 0
-    for raw_line in output.splitlines():
-        if not raw_line.strip():
+    for raw_line in _split_lines(output):
+        if not raw_line.strip(' \t'):
             continue
-        matched = None
-        remainder = ''
-        if next_idx < len(batch):
-            next_path = batch[next_idx]
-            next_prefix = f'{os.fspath(next_path)}:'
-            if raw_line.rstrip() == next_prefix:
-                matched = next_path
-                next_idx += 1
-            elif raw_line.startswith(next_prefix):
-                matched = next_path
-                remainder = raw_line[len(next_prefix):].strip()
-                next_idx += 1
-        if matched is None:
-            stripped_right = raw_line.rstrip()
-            matched = exact_headers.get(stripped_right)
-            if matched is None:
-                for prefix, path in ordered_prefixes:
-                    if raw_line.startswith(prefix):
-                        matched = path
-                        remainder = raw_line[len(prefix):].strip()
-                        break
-        if matched is not None:
-            if matched in seen:
-                raise ValueError(f'duplicate rpmkeys --checksig entry for {matched.name}')
-            current = matched
-            seen.add(matched)
-            sections[matched] = []
-            if remainder:
-                sections[matched].append(remainder)
-        elif not raw_line[0].isspace():
+        if raw_line in seen_headers:
+            raise ValueError(f'duplicate rpmkeys --checksig entry for {seen_headers[raw_line].name}')
+        if next_idx < len(batch) and raw_line == f'{os.fspath(batch[next_idx])}:':
+            current = batch[next_idx]
+            seen_headers[raw_line] = current
+            sections[current] = []
+            next_idx += 1
+        elif raw_line in expected_headers or raw_line[0] not in (' ', '\t'):
             raise ValueError(f'unexpected rpmkeys --checksig output: {raw_line.strip()}')
         else:
             if current is None:
@@ -152,7 +145,7 @@ def _verify_batch_output(batch, output, expected):
                 )
             sections[current].append(raw_line.strip())
     for path in batch:
-        if path not in seen:
+        if f'{os.fspath(path)}:' not in seen_headers:
             raise ValueError(f'rpmkeys --checksig omitted {path.name}')
     for path in batch:
         _verify_signature_lines(path, sections[path], expected)
@@ -189,10 +182,12 @@ def init_trust_db(database, public_key, expected_fingerprint, *, run=None, check
     runner('rpmkeys', '--dbpath', str(database), '--import', '--', os.fspath(public_key))
     listing = output_runner(['rpmkeys', '--dbpath', str(database), '--list'], text=True)
     listed = []
-    for line in listing.splitlines():
+    for line in _split_lines(listing):
         line = line.strip()
         if not line:
             continue
+        if any(_is_unsafe_path_char(ch) for ch in line):
+            raise ValueError(f'unexpected rpmkeys --list output: {line!r}')
         token = line.split(None, 1)[0].lower()
         if not FINGERPRINT.fullmatch(token):
             raise ValueError(f'unexpected rpmkeys --list output: {line}')
@@ -210,20 +205,7 @@ def verify_rpm_signature(path, database, expected_fingerprint, *, check_output=N
         ['rpmkeys', '--dbpath', str(database), '--checksig', '--verbose', '--', os.fspath(path)],
         text=True,
     )
-    prefix = f'{os.fspath(path)}:'
-    lines = []
-    for raw_line in output.splitlines():
-        # rpmkeys names the package before its results ("<path>:"); judge only the
-        # result text, so a file name such as gstreamer1-plugins-bad-free is not a failure.
-        if raw_line.startswith(prefix):
-            remainder = raw_line[len(prefix):].strip()
-            if remainder:
-                lines.append(remainder)
-            continue
-        stripped = raw_line.strip()
-        if stripped:
-            lines.append(stripped)
-    _verify_signature_lines(path, lines, expected)
+    _verify_batch_output([path], output, expected)
 
 
 def verify_rpm_signatures(paths, database, expected_fingerprint, *, check_output=None,

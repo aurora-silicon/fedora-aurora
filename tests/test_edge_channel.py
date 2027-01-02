@@ -88,7 +88,10 @@ class RpmTrustTests(unittest.TestCase):
                 self.assertIn('--dbpath', cmd)
                 if '--list' in cmd:
                     return f'{AURORA_FPR} Aurora Silicon Fedora RPM signing public key\n'
-                return f'    Header OpenPGP V4 EdDSA/SHA512 signature, key fingerprint: {AURORA_FPR}: OK\n'
+                return (
+                    f'{cmd[-1]}:\n'
+                    f'    Header OpenPGP V4 EdDSA/SHA512 signature, key fingerprint: {AURORA_FPR}: OK\n'
+                )
 
             self.assertEqual(
                 rpmtrust.verify_rpms([rpm], key, AURORA_FPR.upper(), run=fake_run, check_output=fake_check_output),
@@ -101,7 +104,10 @@ class RpmTrustTests(unittest.TestCase):
             def fedora_signed(cmd, **kwargs):
                 if '--list' in cmd:
                     return f'{AURORA_FPR} Aurora Silicon Fedora RPM signing public key\n'
-                return f'    Header OpenPGP V4 RSA/SHA256 signature, key fingerprint: {FEDORA_FPR}: OK\n'
+                return (
+                    f'{cmd[-1]}:\n'
+                    f'    Header OpenPGP V4 RSA/SHA256 signature, key fingerprint: {FEDORA_FPR}: OK\n'
+                )
 
             with self.assertRaisesRegex(ValueError, f'RPM signed by {FEDORA_FPR}'):
                 rpmtrust.verify_rpms([rpm], key, AURORA_FPR, run=fake_run, check_output=fedora_signed)
@@ -113,7 +119,10 @@ class RpmTrustTests(unittest.TestCase):
                         f'{FEDORA_FPR} Fedora (44) public key\n'
                         f'{AURORA_FPR} Aurora Silicon Fedora RPM signing public key\n'
                     )
-                return f'    Header OpenPGP V4 EdDSA/SHA512 signature, key fingerprint: {AURORA_FPR}: OK\n'
+                return (
+                    f'{cmd[-1]}:\n'
+                    f'    Header OpenPGP V4 EdDSA/SHA512 signature, key fingerprint: {AURORA_FPR}: OK\n'
+                )
 
             with self.assertRaisesRegex(ValueError, 'isolated RPM trust DB holds'):
                 rpmtrust.verify_rpms([rpm], key, AURORA_FPR, run=fake_run, check_output=extra_key_db)
@@ -122,7 +131,7 @@ class RpmTrustTests(unittest.TestCase):
             def unsigned_rpm(cmd, **kwargs):
                 if '--list' in cmd:
                     return f'{AURORA_FPR} Aurora Silicon Fedora RPM signing public key\n'
-                return '    Header SHA256 digest: OK\n    Payload SHA256 digest: OK\n'
+                return f'{cmd[-1]}:\n    Header SHA256 digest: OK\n    Payload SHA256 digest: OK\n'
 
             with self.assertRaisesRegex(ValueError, 'lacks a valid signature'):
                 rpmtrust.verify_rpms([rpm], key, AURORA_FPR, run=fake_run, check_output=unsigned_rpm)
@@ -155,7 +164,10 @@ class RpmTrustTests(unittest.TestCase):
                     self.assertIn('--dbpath', cmd)
                     if '--list' in cmd:
                         return f'{AURORA_FPR} Aurora public key\n'
-                    return f'    Header OpenPGP V4 RSA/SHA256 signature, key fingerprint: {FEDORA_FPR}: OK\n'
+                    return (
+                        f'{cmd[-1]}:\n'
+                        f'    Header OpenPGP V4 RSA/SHA256 signature, key fingerprint: {FEDORA_FPR}: OK\n'
+                    )
                 raise AssertionError(cmd)
 
             argv = [

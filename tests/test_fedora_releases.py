@@ -81,7 +81,10 @@ def manifest_fixture(signer, fedora=44):
             if command[0] == 'rpmkeys' and '--list' in command:
                 return f'{fingerprint.lower()} Aurora fixture public key\n'
             if command[0] == 'rpmkeys' and '--checksig' in command:
-                return f'    Header OpenPGP V4 EdDSA/SHA512 signature, key fingerprint: {fingerprint.lower()}: OK\n'
+                return (
+                    f'{command[-1]}:\n'
+                    f'    Header OpenPGP V4 EdDSA/SHA512 signature, key fingerprint: {fingerprint.lower()}: OK\n'
+                )
             return 'fpr:::::::::' + fingerprint + ':\n'
 
         def run(*command, **kwargs):
