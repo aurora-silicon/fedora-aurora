@@ -2137,6 +2137,11 @@ class SpecTests(unittest.TestCase):
         self.assertRegex(main, r'(?m)^Requires:\s+\(mesa-aurora-fex-guest if mesa-aurora-dri-drivers\)$')
         self.assertNotRegex(main, r'(?m)^(?:Requires|Recommends):\s+mesa-aurora-fex-guest\b')
 
+    def test_steam_recommends_fex_emu_steam(self):
+        spec = (ROOT / 'packages/aurora-steam-native/aurora-steam-native.spec').read_text()
+        main = spec.split('%package', 1)[0]
+        self.assertRegex(main, r'(?m)^Recommends:\s+fex-emu-steam$')
+
     def test_steam_is_the_native_arm64_launcher(self):
         d = ROOT / 'packages' / 'aurora-steam-native'
         spec = (d / 'aurora-steam-native.spec').read_text()
