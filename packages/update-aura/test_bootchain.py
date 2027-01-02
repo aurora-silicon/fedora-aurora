@@ -823,6 +823,11 @@ class TrialTests(unittest.TestCase):
     kernel = BootchainTests.kernel
     apply = BootchainTests.apply
     unchanged = BootchainTests.unchanged
+
+    def debugfs(self, on):
+        line = b'nodev\tdebugfs\n' if on else b''
+        self.put('/proc/filesystems', b'nodev\tsysfs\n' + line + b'\text4\n')
+
     def trial_setup(self):
         self.env.update(ESP_ROOT='/esp', ESP_DEVICE='/dev/test-esp', ESP_FSTYPE='vfat')
         self.put('/proc/device-tree/compatible', b'apple,j413\0apple,t8112\0')
@@ -2202,6 +2207,26 @@ soc@200000000 {{ {first_soc} }}; soc@2308000000 {{}}; soc {{ {plain_soc} }}; }};
         saved = list(self.target.parent.glob('boot.bin.failed-*'))
         self.assertTrue(any(p.read_bytes() == before for p in saved))
         self.assertEqual(self.marker.read_bytes(), b'armed\nm1n1/boot.bin.next\n')
+
+    def test_debugfs_off_holds_the_trial_its_commit_could_not_check(self):
+        self.trial_setup()
+        self.debugfs(False)
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.apply()
+        self.assertIn('debugfs is off', err.getvalue())
+        self.assertFalse(self.marker.exists())
+        self.assertFalse(self.candidate.exists())
+        self.assertEqual(self.target.read_bytes(), b'GOOD-STAGE2')
+        # The refused candidate was never attempted, so it is armed once debugfs is back.
+        self.debugfs(True)
+        self.apply()
+        self.assertEqual(self.marker.read_bytes(), b'armed\nm1n1/boot.bin.next\n')
+        # One that waits is withdrawn when debugfs goes away before the restart.
+        self.debugfs(False)
+        with contextlib.redirect_stderr(err):
+            self.apply()
+        self.assertFalse(self.marker.exists())
 
     def test_missing_debugfs_or_unbound_dcp_refuses_commit(self):
         self.trial_setup()
@@ -4264,6 +4289,7 @@ class TrialRetryTests(unittest.TestCase):
     dtb = BootchainTests.dtb
     kernel = BootchainTests.kernel
     apply = BootchainTests.apply
+    debugfs = TrialTests.debugfs
     trial_setup = TrialTests.trial_setup
     trial_boot = TrialTests.trial_boot
     commit = TrialTests.commit
@@ -4486,6 +4512,18 @@ class TrialRetryTests(unittest.TestCase):
         self.kernel('7.4', 3)
         self.commit()
         self.assertEqual(self.marker.read_bytes(), b'spent\nm1n1/boot.bin.next\n')
+
+    def test_retry_refuses_while_debugfs_is_off(self):
+        self.trial_setup()
+        self.apply()
+        self.marker.write_bytes(b'spent\nm1n1/boot.bin.next\n')
+        self.debugfs(False)
+        with self.assertRaisesRegex(bootchain.Refused, 'debugfs is off'):
+            self.retry()
+        self.assertEqual(self.marker.read_bytes(), b'spent\nm1n1/boot.bin.next\n')
+        self.debugfs(True)
+        self.retry()
+        self.assertEqual(self.marker.read_bytes(), b'armed\nm1n1/boot.bin.next\n')
 
     def test_retry_refuses_when_no_spent_trial_or_armed_or_running_or_foreign(self):
         self.trial_setup()

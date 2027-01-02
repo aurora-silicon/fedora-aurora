@@ -1938,14 +1938,24 @@ class Update:
             self.pin_capability(target.read_bytes())
         return current
 
+    def debugfs_hold(self):
+        """Why the trial boot could not check its devices and commit, or None."""
+        try:
+            if 'debugfs' in self.path('/proc/filesystems').read_text().split():
+                return None
+        except OSError:
+            return None
+        return ('debugfs is off, so a trial could not check its devices (remove debugfs=off or '
+                'debugfs=no-mount from the kernel command line, restart and try again)')
+
     def stage_trial(self, selected, payload):
         paths = self.trial_paths()
         target, candidate, receipt, marker, relative = paths
         current = self.check_trial_owner(paths)
         digest = hashlib.sha256(payload).hexdigest()
         # A trial at a file Stage 1 does not load boots once and commits where nothing reads it.
-        unloaded = self.stage1_hold(target)
-        hold = unloaded or self.downgrade_hold(payload, target)
+        blocked = self.stage1_hold(target) or self.debugfs_hold()
+        hold = blocked or self.downgrade_hold(payload, target)
         if current and current[0] == 'armed':
             armed = self.armed_trial(candidate, receipt, relative)
             stale = None
@@ -1954,7 +1964,7 @@ class Update:
                 stale = f'GRUB boots kernel {selected}'
             elif armed:
                 # Armed before these checks, or before a newer Stage 2 ran: it never booted.
-                stale = unloaded or self.downgrade_hold(candidate.read_bytes(), target)
+                stale = blocked or self.downgrade_hold(candidate.read_bytes(), target)
                 if not stale and not hold and armed['sha256'] != digest:
                     # A second update before the restart. Refusing it would lose it: nothing
                     # composes Stage 2 again after the older trial commits. Check the newer
@@ -2079,7 +2089,7 @@ class Update:
             selected, _, _, _ = self.plan()
             if details['kernel'] != selected:
                 raise Refused(f'spent trial is for kernel {details["kernel"]}, not {selected}')
-        hold = self.stage1_hold(target) or self.downgrade_hold(payload, target)
+        hold = self.stage1_hold(target) or self.debugfs_hold() or self.downgrade_hold(payload, target)
         if hold:
             raise Refused(hold)
         self.verify_stage2(payload, details['dtb_offset'])
