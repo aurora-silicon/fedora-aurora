@@ -1,0 +1,922 @@
+From 0eed2e7be894d8a6bc53fe99a265eb3b0608f2ff Mon Sep 17 00:00:00 2001
+From: Diljit Singh <hey@djdev.me>
+Date: Tue, 29 Dec 2026 17:17:29 -0500
+Subject: [PATCH] kcms: configure pressure and paired Force Click actions
+
+Probe optional host controls and persist only explicit user changes.
+Use the compositor capability for action assignment and leave the
+keyboard shortcut path available for older input devices.
+
+Signed-off-by: Diljit Singh <hey@djdev.me>
+---
+ kcms/forceclicksettings.h                     |  39 ++++++
+ kcms/keys/kcm_keys.cpp                        |  83 +++++++++++++
+ kcms/keys/kcm_keys.h                          |  18 +++
+ kcms/keys/ui/ShortcutActionDelegate.qml       |  19 +++
+ kcms/touchpad/CMakeLists.txt                  |   1 +
+ .../aurora/aurora-plasma-trackpad.service     |   2 +
+ kcms/touchpad/aurora/aurora-trackpad-click    |  81 +++++++------
+ kcms/touchpad/aurora/desktop.py               |  25 +++-
+ kcms/touchpad/aurora/tests/shortcuts.py       |  11 ++
+ kcms/touchpad/aurora/tests/test_click.py      | 111 +++++++++++++++++-
+ kcms/touchpad/aurora/trackpad.py              |  20 ++--
+ kcms/touchpad/forceclick.h                    |  58 ++++++++-
+ kcms/touchpad/ui/ForceTouch.qml               | 104 +++++++++++++++-
+ 13 files changed, 511 insertions(+), 61 deletions(-)
+ create mode 100644 kcms/forceclicksettings.h
+
+diff --git a/kcms/forceclicksettings.h b/kcms/forceclicksettings.h
+new file mode 100644
+index 0000000..013798e
+--- /dev/null
++++ b/kcms/forceclicksettings.h
+@@ -0,0 +1,39 @@
++// SPDX-FileCopyrightText: 2026 Diljit Singh <hey@djdev.me>
++// SPDX-License-Identifier: GPL-2.0-only
++
++#pragma once
++
++#include <KConfigGroup>
++#include <KConfigWatcher>
++#include <KSharedConfig>
++
++namespace ForceClickSettings
++{
++inline KConfigWatcher::Ptr watcher()
++{
++    return KConfigWatcher::create(KSharedConfig::openConfig(QStringLiteral("kcminputrc")));
++}
++
++inline KConfigGroup group(const KConfigWatcher::Ptr &watcher)
++{
++    return watcher->config()->group(QStringLiteral("AppleForceClick"));
++}
++
++inline bool write(const KConfigWatcher::Ptr &watcher, const QString &action, const QString &component = {}, const QString &shortcut = {})
++{
++    auto config = group(watcher);
++    config.writeEntry("Action", action, KConfig::Notify);
++    if (action == QLatin1String("GlobalShortcut")) {
++        config.writeEntry("Component", component, KConfig::Notify);
++        config.writeEntry("Shortcut", shortcut, KConfig::Notify);
++    } else {
++        config.deleteEntry("Component", KConfig::Notify);
++        config.deleteEntry("Shortcut", KConfig::Notify);
++    }
++    if (!config.sync()) {
++        watcher->config()->reparseConfiguration();
++        return false;
++    }
++    return true;
++}
++}
+diff --git a/kcms/keys/kcm_keys.cpp b/kcms/keys/kcm_keys.cpp
+index 224437d..baacee9 100644
+--- a/kcms/keys/kcm_keys.cpp
++++ b/kcms/keys/kcm_keys.cpp
+@@ -7,6 +7,9 @@
+ #include "kcm_keys.h"
+ 
+ #include <QDBusMetaType>
++#include <QDBusPendingCallWatcher>
++#include <QDBusPendingReply>
++#include <QDBusServiceWatcher>
+ #include <QFile>
+ #include <QPushButton>
+ #include <QQuickItem>
+@@ -84,6 +87,86 @@ KCMKeys::KCMKeys(QObject *parent, const KPluginMetaData &metaData, const QVarian
+     });
+ 
+     connect(m_globalAccelModel, &GlobalAccelModel::errorOccured, this, &KCMKeys::setError);
++
++    auto bus = QDBusConnection::sessionBus();
++    const QString service = QStringLiteral("org.kde.KWin");
++    bus.connect(service, QStringLiteral("/org/kde/KWin/ForceClick"), QStringLiteral("org.kde.KWin.ForceClick"),
++                QStringLiteral("changed"), this, SLOT(queryForceClick()));
++    auto *watcher = new QDBusServiceWatcher(service, bus, QDBusServiceWatcher::WatchForOwnerChange, this);
++    connect(watcher, &QDBusServiceWatcher::serviceOwnerChanged, this, &KCMKeys::queryForceClick);
++    connect(m_forceClickWatcher.get(), &KConfigWatcher::configChanged, this, [this](const KConfigGroup &group) {
++        if (group.name() == QLatin1String("AppleForceClick")) {
++            Q_EMIT forceClickChanged();
++        }
++    });
++    queryForceClick();
++}
++
++void KCMKeys::queryForceClick()
++{
++    auto call = QDBusMessage::createMethodCall(QStringLiteral("org.kde.KWin"), QStringLiteral("/org/kde/KWin/ForceClick"),
++                                               QStringLiteral("org.kde.KWin.ForceClick"), QStringLiteral("supported"));
++    call.setAutoStartService(false);
++    auto *watcher = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(call, 1000), this);
++    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, query = ++m_forceClickQuery](QDBusPendingCallWatcher *watcher) {
++        watcher->deleteLater();
++        if (query != m_forceClickQuery) {
++            return;
++        }
++        const QDBusPendingReply<bool> reply = *watcher;
++        const bool supported = reply.isValid() && reply.value();
++        if (supported != m_forceClickSupported) {
++            m_forceClickSupported = supported;
++            Q_EMIT forceClickChanged();
++        }
++    });
++}
++
++bool KCMKeys::forceClickSupported() const
++{
++    return m_forceClickSupported;
++}
++
++QString KCMKeys::forceClickComponent() const
++{
++    const auto group = ForceClickSettings::group(m_forceClickWatcher);
++    return group.readEntry("Action", QString()) == QLatin1String("GlobalShortcut") ? group.readEntry("Component", QString()) : QString();
++}
++
++QString KCMKeys::forceClickAction() const
++{
++    const auto group = ForceClickSettings::group(m_forceClickWatcher);
++    return group.readEntry("Action", QString()) == QLatin1String("GlobalShortcut") ? group.readEntry("Shortcut", QString()) : QString();
++}
++
++QVariantMap KCMKeys::forceClickTarget(const QModelIndex &index) const
++{
++    if (!m_forceClickSupported || index.model() != m_globalAccelModel || !index.parent().isValid()) {
++        return {};
++    }
++    return {{QStringLiteral("component"), index.parent().data(BaseModel::ComponentRole)}, {QStringLiteral("action"), index.data(BaseModel::ActionRole)}};
++}
++
++void KCMKeys::assignForceClick(const QString &component, const QString &action)
++{
++    if (!m_forceClickSupported || component.isEmpty() || action.isEmpty()) {
++        return;
++    }
++    if (!ForceClickSettings::write(m_forceClickWatcher, QStringLiteral("GlobalShortcut"), component, action)) {
++        setError(i18n("Could not save the Force Click shortcut."));
++    }
++    Q_EMIT forceClickChanged();
++}
++
++void KCMKeys::clearForceClick()
++{
++    if (!m_forceClickSupported || forceClickAction().isEmpty()) {
++        return;
++    }
++    if (!ForceClickSettings::write(m_forceClickWatcher, QStringLiteral("Disabled"))) {
++        setError(i18n("Could not remove the Force Click shortcut."));
++    }
++    Q_EMIT forceClickChanged();
+ }
+ 
+ void KCMKeys::load()
+diff --git a/kcms/keys/kcm_keys.h b/kcms/keys/kcm_keys.h
+index 55b38c2..b774d61 100644
+--- a/kcms/keys/kcm_keys.h
++++ b/kcms/keys/kcm_keys.h
+@@ -6,6 +6,8 @@
+ 
+ #pragma once
+ 
++#include "../forceclicksettings.h"
++
+ #include <QKeySequence>
+ #include <QObject>
+ 
+@@ -23,6 +25,9 @@ class KCMKeys : public KQuickConfigModule
+ 
+     Q_PROPERTY(FilteredShortcutsModel *filteredModel READ filteredModel CONSTANT)
+     Q_PROPERTY(ShortcutsModel *shortcutsModel READ shortcutsModel CONSTANT)
++    Q_PROPERTY(bool forceClickSupported READ forceClickSupported NOTIFY forceClickChanged)
++    Q_PROPERTY(QString forceClickComponent READ forceClickComponent NOTIFY forceClickChanged)
++    Q_PROPERTY(QString forceClickAction READ forceClickAction NOTIFY forceClickChanged)
+     Q_PROPERTY(QString lastError READ lastError NOTIFY errorOccured)
+ 
+ public:
+@@ -52,12 +57,25 @@ public:
+     ShortcutsModel *shortcutsModel() const;
+     QString lastError() const;
+ 
++    bool forceClickSupported() const;
++    QString forceClickComponent() const;
++    QString forceClickAction() const;
++    Q_INVOKABLE QVariantMap forceClickTarget(const QModelIndex &index) const;
++    Q_INVOKABLE void assignForceClick(const QString &component, const QString &action);
++    Q_INVOKABLE void clearForceClick();
++
+ Q_SIGNALS:
++    void forceClickChanged();
+     void showComponent(int row);
+     void errorOccured();
+     void shortcutChangeRejected();
+ 
+ private:
++    Q_SLOT void queryForceClick();
++    KConfigWatcher::Ptr m_forceClickWatcher = ForceClickSettings::watcher();
++    bool m_forceClickSupported = false;
++    uint m_forceClickQuery = 0;
++
+     void setError(const QString &errorMessage);
+     QList<QPersistentModelIndex> conflictingIndices(const QKeySequence &keySequence) const;
+ 
+diff --git a/kcms/keys/ui/ShortcutActionDelegate.qml b/kcms/keys/ui/ShortcutActionDelegate.qml
+index cce63e8..e680e43 100644
+--- a/kcms/keys/ui/ShortcutActionDelegate.qml
++++ b/kcms/keys/ui/ShortcutActionDelegate.qml
+@@ -125,6 +125,25 @@ QQC2.ItemDelegate {
+                 }
+                 spacing: Kirigami.Units.smallSpacing
+ 
++                Loader {
++                    id: forceClickLoader
++                    readonly property var targetAction: kcm.forceClickSupported ? kcm.forceClickTarget(originalIndex) : null
++                    active: kcm.forceClickSupported && !!targetAction?.component && !!targetAction?.action
++                    visible: active
++                    sourceComponent: QQC2.CheckBox {
++                        text: i18nc("@option:check Assign the trackpad gesture to this global shortcut", "Force Click")
++                        checked: kcm.forceClickComponent === forceClickLoader.targetAction?.component
++                            && kcm.forceClickAction === forceClickLoader.targetAction?.action
++                        onClicked: {
++                            if (checked) {
++                                kcm.assignForceClick(forceClickLoader.targetAction.component, forceClickLoader.targetAction.action)
++                            } else {
++                                kcm.clearForceClick()
++                            }
++                        }
++                    }
++                }
++
+                 RowLayout {
+                     Layout.fillWidth: true
+                     spacing: 0
+diff --git a/kcms/touchpad/CMakeLists.txt b/kcms/touchpad/CMakeLists.txt
+index 6f477f9..2ef86b8 100644
+--- a/kcms/touchpad/CMakeLists.txt
++++ b/kcms/touchpad/CMakeLists.txt
+@@ -27,6 +27,7 @@ target_link_libraries(kcm_touchpad
+     Qt::Quick
+     Qt::DBus
+     KF6::CoreAddons
++    KF6::ConfigCore
+     KF6::I18n
+     KF6::KCMUtilsQuick
+     KF6::WindowSystem
+diff --git a/kcms/touchpad/aurora/aurora-plasma-trackpad.service b/kcms/touchpad/aurora/aurora-plasma-trackpad.service
+index 0ade929..ba80fb5 100644
+--- a/kcms/touchpad/aurora/aurora-plasma-trackpad.service
++++ b/kcms/touchpad/aurora/aurora-plasma-trackpad.service
+@@ -3,6 +3,8 @@ Description=Restore built-in trackpad clicks after local mounts
+ After=local-fs.target systemd-tmpfiles-setup.service
+ ConditionPathExists=|/var/lib/aurora-trackpad/level
+ ConditionPathExists=|/var/lib/aurora-trackpad/silent
++ConditionPathExists=|/var/lib/aurora-trackpad/primary_force
++ConditionPathExists=|/var/lib/aurora-trackpad/deep_enabled
+ 
+ [Service]
+ Type=oneshot
+diff --git a/kcms/touchpad/aurora/aurora-trackpad-click b/kcms/touchpad/aurora/aurora-trackpad-click
+index 3814526..280ded6 100644
+--- a/kcms/touchpad/aurora/aurora-trackpad-click
++++ b/kcms/touchpad/aurora/aurora-trackpad-click
+@@ -2,7 +2,6 @@
+ # SPDX-License-Identifier: GPL-2.0-only
+ """Adapt the shared host-click helper for Plasma and optional silent feedback."""
+ 
+-import fcntl
+ import json
+ import os
+ from pathlib import Path
+@@ -12,6 +11,13 @@ import sys
+ sys.path.insert(0, str(Path(__file__).resolve().parent))
+ import trackpad
+ 
++# Only these arguments may select a writable module parameter.
++PREFERENCES = {
++    'silent': ('silent', ('Y', 'N')),
++    'primary': ('primary_force', ('0', '1', '2', '3', '4', '5')),
++    'deep': ('deep_enabled', ('Y', 'N')),
++}
++
+ 
+ def probe():
+     level = trackpad.current()
+@@ -26,9 +32,10 @@ def probe():
+             if not (trackpad.has_bit(caps / 'abs', 0x3a) and trackpad.has_bit(caps / 'ff', 0x4f)):
+                 continue  # ABS_MT_PRESSURE and FF_HAPTIC on the selected event node
+             result = {'devices': [event.name for event in node.glob('event*')], 'level': level}
+-            silent = trackpad.PARAMS / 'haptic_silent'
+-            if silent.exists() and (value := silent.read_text().strip()) in ('Y', 'N'):
+-                result['silent'] = value
++            for setting, allowed in PREFERENCES.values():
++                param = trackpad.PARAMS / ('haptic_' + setting)
++                if param.exists() and (value := param.read_text().strip()) in allowed:
++                    result[setting] = value
+             # The key is read-only and registered on a separate input at probe.
+             key = trackpad.PARAMS / 'haptic_deep_keycode'
+             threshold = trackpad.PARAMS / 'haptic_deep_threshold'
+@@ -42,48 +49,44 @@ def probe():
+     raise OSError('No host-controlled Force Touch trackpad')
+ 
+ 
+-def silent(value=None):
+-    # Use the same directory lock as preset changes, including during replay.
+-    state = trackpad.STATE / 'silent'
+-    param = trackpad.PARAMS / 'haptic_silent'
+-    fd = os.open(trackpad.STATE, os.O_DIRECTORY | os.O_NOFOLLOW)
++def preference(prefix, value=None):
++    setting, allowed = PREFERENCES[prefix]
++    state = trackpad.STATE / setting
++    param = trackpad.PARAMS / ('haptic_' + setting)
++    replay = value is None
++    if replay:
++        if not state.exists() or not param.exists():
++            return
++        value = state.read_text().removesuffix('\n')
++    if value not in allowed:
++        raise ValueError('Invalid click preference')
++    old = probe().get(setting)
++    if old is None:
++        raise OSError('Click preference unavailable')
++    param.write_text(value + '\n')
+     try:
+-        directory = os.fstat(fd)
+-        if directory.st_uid != os.geteuid() or directory.st_mode & 0o022:
+-            raise OSError('Unsafe trackpad state directory')
+-        fcntl.flock(fd, fcntl.LOCK_EX)
+-        replay = value is None
+-        if replay:
+-            if not state.exists() or not param.exists():
+-                return
+-            value = state.read_text().removesuffix('\n')
+-        if value not in ('Y', 'N'):
+-            raise ValueError('Invalid silent preference')
+-        old = probe().get('silent')
+-        if old is None:
+-            raise OSError('Silent Click unavailable')
+-        param.write_text(value + '\n')
+-        try:
+-            if probe().get('silent') != value:
+-                raise OSError('Silent Click readback failed')
+-            if not replay:
+-                with trackpad.staged(state, value + '\n', 0o600) as pending:
+-                    os.replace(pending, state)
+-        except (OSError, ValueError):
+-            param.write_text(old + '\n')
+-            raise
+-    finally:
+-        os.close(fd)
++        if probe().get(setting) != value:
++            raise OSError('Click preference readback failed')
++        if not replay:
++            with trackpad.staged(state, value + '\n', 0o600) as pending:
++                os.replace(pending, state)
++    except (OSError, ValueError):
++        param.write_text(old + '\n')
++        raise
+ 
+ 
+ def main(args):
+     if args == ['--probe']:
+         print(json.dumps(probe()))
+     elif args == ['--restore']:
+-        trackpad.change('--restore')
+-        silent()
+-    elif args in (['silent-Y'], ['silent-N']):
+-        silent(args[0][-1])
++        with trackpad.locked_state():
++            trackpad.restore()
++            for prefix in PREFERENCES:
++                preference(prefix)
++    elif len(args) == 1 and args[0].partition('-')[0] in PREFERENCES:
++        prefix, _, value = args[0].partition('-')
++        with trackpad.locked_state():
++            preference(prefix, value)
+     elif not args or (len(args) == 1 and args[0] in trackpad.LEVELS):
+         trackpad.main(args)
+     else:
+diff --git a/kcms/touchpad/aurora/desktop.py b/kcms/touchpad/aurora/desktop.py
+index b7af15c..8a5553f 100644
+--- a/kcms/touchpad/aurora/desktop.py
++++ b/kcms/touchpad/aurora/desktop.py
+@@ -11,7 +11,7 @@ import dbus
+ HELPER = '/usr/libexec/aurora-plasma-trackpad/aurora-trackpad-click'
+ PKEXEC = '/usr/bin/pkexec'
+ # Linux input-event-codes.h -> Qt::Key. Use only the shared helper's keys.
+-KEY_INFO, KEY_F13 = 0x166, 183
++KEY_INFO, KEY_F13, BTN_TASK = 0x166, 183, 0x117
+ INFO = ([0x0100011b, 0, 0, 0],)  # Qt::Key_Info in KGlobalAccel's (ai) format
+ F13 = ([0x0100003c, 0, 0, 0],)
+ OVERVIEW = ['kwin', 'Overview', '', '']
+@@ -36,6 +36,15 @@ def shortcut(bus, selection=None, key=INFO):
+     return 'overview' if bound else 'disabled'
+ 
+ 
++def kwin_force_click(device):
++    try:
++        obj = dbus.SessionBus().get_object('org.kde.KWin', '/org/kde/KWin/ForceClick')
++        interface = dbus.Interface(obj, 'org.kde.KWin.ForceClick')
++        return bool(device) and interface.touchpadSysName(timeout=1) == device
++    except dbus.DBusException:
++        return False
++
++
+ def read(device):
+     state = json.loads(subprocess.check_output([HELPER, '--probe']))
+     if device not in state.pop('devices'):
+@@ -47,16 +56,24 @@ def update(device, setting=None, value=None):
+     state = read(device)
+     if not state:
+         return {}
+-    if setting in ('level', 'silent') and setting in state:
+-        command = value if setting == 'level' else 'silent-' + value
++    prefixes = {'level': '', 'silent': 'silent-', 'primary_force': 'primary-', 'deep_enabled': 'deep-'}
++    if setting in prefixes and setting in state:
++        command = prefixes[setting] + value
+         try:
+             status = subprocess.run([PKEXEC, '--disable-internal-agent', HELPER, command]).returncode
+         except OSError:
+             status = 127  # The administrator may disable the pkexec wrapper.
+         state = read(device)
++        if not state:
++            return {}
+         if status or state.get(setting) != value:
+             state['error'] = 'permission' if status in (126, 127) else 'write'
+-    if state.get('keycode') in (KEY_INFO, KEY_F13):
++    # A pointer button is not a keyboard shortcut on older compositors.
++    if state.get('keycode') == BTN_TASK:
++        del state['keycode']
++    if kwin_force_click(device):
++        state['kwinForceClick'] = True
++    elif state.get('keycode') in (KEY_INFO, KEY_F13):
+         try:
+             accel = dbus.SessionBus().get_object('org.kde.kglobalaccel', '/kglobalaccel')
+             bus = dbus.Interface(accel, 'org.kde.KGlobalAccel')
+diff --git a/kcms/touchpad/aurora/tests/shortcuts.py b/kcms/touchpad/aurora/tests/shortcuts.py
+index b347d65..4095bb3 100644
+--- a/kcms/touchpad/aurora/tests/shortcuts.py
++++ b/kcms/touchpad/aurora/tests/shortcuts.py
+@@ -18,6 +18,12 @@ NAME = 'org.kde.kglobalaccel'
+ PATH = '/kglobalaccel'
+ 
+ 
++class ForceClick(dbus.service.Object):
++    @dbus.service.method('org.kde.KWin.ForceClick', in_signature='', out_signature='s')
++    def touchpadSysName(self):
++        return 'event7'
++
++
+ class Accel(dbus.service.Object):
+     keys = [([0x10000057, 0, 0, 0],)]  # Meta+W
+ 
+@@ -42,6 +48,8 @@ if __name__ == '__main__':
+         DBusGMainLoop(set_as_default=True)
+         name = dbus.service.BusName(NAME, bus=dbus.SessionBus(), do_not_queue=True)
+         accel = Accel(name, PATH)
++        kwin = dbus.service.BusName('org.kde.KWin', bus=dbus.SessionBus(), do_not_queue=True)
++        force = ForceClick(kwin, '/org/kde/KWin/ForceClick')
+         print('ready', flush=True)
+         GLib.MainLoop().run()
+     else:
+@@ -51,6 +59,9 @@ if __name__ == '__main__':
+                               stdout=subprocess.PIPE, text=True) as proc:
+             try:
+                 assert proc.stdout.readline().strip() == 'ready'
++                # The client has no main loop, just like desktop.py.
++                assert desktop.kwin_force_click('event7')
++                assert not desktop.kwin_force_click('event8')
+                 proxy = dbus.Interface(bus.get_object(NAME, PATH), INTERFACE)
+                 assert desktop.shortcut(proxy) == 'disabled'
+                 assert desktop.shortcut(proxy, 'overview') == 'overview'
+diff --git a/kcms/touchpad/aurora/tests/test_click.py b/kcms/touchpad/aurora/tests/test_click.py
+index fc07f54..01f6d03 100644
+--- a/kcms/touchpad/aurora/tests/test_click.py
++++ b/kcms/touchpad/aurora/tests/test_click.py
+@@ -59,7 +59,7 @@ class Hardware(unittest.TestCase):
+             shared.change(level)
+             self.assertEqual((shared.STATE / 'level').read_text(), f'.AURORA_CLICK_LEVEL={level}\n')
+             for silent in ['Y', 'N']:
+-                click.silent(silent)
++                click.main(['silent-' + silent])
+                 self.assertEqual(click.probe()['silent'], silent)
+                 self.assertEqual(click.probe()['level'], level)
+                 self.assertEqual((shared.STATE / 'silent').read_text(), f'{silent}\n')
+@@ -71,7 +71,7 @@ class Hardware(unittest.TestCase):
+         (self.force / 'capabilities/key').write_text('0')
+         self.assertEqual(click.probe(), dict(devices=['event7'], level='medium'))
+         with self.assertRaises(OSError):
+-            click.silent('Y')
++            click.main(['silent-Y'])
+         shared.change('firm')
+ 
+     def test_invalid_input_and_unsupported_devices(self):
+@@ -101,10 +101,67 @@ class Hardware(unittest.TestCase):
+         self.assertEqual(list(shared.STATE.iterdir()), [shared.STATE / 'level'])
+         with mock.patch.object(click, 'probe', side_effect=[click.probe(), {'silent': 'N'}]):
+             with self.assertRaises(OSError):
+-                click.silent('Y')
++                click.main(['silent-Y'])
+         self.assertEqual(click.probe()['silent'], 'N')
+         self.assertFalse((shared.STATE / 'silent').exists())
+ 
++    def test_optional_settings_persist_and_restore(self):
++        for prefix, setting, values in [('primary', 'primary_force', '123450'),
++                                        ('deep', 'deep_enabled', 'NY')]:
++            param = shared.PARAMS / ('haptic_' + setting)
++            saved = shared.STATE / setting
++            param.write_text(values[-1])
++            self.assertEqual(click.probe()[setting], values[-1])
++            self.assertFalse(saved.exists())
++            for value in values:
++                with self.subTest(setting=setting, value=value):
++                    click.main([prefix + '-' + value])
++                    self.assertEqual(click.probe()[setting], value)
++                    self.assertEqual(saved.read_text(), value + '\n')
++                    self.assertEqual(saved.stat().st_mode & 0o777, 0o600)
++                    param.write_text(values[0] if value != values[0] else values[-1])
++                    click.main(['--restore'])
++                    self.assertEqual(click.probe()[setting], value)
++            param.unlink()
++            click.main(['--restore'])
++            self.assertNotIn(setting, click.probe())
++            self.assertFalse(param.exists())
++        self.assertEqual(click.probe()['level'], 'medium')
++        self.assertEqual(click.probe()['silent'], 'N')
++
++    def test_optional_settings_reject_invalid_input(self):
++        for command in ('primary-6', 'primary--1', 'primary-01', 'primary-1\n', 'primary-',
++                        'deep', 'deep-1', 'deep-y', 'deep-YN', 'deep-Y\n', '../deep-Y'):
++            with self.subTest(command=command), self.assertRaises(ValueError):
++                click.main([command])
++        self.assertFalse(list(shared.STATE.iterdir()))
++        for prefix, setting, value in [('primary', 'primary_force', '3'), ('deep', 'deep_enabled', 'Y')]:
++            with self.assertRaises(OSError):
++                click.main([prefix + '-' + value])
++            param = shared.PARAMS / ('haptic_' + setting)
++            param.write_text(value)
++            saved = shared.STATE / setting
++            saved.write_text(value + '\nother\n')
++            with self.assertRaises(ValueError):
++                click.main(['--restore'])
++            self.assertEqual(param.read_text(), value)
++            saved.unlink()
++
++    def test_optional_settings_rollback(self):
++        for prefix, setting, old, new in [('primary', 'primary_force', '2', '5'),
++                                          ('deep', 'deep_enabled', 'Y', 'N')]:
++            param = shared.PARAMS / ('haptic_' + setting)
++            param.write_text(old)
++            click.main([prefix + '-' + old])
++            before = set(shared.STATE.iterdir())
++            for failure in (mock.patch.object(os, 'replace', side_effect=PermissionError),
++                            mock.patch.object(click, 'probe', return_value={setting: old})):
++                with failure, self.assertRaises(OSError):
++                    click.main([prefix + '-' + new])
++                self.assertEqual(click.probe()[setting], old)
++                self.assertEqual((shared.STATE / setting).read_text(), old + '\n')
++                self.assertEqual(set(shared.STATE.iterdir()), before)
++
+     def test_replay_contract(self):
+         rules = (ROOT / '66-aurora-plasma-trackpad.rules').read_text()
+         self.assertIn('ACTION=="add|bind"', rules)
+@@ -132,10 +189,56 @@ class Hardware(unittest.TestCase):
+         self.assertEqual(policy.findtext('.//allow_inactive'), 'no')
+         self.assertEqual(policy.findtext('.//allow_any'), 'no')
+         self.assertEqual(policy.findtext('.//allow_active'), 'yes')
++        self.assertEqual(policy.findtext('.//annotate[@key="org.freedesktop.policykit.exec.path"]'), desktop.HELPER)
++        service = (ROOT / 'aurora-plasma-trackpad.service').read_text().splitlines()
++        for name in ('level', 'silent', 'primary_force', 'deep_enabled'):
++            self.assertIn('ConditionPathExists=|/var/lib/aurora-trackpad/' + name, service)
++        self.assertIn('ExecCondition=' + desktop.HELPER, service)
++        self.assertIn('ExecStart=' + desktop.HELPER + ' --restore', service)
+ 
+ 
+ class Desktop(unittest.TestCase):
+-    def test_device_selection_and_denial(self):
++    @mock.patch.object(desktop.dbus, 'SessionBus')
++    @mock.patch.object(desktop.dbus, 'Interface')
++    def test_kwin_pair(self, interface, session):
++        state = b'{"level":"medium","devices":["event7"],"keycode":279}'
++        with mock.patch.object(subprocess, 'check_output', return_value=state):
++            self.assertEqual(desktop.update('event8'), {})  # companion
++            self.assertEqual(desktop.update('event3'), {})
++            session.assert_not_called()
++            method = interface.return_value.touchpadSysName
++            method.return_value = 'event7'
++            self.assertTrue(desktop.update('event7')['kwinForceClick'])
++            session.return_value.get_object.assert_called_once_with('org.kde.KWin', '/org/kde/KWin/ForceClick')
++            interface.assert_called_once_with(session.return_value.get_object.return_value, 'org.kde.KWin.ForceClick')
++            method.assert_called_once_with(timeout=1)
++            for name in ('event3', ''):
++                method.return_value = name
++                self.assertEqual(desktop.update('event7'), {'level': 'medium'})
++            method.side_effect = desktop.dbus.DBusException('No object')
++            self.assertEqual(desktop.update('event7'), {'level': 'medium'})
++            session.side_effect = desktop.dbus.DBusException('No session')
++            self.assertEqual(desktop.update('event7'), {'level': 'medium'})
++
++    @mock.patch.object(desktop, 'kwin_force_click', return_value=False)
++    def test_legacy_fallback(self, capability):
++        for code, key in [(358, desktop.INFO), (183, desktop.F13)]:
++            with mock.patch.object(desktop, 'read', return_value={'keycode': code}), \
++                    mock.patch.object(desktop.dbus, 'SessionBus'), mock.patch.object(desktop.dbus, 'Interface') as bus:
++                bus.return_value.shortcutKeys.return_value = [key]
++                self.assertEqual(desktop.update('event7')['force'], 'overview')
++
++    @mock.patch.object(desktop, 'kwin_force_click', return_value=False)
++    def test_new_helper_arguments_and_failed_write(self, capability):
++        for setting, old, value, command in [('primary_force', '3', '4', 'primary-4'),
++                                              ('deep_enabled', 'Y', 'N', 'deep-N')]:
++            with mock.patch.object(desktop, 'read', return_value={setting: old}), \
++                    mock.patch.object(subprocess, 'run', return_value=subprocess.CompletedProcess([], 1)) as run:
++                self.assertEqual(desktop.update('event7', setting, value), {setting: old, 'error': 'write'})
++                run.assert_called_once_with([desktop.PKEXEC, '--disable-internal-agent', desktop.HELPER, command])
++
++    @mock.patch.object(desktop, 'kwin_force_click', return_value=False)
++    def test_device_selection_and_denial(self, capability):
+         with mock.patch.object(subprocess, 'check_output', return_value=b'{"level":"firm","devices":["event7"]}'), \
+                 mock.patch.object(subprocess, 'run', return_value=subprocess.CompletedProcess([], 126)) as run:
+             self.assertEqual(desktop.update('event3', 'level', 'light'), {})
+diff --git a/kcms/touchpad/aurora/trackpad.py b/kcms/touchpad/aurora/trackpad.py
+index 2136519..7f33e15 100644
+--- a/kcms/touchpad/aurora/trackpad.py
++++ b/kcms/touchpad/aurora/trackpad.py
+@@ -113,11 +113,8 @@ def restore():
+     raise ValueError('Invalid saved click level')
+ 
+ 
+-def change(command):
+-    if command not in LEVELS and command != '--restore' and command not in {
+-            'force-' + name for name in KEYS}:
+-        raise ValueError('Invalid trackpad setting')
+-
++@contextmanager
++def locked_state():
+     # The package owns the lock directory. Serialize user changes with
+     # boot and rebind so replay cannot overwrite a newer preference.
+     fd = os.open(STATE, os.O_DIRECTORY | os.O_NOFOLLOW)
+@@ -126,6 +123,17 @@ def change(command):
+         if directory.st_uid != os.geteuid() or directory.st_mode & 0o022:
+             raise OSError('Unsafe trackpad state directory')
+         fcntl.flock(fd, fcntl.LOCK_EX)
++        yield
++    finally:
++        os.close(fd)
++
++
++def change(command):
++    if command not in LEVELS and command != '--restore' and command not in {
++            'force-' + name for name in KEYS}:
++        raise ValueError('Invalid trackpad setting')
++
++    with locked_state():
+         if command == '--restore':
+             restore()
+         elif command in LEVELS:
+@@ -138,8 +146,6 @@ def change(command):
+             force()
+             with staged(OPTIONS, option(command[6:]), 0o644) as pending:
+                 os.replace(pending, OPTIONS)
+-    finally:
+-        os.close(fd)
+ 
+ 
+ def main(args):
+diff --git a/kcms/touchpad/forceclick.h b/kcms/touchpad/forceclick.h
+index fefa602..eabb823 100644
+--- a/kcms/touchpad/forceclick.h
++++ b/kcms/touchpad/forceclick.h
+@@ -1,6 +1,9 @@
+ // SPDX-License-Identifier: GPL-2.0-only
+ #pragma once
+ 
++#include "../forceclicksettings.h"
++
++#include <QDBusConnection>
+ #include <QJsonDocument>
+ #include <QProcess>
+ #include <QVariantMap>
+@@ -18,6 +21,13 @@ public:
+     explicit ForceClick(QObject *parent = nullptr)
+         : QObject(parent)
+     {
++        QDBusConnection::sessionBus().connect(QStringLiteral("org.kde.KWin"), QStringLiteral("/org/kde/KWin/ForceClick"),
++                                              QStringLiteral("org.kde.KWin.ForceClick"), QStringLiteral("changed"), this, SLOT(refresh()));
++        connect(m_watcher.get(), &KConfigWatcher::configChanged, this, [this](const KConfigGroup &group) {
++            if (group.name() == QLatin1String("AppleForceClick")) {
++                Q_EMIT changed();
++            }
++        });
+         connect(&m_process, &QProcess::finished, this, [this](int code, QProcess::ExitStatus status) {
+             finish(status == QProcess::NormalExit && code == 0);
+         });
+@@ -29,7 +39,20 @@ public:
+     }
+ 
+     QString device() const { return m_device; }
+-    QVariantMap settings() const { return m_settings; }
++    QVariantMap settings() const
++    {
++        auto result = m_settings;
++        if (result.value(QStringLiteral("kwinForceClick")).toBool()) {
++            const auto group = ForceClickSettings::group(m_watcher);
++            QString action = group.readEntry("Action", QString());
++            if (action == QLatin1String("GlobalShortcut") && group.readEntry("Component", QString()) == QLatin1String("kwin")
++                && group.readEntry("Shortcut", QString()) == QLatin1String("Overview")) {
++                action = QStringLiteral("Overview");
++            }
++            result.insert(QStringLiteral("kwinAction"), action);
++        }
++        return result;
++    }
+     bool busy() const { return m_busy; }
+     bool readOnly() const { return m_readOnly; }
+ 
+@@ -44,16 +67,36 @@ public:
+         }
+     }
+ 
+-    Q_INVOKABLE void refresh()
++    Q_SLOT void refresh()
+     {
+-        if (!m_busy && !m_device.isEmpty()) {
++        if (m_busy) {
++            m_refreshPending = true;
++        } else if (!m_device.isEmpty()) {
+             start({m_device});
+         }
+     }
+ 
+     Q_INVOKABLE void apply(const QString &setting, const QString &value)
+     {
+-        if (!m_busy && m_settings.contains(setting) && (!m_readOnly || setting == QStringLiteral("force"))) {
++        if (m_busy) {
++            return;
++        }
++        if (setting == QLatin1String("kwinAction") && m_settings.value(QStringLiteral("kwinForceClick")).toBool()) {
++            bool saved;
++            if (value == QLatin1String("Overview")) {
++                saved = ForceClickSettings::write(m_watcher, QStringLiteral("GlobalShortcut"), QStringLiteral("kwin"), value);
++            } else if (value == QLatin1String("MiddleClick") || value == QLatin1String("Disabled")) {
++                saved = ForceClickSettings::write(m_watcher, value);
++            } else {
++                return;
++            }
++            if (!saved) {
++                m_settings.insert(QStringLiteral("error"), QStringLiteral("write"));
++            } else {
++                m_settings.remove(QStringLiteral("error"));
++            }
++            Q_EMIT changed();
++        } else if (m_settings.contains(setting) && (!m_readOnly || setting == QStringLiteral("force"))) {
+             start({m_device, setting, value});
+         }
+     }
+@@ -78,13 +121,16 @@ private:
+             if (m_settings.value(QStringLiteral("error")).toString() == QStringLiteral("permission")) {
+                 m_readOnly = true;
+             }
+-        } else {
+-            // A hotplug or device selection superseded this result.
++        }
++        if (m_refreshPending || m_process.arguments().first() != m_device) {
++            m_refreshPending = false;
+             refresh();
+         }
+         Q_EMIT changed();
+     }
+ 
++    KConfigWatcher::Ptr m_watcher = ForceClickSettings::watcher();
++    bool m_refreshPending = false;
+     QString m_device;
+     QVariantMap m_settings;
+     QProcess m_process;
+diff --git a/kcms/touchpad/ui/ForceTouch.qml b/kcms/touchpad/ui/ForceTouch.qml
+index 4dd7811..05129ac 100644
+--- a/kcms/touchpad/ui/ForceTouch.qml
++++ b/kcms/touchpad/ui/ForceTouch.qml
+@@ -2,6 +2,7 @@
+ pragma ComponentBehavior: Bound
+ 
+ import QtQuick
++import QtQuick.Layouts
+ import QtQuick.Controls as QQC2
+ import org.kde.kirigami as Kirigami
+ 
+@@ -23,6 +24,68 @@ Kirigami.FormGroup {
+     }
+ 
+     Kirigami.FormEntry {
++        visible: group.settings.primary_force !== undefined
++        subtitle: qsTr("Click pressure applies immediately for all users.")
++        contentItem: ColumnLayout {
++            Kirigami.FormData.label: qsTr("Click pressure:")
++            QQC2.Slider {
++                id: pressure
++                objectName: "primaryForce"
++                Layout.fillWidth: true
++                enabled: !group.controller.readOnly
++                from: 1
++                to: 5
++                stepSize: 1
++                snapMode: QQC2.Slider.SnapAlways
++                property bool movedByUser: false
++
++                function reconcile() {
++                    if (pressed || group.controller.busy || group.settings.primary_force === undefined) {
++                        return
++                    }
++                    // Zero uses the preset. Display its position without overriding it.
++                    value = Number(group.settings.primary_force)
++                        || ({light: 1, medium: 3, firm: 5})[group.settings.level]
++                }
++
++                function commit() {
++                    if (!movedByUser || pressed || group.controller.busy) {
++                        return
++                    }
++                    movedByUser = false
++                    if (value !== Number(group.settings.primary_force)) {
++                        group.controller.apply("primary_force", String(value))
++                    }
++                }
++
++                onMoved: {
++                    movedByUser = true
++                    Qt.callLater(commit)
++                }
++                onPressedChanged: if (!pressed) Qt.callLater(commit)
++                Component.onCompleted: Qt.callLater(reconcile)
++                Connections {
++                    target: group.controller
++                    function onChanged() {
++                        if (!pressure.pressed && !group.controller.busy) {
++                            Qt.callLater(pressure.reconcile)
++                        }
++                    }
++                }
++            }
++            RowLayout {
++                Layout.fillWidth: true
++                QQC2.Label { text: qsTr("Light") }
++                Item { Layout.fillWidth: true }
++                QQC2.Label { text: qsTr("Medium") }
++                Item { Layout.fillWidth: true }
++                QQC2.Label { text: qsTr("Firm") }
++            }
++        }
++    }
++
++    Kirigami.FormEntry {
++        visible: group.settings.primary_force === undefined
+         subtitle: group.settings.silent === undefined
+             ? qsTr("Click Level applies immediately for all users.")
+             : qsTr("Click Level and Silent Click apply immediately for all users.")
+@@ -55,7 +118,46 @@ Kirigami.FormGroup {
+     }
+ 
+     Kirigami.FormEntry {
+-        visible: !!group.settings.keycode
++        visible: group.settings.deep_enabled !== undefined
++        subtitle: qsTr("Detect a deeper press and give a second haptic response. Applies to all users.")
++        contentItem: QQC2.CheckBox {
++            objectName: "deepEnabled"
++            text: qsTr("Force Click")
++            enabled: !group.controller.readOnly
++            checked: group.settings.deep_enabled === "Y"
++            onToggled: {
++                group.controller.apply("deep_enabled", checked ? "Y" : "N")
++                checked = Qt.binding(() => group.settings.deep_enabled === "Y")
++            }
++        }
++    }
++
++    Kirigami.FormEntry {
++        visible: !!group.settings.kwinForceClick
++        enabled: group.settings.deep_enabled !== "N"
++        subtitle: qsTr("Assign another global action in Shortcuts.")
++        trailingItems: QQC2.Button {
++            text: qsTr("Shortcuts…")
++            onClicked: group.shortcutsRequested()
++        }
++        contentItem: QQC2.ComboBox {
++            objectName: "kwinForceClick"
++            Kirigami.FormData.label: qsTr("Force Click action:")
++            readonly property var actions: ["Disabled", "MiddleClick", "Overview"]
++            model: [qsTr("Disabled"), qsTr("Middle Click"), qsTr("Overview")]
++            currentIndex: actions.indexOf(group.settings.kwinAction)
++            displayText: currentIndex >= 0 ? currentText
++                : group.settings.kwinAction === "GlobalShortcut" ? qsTr("Managed in Shortcuts") : qsTr("Unassigned")
++            onActivated: index => {
++                group.controller.apply("kwinAction", actions[index])
++                currentIndex = Qt.binding(() => actions.indexOf(group.settings.kwinAction))
++            }
++        }
++    }
++
++    Kirigami.FormEntry {
++        visible: !group.settings.kwinForceClick && !!group.settings.keycode
++        enabled: group.settings.deep_enabled !== "N"
+         subtitle: group.settings.force
+             ? qsTr("For another action, assign %1 in Shortcuts. This also affects keyboards with the same key.").arg(group.settings.keycode === 358 ? qsTr("Info") : "F13")
+             : qsTr("Assign keycode %1 in System Settings → Shortcuts.").arg(group.settings.keycode)

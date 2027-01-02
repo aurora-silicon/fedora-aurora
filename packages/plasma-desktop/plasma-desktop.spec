@@ -6,7 +6,7 @@
 Name:    plasma-desktop
 Summary: Plasma Desktop shell
 Version: 6.8.4
-Release: 2%{?dist}.aurora2
+Release: 2%{?dist}.aurora3
 
 License: BSD-2-Clause AND BSD-3-Clause AND CC0-1.0 AND GPL-2.0-only AND GPL-2.0-or-later AND GPL-3.0-only AND LGPL-2.0-only AND LGPL-2.0-or-later AND LGPL-2.1-only AND LGPL-2.1-or-later AND LGPL-3.0-only AND (GPL-2.0-only OR GPL-3.0-only) AND (LGPL-2.1-only OR LGPL-3.0-only)
 URL:     https://invent.kde.org/plasma/%{name}
@@ -24,6 +24,7 @@ Source20:       breeze-fedora-0.3.tar.gz
 Patch1: 0001-touchpad-force-touch.patch
 Patch2: 0002-touchpad-click-helper.patch
 Patch3: 0003-lockscreen-keep-alt-letters.patch
+Patch4: 0004-touchpad-force-click-actions.patch
 
 BuildRequires:  systemd-rpm-macros
 BuildRequires:  python3-dbus python3-gobject-base dbus-daemon
@@ -378,6 +379,10 @@ desktop-file-validate %{buildroot}/%{_datadir}/applications/kaccess.desktop
 
 
 %changelog
+* Tue Dec 29 2026 Diljit Singh <hey@djdev.me> - 6.8.4-2.aurora3
+- Offer click pressure and Force Click settings on capable trackpads.
+- Allow assigning Force Click to a global shortcut when supported by KWin.
+
 * Thu Dec 24 2026 Ryan Murray <81541646+RyanTheTide@users.noreply.github.com> - 6.8.4-2.aurora2
 - Lock screen: Option plus a letter types into the password field instead of
   pressing a button.
