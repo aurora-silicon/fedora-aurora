@@ -17,9 +17,9 @@
 #
 # Source10 is mandatory. scripts/build-rpm builds it for both supported
 # runtimes (or consumes AURORA_FLATPAK_GL_REPO_TAR). Never publish settings alone.
-%{!?commit:%global commit 2529224ca88b352f41c25ad49548e920925b78aa}
+%{!?commit:%global commit c02d7c4a01a7f87b29bde87e1fc36e3c0fe4c433}
 %{!?host_version:%global host_version 27.0.0}
-%{!?host_release:%global host_release 22%{?dist}.aurora}
+%{!?host_release:%global host_release 23%{?dist}.aurora}
 %global shortcommit %{sub %{commit} 1 12}
 %global debug_package %{nil}
 %global __requires_exclude_from ^%{_datadir}/aurora-flatpak-gl/
@@ -104,6 +104,9 @@ fi
 %{_datadir}/aurora-flatpak-gl/
 
 %changelog
+* Fri Jan 01 2027 Ryan Murray <ryan@aurorasilicon.org> - 27.0.0-23
+- Update Mesa to c02d7c4a01a: Fix compiler abs/imad/16-bit integer/multisample MRT wrong-result bugs, stop refusing valid M3/M4 shaders, and normalize unused Vulkan sampler border colors for x86 FEX games.
+
 * Thu Dec 31 2026 Aurora Silicon <hey@djdev.me> - 27.0.0-22
 - Update Mesa to 2529224: Fixes a crash of the graphics driver that closed Clair Obscur: Expedition 33 shortly after the start (narrow late-scalarization fix).
 

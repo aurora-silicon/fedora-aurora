@@ -1,4 +1,4 @@
-%global commit 2529224ca88b352f41c25ad49548e920925b78aa
+%global commit c02d7c4a01a7f87b29bde87e1fc36e3c0fe4c433
 %global mesa_libclc_version 22.1.8.3
 %global debug_package %{nil}
 # Like Fedora's own mesa.spec: upstream Mesa does not support LTO. Under
@@ -8,7 +8,7 @@
 %global _lto_cflags %{nil}
 Name: mesa-aurora
 Version: 27.0.0
-Release: 22%{?dist}.aurora
+Release: 23%{?dist}.aurora
 Summary: Aurora OpenGL, Vulkan and VA-API drivers for Apple Silicon and PCIe eGPUs
 License: MIT
 URL: https://github.com/aurora-silicon/mesa
@@ -272,6 +272,9 @@ strings "$vulkan_driver" | grep -F "Mesa " | grep -F "(git-$(echo %{commit} | cu
 %{_libdir}/libRusticlOpenCL.so
 
 %changelog
+* Fri Jan 01 2027 Ryan Murray <ryan@aurorasilicon.org> - 27.0.0-23
+- Update Mesa to c02d7c4a01a: Fix compiler abs/imad/16-bit integer/multisample MRT wrong-result bugs, stop refusing valid M3/M4 shaders, and normalize unused Vulkan sampler border colors for x86 FEX games.
+
 * Thu Dec 31 2026 Aurora Silicon <hey@djdev.me> - 27.0.0-22
 - Update Mesa to 2529224: Fixes a crash of the graphics driver that closed Clair Obscur: Expedition 33 shortly after the start (narrow late-scalarization fix).
 
