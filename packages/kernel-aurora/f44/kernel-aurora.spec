@@ -172,6 +172,8 @@ make LLVM=1 LOCALVERSION=-%{release}.aarch64 %{?_smp_mflags} INSTALL_MOD_PATH=%{
 make LLVM=1 LOCALVERSION=-%{release}.aarch64 %{?_smp_mflags} M="$PWD/apfs-%{apfs_commit}/kmod" INSTALL_MOD_PATH=%{buildroot}/usr INSTALL_MOD_DIR=extra INSTALL_MOD_STRIP=1 modules_install
 depmod -ae -F System.map -b %{buildroot}/usr %{krel}
 install -Dm644 arch/arm64/boot/Image %{buildroot}/usr/lib/modules/%{krel}/vmlinuz
+install -d %{buildroot}/boot
+touch %{buildroot}/boot/vmlinuz-%{krel}
 install -m644 .config %{buildroot}/usr/lib/modules/%{krel}/config
 install -m644 System.map %{buildroot}/usr/lib/modules/%{krel}/System.map
 install -m644 %{SOURCE6} %{buildroot}/usr/lib/modules/%{krel}/dtb-abi
@@ -233,6 +235,10 @@ fi
 %license COPYING
 
 %files core -f metadata.files
+# dnf keeps the running kernel only if a package owns /boot/vmlinuz-<release> or
+# /lib/modules/<release>; /usr/lib/modules doesn't count. kernel-install writes
+# this file.
+%ghost %attr(0644,root,root) /boot/vmlinuz-%{krel}
 %dir /usr/lib/modules/%{krel}
 /usr/lib/modules/%{krel}/vmlinuz
 /usr/lib/modules/%{krel}/config

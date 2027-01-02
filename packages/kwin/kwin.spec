@@ -1,6 +1,6 @@
 Name:    kwin
 Version: 6.8.4
-Release: 3%{?dist}.aurora10
+Release: 3%{?dist}.aurora11
 Summary: KDE Window manager
 
 License: BSD-2-Clause AND BSD-3-Clause AND CC0-1.0 AND GPL-2.0-only AND GPL-2.0-or-later AND GPL-3.0-only AND GPL-3.0-or-later AND LGPL-2.0-only AND LGPL-2.0-or-later AND LGPL-2.1-only AND LGPL-2.1-or-later AND LGPL-3.0-only AND (GPL-2.0-only OR GPL-3.0-only) AND (LGPL-2.1-only OR LGPL-3.0-only) AND MIT
@@ -55,6 +55,10 @@ Patch14: 0014-vrr-fallback-timer.patch
 Patch15: 0015-tabbox-keep-switcher.patch
 # Survive shader compilation failure after a GPU reset instead of dereferencing null (#1212)
 Patch16: 0016-opengl-guard-null-shader-after-reset.patch
+# Use the panel reference white and backlight for HDR (fedora-aurora#1172)
+Patch17: 0017-pq-reference-white.patch
+# Use a linear scanout target for FP16 on panels advertising that convention
+Patch18: 0018-drm-linear-fp16-panel.patch
 
 
 # Base
@@ -337,6 +341,10 @@ sed -i \
 
 
 %changelog
+* Thu Dec 31 2026 JamesLinYJ <110664404+JamesLinYJ@users.noreply.github.com> - 6.8.4-3.aurora11
+- Render reference-relative linear RGB for FP16 scanout on panels that request it
+- Match the BT.2020 output state and remove the extra FP16 shadow correction
+
 * Sun Dec 27 2026 Ryan Murray <ryan@aurorasilicon.org> - 6.8.4-3.aurora10
 - Keep the pointer moving while the Alt-Tab switcher opens
 - Keep the pointer moving next to a drawing window with adaptive sync
@@ -346,6 +354,10 @@ sed -i \
 * Thu Dec 24 2026 DjDeveloperr <hey@djdev.me> - 6.8.4-3.aurora9
 - Give automatic brightness a default curve that follows the light, and use it
   in place of the flat one existing configurations have saved
+
+* Thu Dec 24 2026 Ryan Murray <ryan@aurorasilicon.org> - 6.8.4-3.aurora9
+- HDR on built-in panels: put white where the driver says it is instead of up to
+  five times too bright, and keep the brightness keys on the backlight
 
 * Thu Dec 24 2026 DjDeveloperr <43033058+DjDeveloperr@users.noreply.github.com> - 6.8.4-3.aurora8
 - Show fullscreen windows without compositing on sRGB panels that use the

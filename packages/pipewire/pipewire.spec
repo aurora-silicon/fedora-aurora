@@ -74,7 +74,7 @@ Version:        %{majorversion}.%{minorversion}.%{microversion}
 # Fedora's release plus a suffix, so this sorts above the Fedora 1.6.12 build
 # it replaces (1.fc44 < 1.fc44.aurora1). Hold it with a versionlock: a newer
 # Fedora PipeWire would replace it and drop these patches.
-Release:        %{baserelease}%{?snapdate:.%{snapdate}git%{shortcommit}}%{?dist}.aurora2
+Release:        %{baserelease}%{?snapdate:.%{snapdate}git%{shortcommit}}%{?dist}.aurora5
 Vendor:         Aurora Silicon
 # PipeWire is generally MIT but includes plugins using libraries under other licenses.
 # See the module specific License for details.
@@ -153,6 +153,9 @@ Patch1015:      1015-filter-graph-let-a-volume-control-carry-the-mute-sof.patch
 Patch1016:      1016-impl-node-preserve-async-slot-parity-on-driver-change.patch
 # Let screen recorders try the next pipeline on a caps mismatch (#935).
 Patch1018:      1018-gst-report-incompatible-source-caps.patch
+# audioconvert: a param read after a stream started made the next volume
+# change look like no change, so the volume display kept the old value.
+Patch1025:      1025-audioconvert-keep-a-param-change-pending-for-the-other.patch
 
 ## upstream patches
 
@@ -1011,6 +1014,10 @@ systemctl --no-reload preset --global pipewire.socket >/dev/null 2>&1 || :
 %{_datadir}/pipewire/pipewire.conf.d/50-raop.conf
 
 %changelog
+* Fri Jan 01 2027 Brandon Alexander <brandonwalex@pm.me> - 1.6.12-1.aurora5
+- audioconvert: announce the first volume change after a stream started, so
+  the volume display no longer stays one step behind (Patch1025)
+
 * Sat Dec 19 2026 DjDeveloperr <43033058+DjDeveloperr@users.noreply.github.com> - 1.6.12-1.aurora2
 - Fail incompatible GStreamer source caps promptly during screencast fallback.
 

@@ -1,14 +1,12 @@
-%global commit 3e8792dd1c8042f0e2c314a45330b892f3b6f052
+%global commit 07fa4a6ec7157779cbabc6d592ad676bc485305c
 Name: aurora-camera-denoise
 Version: 0.1.0
-Release: 20%{?dist}
+Release: 21%{?dist}
 Summary: Noise filter for the built-in camera on Apple silicon
 License: MIT
 URL: https://github.com/aurora-silicon/camera-denoise
 Source0: https://github.com/aurora-silicon/camera-denoise/archive/%{commit}/%{name}-%{commit}.tar.gz
 Source1: 80-aurora-camera-denoise.preset
-# https://github.com/aurora-silicon/camera-denoise/pull/52
-Patch0: 0001-wireplumber-deny-hidden-raw-cameras-before-portal.patch
 ExclusiveArch: aarch64
 BuildRequires: gcc gcc-c++ meson ninja-build pkgconf-pkg-config systemd-rpm-macros
 BuildRequires: pkgconfig(opencv4) >= 4.8
@@ -40,7 +38,7 @@ camera picture, like Center Stage on macOS. Used only on Macs whose camera
 supports framing and only while an app turns framing on.
 
 %prep
-%autosetup -p1 -n camera-denoise-%{commit}
+%autosetup -n camera-denoise-%{commit}
 
 %build
 %meson -Ddaemon=enabled -Dgpu=disabled -Dframing=enabled -Dsystemduserunitdir=%{_userunitdir}
@@ -87,6 +85,10 @@ install -Dm644 %{SOURCE1} %{buildroot}%{_userpresetdir}/80-aurora-camera-denoise
 %{_datadir}/aurora-camera-denoise/framing/
 
 %changelog
+* Wed Dec 30 2026 DjDeveloperr <hey@djdev.me> - 0.1.0-21
+- Update to 07fa4a6e for Center Stage scaling, camera startup and low-light fixes.
+- Drop the WirePlumber portal patch now included upstream (camera-denoise#52).
+
 * Mon Dec 28 2026 Ryan Murray <ryan@aurorasilicon.org> - 0.1.0-20
 - Keep Firefox from crashing when the user allows the camera (camera-denoise#52).
 

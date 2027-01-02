@@ -3,7 +3,7 @@
 
 Name: aurora-platform
 Version: 44
-Release: 103%{?dist}
+Release: 105%{?dist}
 Summary: Aurora Apple Silicon hardware stack
 License: MIT
 URL: https://github.com/aurora-silicon/fedora-aurora
@@ -222,14 +222,17 @@ Wi-Fi and Bluetooth use firmware provisioned for the target Mac by Aurora.
 
 %if 0%{?fedora} >= 45
 %package -n aurora-mpv-defaults
-Summary: mpv hardware decoding defaults for Aurora desktops
+Summary: mpv hardware decoding and SDR defaults for Aurora desktops
 # These settings follow mpv, not the other way round: dnf adds them when the
 # owner installs mpv.
 Supplements: mpv
 
 %description -n aurora-mpv-defaults
-Make mpv select a safe hardware decoder automatically.
-System and user configuration can override the default.
+Configure mpv for Apple silicon desktops: select a safe hardware decoder
+automatically, disable redundant Vulkan async compute and transfer queues,
+and disable Wayland colorspace hinting on standard-gamut SDR video while
+preserving wide-gamut SDR and HDR passthrough on wide-gamut/XDR/HDR panels.
+System and user configuration can override the defaults.
 %endif
 
 %package -n aurora-gnome-topbar
@@ -539,11 +542,22 @@ fi
 %{_unitdir}/user@.service.d/60-aurora-gdm-monitors-sync.conf
 
 %changelog
-* Tue Dec 29 2026 Ben Gubler <git@bgub.dev> - 44-103
+* Sat Jan 02 2027 Ben Gubler <git@bgub.dev> - 44-105
 - aurora-platform-core: ship 65-aurora-usb-bdi-strict-limit.rules setting
   bdi/max_ratio=40 and bdi/strict_limit=1 on USB block disks so sustained
   external writes cannot exhaust global dirty headroom and stall internal NVMe
   (matching alarm-aurora#1122).
+
+* Thu Dec 31 2026 DjDeveloperr <hey@djdev.me> - 44-104
+- aurora-mpv-defaults: disable redundant Vulkan async compute/transfer
+  queues and add the [aurora-sdr] conditional profile to turn off
+  target-colorspace-hint on standard-gamut SDR video while preserving
+  wide-gamut SDR and HDR passthrough.
+
+* Thu Dec 31 2026 Zeknes <zeknes@163.com> - 44-103
+- aurora-platform-core: set khugepaged/max_ptes_none to 0 in
+  99-aurora-mthp-2m.conf so Linux 7.4 sub-PMD mTHP collapse does not warn and
+  fall back from unsupported 256 on > 9 GiB 16 KiB-page Macs.
 
 * Mon Dec 28 2026 DjDeveloperr <hey@djdev.me> - 44-102
 - aurora-platform-core: drop MALLOC_TRIM_THRESHOLD_=65536 and

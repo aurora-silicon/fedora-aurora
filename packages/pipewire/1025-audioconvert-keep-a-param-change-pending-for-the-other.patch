@@ -1,0 +1,124 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brandon Alexander <brandonwalex@pm.me>
+Date: Fri, 1 Jan 2027 16:22:02 -0500
+Subject: [PATCH] audioconvert: keep a param change pending for the other
+ listeners
+
+A new listener first gets the full node info. If a param change is still
+pending at that point, this also flips its SERIAL flag and clears the
+change, although only the new listener is called. The next change then
+flips the flag back to the value the old listeners know. They see no
+difference and skip it.
+
+Starting a stream leaves such a change on Props, and every param
+enumeration adds a short-lived listener. The first volume change after
+that is applied but never announced: pw-dump, wpctl and the volume
+display keep the old value, and a relative volume step is repeated.
+
+Only flip the flag when all listeners get the info.
+
+The new test starts the converter, reads Props and changes the volume.
+Without the fix the listener does not see the change.
+
+Signed-off-by: Brandon Alexander <brandonwalex@pm.me>
+---
+ spa/plugins/audioconvert/audioconvert.c      |  4 +-
+ spa/plugins/audioconvert/test-audioconvert.c | 53 ++++++++++++++++++++
+ 2 files changed, 56 insertions(+), 1 deletion(-)
+
+diff --git a/spa/plugins/audioconvert/audioconvert.c b/spa/plugins/audioconvert/audioconvert.c
+index 49a4ac8..0cef290 100644
+--- a/spa/plugins/audioconvert/audioconvert.c
++++ b/spa/plugins/audioconvert/audioconvert.c
+@@ -356,7 +356,9 @@ static void emit_node_info(struct impl *this, bool full)
+ 	if (full)
+ 		this->info.change_mask = this->info_all;
+ 	if (this->info.change_mask) {
+-		if (this->info.change_mask & SPA_NODE_CHANGE_MASK_PARAMS) {
++		/* a full update only reaches a new listener, keep the changes
++		 * pending for the others */
++		if (!full && this->info.change_mask & SPA_NODE_CHANGE_MASK_PARAMS) {
+ 			SPA_FOR_EACH_ELEMENT_VAR(this->params, p) {
+ 				if (p->user > 0) {
+ 					p->flags ^= SPA_PARAM_INFO_SERIAL;
+diff --git a/spa/plugins/audioconvert/test-audioconvert.c b/spa/plugins/audioconvert/test-audioconvert.c
+index de3ebb8..bf9c01f 100644
+--- a/spa/plugins/audioconvert/test-audioconvert.c
++++ b/spa/plugins/audioconvert/test-audioconvert.c
+@@ -17,6 +17,7 @@
+ #include <spa/param/audio/format-utils.h>
+ #include <spa/node/node.h>
+ #include <spa/node/io.h>
++#include <spa/node/utils.h>
+ #include <spa/debug/mem.h>
+ #include <spa/debug/log.h>
+ #include <spa/support/log-impl.h>
+@@ -1117,6 +1118,57 @@ static int test_convert_remap_conv(struct context *ctx)
+ 	return 0;
+ }
+ 
++static void props_info_check(void *data, const struct spa_node_info *info)
++{
++	uint32_t i, *flags = data;
++
++	if (!(info->change_mask & SPA_NODE_CHANGE_MASK_PARAMS))
++		return;
++	for (i = 0; i < info->n_params; i++)
++		if (info->params[i].id == SPA_PARAM_Props)
++			*flags = info->params[i].flags;
++}
++
++/* Start changes Props without an info event. Reading the params after that
++ * must not hide the next change from the listeners that are already there. */
++static int test_props_serial(struct context *ctx)
++{
++	struct spa_pod_builder b = { 0 };
++	uint8_t buffer[4096];
++	struct spa_pod *param;
++	struct spa_hook listener;
++	uint32_t flags = 0, old, index = 0;
++	static const struct spa_node_events node_events = {
++		SPA_VERSION_NODE_EVENTS,
++		.info = props_info_check,
++	};
++
++	spa_zero(listener);
++	spa_node_add_listener(ctx->convert_node, &listener, &node_events, &flags);
++	old = flags;
++
++	spa_assert_se(spa_node_send_command(ctx->convert_node,
++			&SPA_NODE_COMMAND_INIT(SPA_NODE_COMMAND_Start)) == 0);
++
++	spa_pod_builder_init(&b, buffer, sizeof(buffer));
++	spa_assert_se(spa_node_enum_params_sync(ctx->convert_node, SPA_PARAM_Props,
++			&index, NULL, &param, &b) == 1);
++	spa_assert_se(flags == old);
++
++	spa_pod_builder_init(&b, buffer, sizeof(buffer));
++	param = spa_pod_builder_add_object(&b,
++		SPA_TYPE_OBJECT_Props, SPA_PARAM_Props,
++		SPA_PROP_volume, SPA_POD_Float(0.5f));
++	spa_assert_se(spa_node_set_param(ctx->convert_node, SPA_PARAM_Props, 0, param) == 0);
++	spa_assert_se(flags != old);
++
++	spa_assert_se(spa_node_send_command(ctx->convert_node,
++			&SPA_NODE_COMMAND_INIT(SPA_NODE_COMMAND_Suspend)) == 0);
++	spa_hook_remove(&listener);
++
++	return 0;
++}
++
+ int main(int argc, char *argv[])
+ {
+ 	struct context ctx;
+@@ -1140,6 +1192,7 @@ int main(int argc, char *argv[])
+ 
+ 	test_convert_remap_dsp(&ctx);
+ 	test_convert_remap_conv(&ctx);
++	test_props_serial(&ctx);
+ 
+ 	clean_context(&ctx);
+ 
+-- 
+2.56.1
+

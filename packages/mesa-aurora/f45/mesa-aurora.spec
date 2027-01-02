@@ -1,4 +1,4 @@
-%global commit 6e98bc6c8765cdc25fcf0a51d140827123203449
+%global commit 2529224ca88b352f41c25ad49548e920925b78aa
 %global mesa_libclc_version 22.1.8.3
 %global debug_package %{nil}
 # Like Fedora's own mesa.spec: upstream Mesa does not support LTO. Under
@@ -9,7 +9,7 @@
 Name: mesa-aurora
 Epoch: 1
 Version: 27.0.0
-Release: 21%{?dist}.aurora
+Release: 22%{?dist}.aurora
 Summary: Aurora OpenGL, Vulkan and VA-API drivers for Apple Silicon and PCIe eGPUs
 License: MIT
 URL: https://github.com/aurora-silicon/mesa
@@ -274,6 +274,9 @@ strings "$vulkan_driver" | grep -F "Mesa " | grep -F "(git-$(echo %{commit} | cu
 %{_libdir}/libRusticlOpenCL.so
 
 %changelog
+* Thu Dec 31 2026 Aurora Silicon <hey@djdev.me> - 1:27.0.0-22
+- Update Mesa to 2529224: Fixes a crash of the graphics driver that closed Clair Obscur: Expedition 33 shortly after the start (narrow late-scalarization fix).
+
 * Thu Dec 24 2026 Erik Bourget <erik@ebourget.net> - 1:27.0.0-21
 - Pin Mesa at 6e98bc6c8765. 64-bit x86 programs get OpenGL in Steam's
   container again; Cyberpunk 2077's launcher stopped with "Failed to create
