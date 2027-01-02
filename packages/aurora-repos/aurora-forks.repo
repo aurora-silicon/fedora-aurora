@@ -75,6 +75,8 @@ excludepkgs=
   fwupd-plugin-modem-manager
   fwupd-plugin-uefi-capsule-data
   fwupd-tests
+  gamemode
+  gamemode-devel
   geoclue2
   geoclue2-demos
   geoclue2-devel
@@ -307,6 +309,8 @@ excludepkgs=
   fwupd-plugin-modem-manager
   fwupd-plugin-uefi-capsule-data
   fwupd-tests
+  gamemode
+  gamemode-devel
   geoclue2
   geoclue2-demos
   geoclue2-devel

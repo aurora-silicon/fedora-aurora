@@ -1137,5 +1137,14 @@
     "archive_root": "waydroid-1.6.3",
     "archive_file": "1.6.3.tar.gz",
     "sha256": "f138a287eb8b0be7be7f7060971446490138bc2c8315665c8aa9c2c85576d8a5"
+  },
+  "gamemode": {
+    "repository": "https://github.com/FeralInteractive/gamemode",
+    "commit": "c54d6d4243b0dd0afcb49f2c9836d432da171a2b",
+    "version": "1.8.2",
+    "source_url": "https://github.com/FeralInteractive/gamemode/releases/download/1.8.2/gamemode-1.8.2.tar.xz",
+    "archive_root": "gamemode-1.8.2",
+    "archive_file": "gamemode-1.8.2.tar.xz",
+    "sha256": "98cd1bcf6101c92fe87f974c7776af23c7e18f29ce6ecfe572b1c39dcde5c181"
   }
 }
