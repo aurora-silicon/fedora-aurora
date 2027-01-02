@@ -1137,5 +1137,14 @@
     "archive_root": "waydroid-1.6.3",
     "archive_file": "1.6.3.tar.gz",
     "sha256": "f138a287eb8b0be7be7f7060971446490138bc2c8315665c8aa9c2c85576d8a5"
+  },
+  "liftblas": {
+    "repository": "https://github.com/BL3IP/liftblas",
+    "commit": "33c14eee6d747bb9e2e4ddc2d1bbab9286b70a5f",
+    "version": "0.2.1",
+    "tag": "v0.2.1",
+    "source_url": "https://codeload.github.com/BL3IP/liftblas/tar.gz/33c14eee6d747bb9e2e4ddc2d1bbab9286b70a5f",
+    "archive_root": "liftblas-33c14eee6d747bb9e2e4ddc2d1bbab9286b70a5f",
+    "sha256": "ebec9d43fe292122920b9aa07eebeba3452b6ebba871e02ff6abe417d5992890"
   }
 }
