@@ -1,0 +1,25 @@
+# Mask wireless-regdb's 85-regulatory.rules (/usr/sbin/setregdomain) on Apple
+# Silicon Macs before systemd-udevd loads its rules: aurora-wifi-regdom handles
+# timezone-based Wi-Fi regulatory domain selection instead (handling UTC and
+# non-geographic zones without udev errors, honoring /etc/aurora/wifi-regdom,
+# and skipping changes while Wi-Fi is connected or joining).
+#
+# To keep stock setregdomain active, configure /etc/sysconfig/regdomain, add
+# /etc/udev/rules.d/85-regulatory.rules, or mask this unit.
+[Unit]
+Description=Mask wireless-regdb udev rule superseded by aurora-wifi-regdom
+Documentation=man:udev(7)
+DefaultDependencies=no
+ConditionFirmware=device-tree-compatible(apple,arm-platform)
+ConditionPathExists=/usr/lib/udev/rules.d/85-regulatory.rules
+ConditionPathExists=!/etc/sysconfig/regdomain
+ConditionPathExists=!/etc/udev/rules.d/85-regulatory.rules
+Before=systemd-udevd.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+StandardOutput=null
+StandardError=kmsg
+ExecStart=/usr/bin/install -dZ /run/udev/rules.d
+ExecStart=/usr/bin/ln -sfn /dev/null /run/udev/rules.d/85-regulatory.rules

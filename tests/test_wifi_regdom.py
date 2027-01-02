@@ -3,7 +3,9 @@ import importlib.machinery
 import importlib.util
 import os
 from pathlib import Path
+import shutil
 import stat
+import subprocess
 import tempfile
 import unittest
 
@@ -324,6 +326,53 @@ class WifiRegdomTests(unittest.TestCase):
             'SUBSYSTEM=="ieee80211"',
             (PLATFORM / '65-aurora-wifi-regdom.rules').read_text(),
         )
+        for name in (
+            'aurora-wifi-regdom-mask.service',
+            'aurora-wifi-regdom-mask.conf',
+        ):
+            self.assertRegex(spec, rf'(?m)^Source\d+: {name.replace(".", r"\.")}$')
+            self.assertTrue((PLATFORM / name).is_file(), name)
+        self.assertIn('%{_unitdir}/aurora-wifi-regdom-mask.service', spec)
+        self.assertIn(
+            '%{_unitdir}/systemd-udevd.service.d/50-aurora-wifi-regdom-mask.conf',
+            spec,
+        )
+        mask_unit = [
+            line for line in (PLATFORM / 'aurora-wifi-regdom-mask.service').read_text().splitlines()
+            if line and not line.startswith('#')
+        ]
+        self.assertIn('DefaultDependencies=no', mask_unit)
+        self.assertIn('ConditionFirmware=device-tree-compatible(apple,arm-platform)', mask_unit)
+        self.assertIn('ConditionPathExists=/usr/lib/udev/rules.d/85-regulatory.rules', mask_unit)
+        self.assertIn('ConditionPathExists=!/etc/sysconfig/regdomain', mask_unit)
+        self.assertIn('ConditionPathExists=!/etc/udev/rules.d/85-regulatory.rules', mask_unit)
+        self.assertIn('Before=systemd-udevd.service', mask_unit)
+        self.assertIn(
+            'ExecStart=/usr/bin/install -dZ /run/udev/rules.d',
+            mask_unit,
+        )
+        self.assertIn(
+            'ExecStart=/usr/bin/ln -sfn /dev/null /run/udev/rules.d/85-regulatory.rules',
+            mask_unit,
+        )
+        dropin = [
+            line for line in (PLATFORM / 'aurora-wifi-regdom-mask.conf').read_text().splitlines()
+            if line and not line.startswith('#')
+        ]
+        self.assertEqual(dropin, ['[Unit]', 'Wants=aurora-wifi-regdom-mask.service'])
+
+    @unittest.skipUnless(shutil.which('systemd-analyze'), 'needs systemd-analyze')
+    def test_mask_service_verifies(self):
+        res = subprocess.run(
+            [
+                'systemd-analyze', 'verify', '--man=no', '--recursive-errors=no',
+                PLATFORM / 'aurora-wifi-regdom-mask.service',
+            ],
+            capture_output=True,
+            text=True,
+            env={**os.environ, 'LC_ALL': 'C'},
+        )
+        self.assertEqual((res.returncode, res.stderr), (0, ''))
 
 
 if __name__ == '__main__':
