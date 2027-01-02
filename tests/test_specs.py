@@ -1440,14 +1440,14 @@ class SpecTests(unittest.TestCase):
             out = Path(tmp) / 'forks.repo'
             subprocess.run([sys.executable, '-I', str(script), 'write', str(out), str(listing)], check=True)
             self.assertEqual(out.read_text(), text)
-        workflows = ROOT / '.github' / 'workflows'
-        self.assertIn('scripts/check-fork-excludes check packages/aurora-repos/aurora-forks.repo',
-                      (workflows / 'publish-edge.yml').read_text())
-        # publish.yml checks the list inside the set's own aurora-repos package:
+        # Both workflows check the list inside the set's own aurora-repos package:
         # frozen Fedora 44 ships an older one than main has.
-        publish = (workflows / 'publish.yml').read_text()
-        self.assertIn('./usr/share/dnf5/repos.override.d/60-aurora-forks.repo > /tmp/aurora-forks.repo', publish)
-        self.assertIn('scripts/check-fork-excludes check /tmp/aurora-forks.repo complete-rpms', publish)
+        for workflow, rpms in [('publish.yml', 'complete-rpms'), ('publish-edge.yml', 'candidate/complete-rpms')]:
+            text = (ROOT / '.github' / 'workflows' / workflow).read_text()
+            self.assertIn(f'repos=({rpms}/aurora-repos-[0-9]*.noarch.rpm)', text)
+            self.assertIn('./usr/share/dnf5/repos.override.d/60-aurora-forks.repo > /tmp/aurora-forks.repo', text)
+            self.assertIn(f'scripts/check-fork-excludes check /tmp/aurora-forks.repo {rpms}', text)
+            self.assertNotIn('check-fork-excludes check packages/', text)
         self.assertIn('bash /src/scripts/test-fork-excludes /src/packages/aurora-repos',
                       (ROOT / '.github' / 'workflows' / 'checks.yml').read_text())
     def test_splash_keeps_the_bootloader_logo_in_place(self):

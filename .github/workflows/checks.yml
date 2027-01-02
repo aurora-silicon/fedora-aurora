@@ -44,12 +44,16 @@ jobs:
           # (HTTP 403). Drop only that source; signature checks stay on.
           sudo find /etc/apt/sources.list.d -type f -exec grep -q packages.microsoft.com {} \; -print -delete
           sudo apt-get update
-          sudo apt-get install -y device-tree-compiler shellcheck cpio
+          sudo apt-get install -y device-tree-compiler shellcheck cpio python3-yaml
           command -v node >/dev/null 2>&1 || sudo apt-get install -y --no-install-recommends nodejs
           shellcheck -s bash packages/update-aura/mount-system-esp.sh
           shellcheck -s sh packages/aurora-firmware/verify-vendor-firmware.sh
           shellcheck packages/update-aura/update-aura packages/update-aura/aurora-stage2-commit packages/update-aura/*.install scripts/test-stage2-transactions scripts/test-bootchain-upgrade
           python3 -m unittest discover -s tests -p 'test_*.py'
+          # These two read the workflows and skip without PyYAML, which only the
+          # system Python has.
+          /usr/bin/python3 -c 'import yaml'
+          /usr/bin/python3 -m unittest tests/test_workflow_shell.py tests/test_build_cache.py
           python3 images/test_configure.py
           python3 -m compileall -q scripts images
           python3 -m py_compile scripts/check-fork-excludes
