@@ -2,7 +2,7 @@
 %global selinuxtype targeted
 Name: aurora-firstboot
 Version: 0.1.13
-Release: 26%{?dist}
+Release: 27%{?dist}
 Summary: Aurora per-install root encryption and Linux account setup
 License: MIT
 URL: https://github.com/aurora-silicon/aurora-platform
@@ -112,6 +112,43 @@ install -Dm644 /dev/stdin %{buildroot}%{_unitdir}/plasmalogin.service.d/aurora-n
 # is a display commit, so a notch that is hidden already is left alone.
 ExecStartPre=-+/bin/sh -c 'if [ "$(cat /var/lib/aurora/control/notch 2>/dev/null)" = shown ]; then exit 0; fi; for f in /sys/class/drm/card*-eDP-*/notch; do if [ "$(cat "$f" 2>/dev/null)" = shown ]; then echo hidden > "$f"; fi; done'
 EOF
+# From aurora-platform#187; drop this once the pinned commit contains it.
+install -Dm644 /dev/stdin %{buildroot}/usr/lib/aurora/zram-8gb.conf <<'EOF'
+# Compressed swap for Macs with 8 GB of memory: aurora-zram-8gb.service puts
+# this in place of the distribution's zram-generator.conf before zram0 is set up.
+#
+# At the usual size, all of RAM, swap is full while memory could hold more
+# compressed pages, and systemd-oomd ends the browser. For the same browser tabs
+# zstd needs about half the memory of the kernel's default (lzo-rle), which
+# leaves room for a device larger than RAM.
+[zram0]
+zram-size = ram * 1.5
+compression-algorithm = zstd
+EOF
+install -Dm644 /dev/stdin %{buildroot}%{_unitdir}/aurora-zram-8gb.service <<'EOF'
+[Unit]
+Description=Size compressed swap for 8 GB of memory
+Documentation=man:zram-generator.conf(5)
+DefaultDependencies=no
+Before=systemd-zram-setup@zram0.service
+# 8 GB Macs report 7.3 to 7.9 GiB. Larger ones keep the distribution's size.
+ConditionMemory=<=9G
+# zram-generator reads /run before the others, and the owner's file must win.
+ConditionPathExists=!/run/systemd/zram-generator.conf
+ConditionPathExists=!/etc/systemd/zram-generator.conf
+ConditionPathExists=!/usr/local/lib/systemd/zram-generator.conf
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# systemd-zram-setup@.service reads the configuration again when it starts.
+ExecStart=/usr/bin/install -Dm644 /usr/lib/aurora/zram-8gb.conf /run/systemd/zram-generator.conf
+EOF
+install -Dm644 /dev/stdin %{buildroot}%{_unitdir}/systemd-zram-setup@zram0.service.d/50-aurora-zram-8gb.conf <<'EOF'
+# Only where the distribution or the owner has turned zram0 on.
+[Unit]
+Wants=aurora-zram-8gb.service
+EOF
 install -Dm644 /dev/stdin %{buildroot}/usr/lib/systemd/system-preset/90-aurora-firstboot.preset <<'EOF'
 enable aurora-firstboot.service
 enable aurora-initrd-keymap.path
@@ -220,6 +257,9 @@ fi
 %{_unitdir}/plymouth-quit.service.d/aurora-firstboot.conf
 %{_unitdir}/systemd-growfs-root.service.d/aurora-growfs.conf
 %{_unitdir}/systemd-growfs@.service.d/aurora-growfs.conf
+%{_unitdir}/aurora-zram-8gb.service
+%dir %{_unitdir}/systemd-zram-setup@zram0.service.d
+%{_unitdir}/systemd-zram-setup@zram0.service.d/50-aurora-zram-8gb.conf
 %{_udevrulesdir}/85-aurora-hide-apple-partitions.rules
 /usr/lib/systemd/system-preset/90-aurora-firstboot.preset
 %{_datadir}/selinux/packages/%{selinuxtype}/aurora_firstboot.pp
@@ -267,6 +307,11 @@ fi
 %{_datadir}/doc/aurora-attestation/
 
 %changelog
+* Sun Dec 27 2026 DjDeveloperr <hey@djdev.me> - 0.1.13-27
+- Ship aurora-zram-8gb.service from aurora-platform#187 so Macs with <= 9 GiB
+  of memory get 1.5x RAM zstd compressed swap while larger Macs keep the
+  distribution default.
+
 * Fri Dec 25 2026 Ryan Murray <ryan@aurorasilicon.org> - 0.1.13-26
 - Apple's own partitions on the built-in disk no longer show up as drives in
   the file manager and the dock (aurora-platform#198).
