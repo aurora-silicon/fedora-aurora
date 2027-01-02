@@ -20,7 +20,7 @@
 
 Name:          mutter
 Version:       51.2
-Release:       9%{?dist}.aurora
+Release:       10%{?dist}.aurora
 Summary:       Window and compositing manager based on Clutter
 
 # Automatically converted from old format: GPLv2+ - review is highly recommended.
@@ -131,6 +131,12 @@ Patch72:       0072-kms-plane-fix-ycbcr-color-range-prop-index.patch
 
 # Do not lock Wayland SSD title width across relayouts.
 Patch73:       0073-compositor-Do-not-lock-Wayland-SSD-title-width-acros.patch
+
+# Aurora: Apple DCP zpos=0 hardware YUV video underlay plane with alpha=0 punch-hole and underlay-only fast-path
+Patch74:       0074-backends-native-Add-Apple-DCP-zpos-0-hardware-underl.patch
+
+# Aurora: pace zero-damage wl_surface.frame commits on view timerfd without waking ClutterFrameClock or VRR
+Patch75:       0075-wayland-Pace-zero-damage-wl_surface.frame-commits-wi.patch
 
 BuildRequires: cvt
 BuildRequires: desktop-file-utils
@@ -377,6 +383,14 @@ xvfb-run -a meson test -C %{_vpath_builddir} --no-rebuild --print-errorlogs --nu
 %{_libexecdir}/mutter-devkit
 
 %changelog
+* Sat Jan 02 2027 AxxzyWasTaken <axxzytte@gmail.com> - 51.2-10.aurora
+- Add Apple DCP zpos=0 hardware YUV video underlay plane discovery, full-alpha
+  primary swapchain selection, alpha=0 punch-hole compositing (with rounded
+  mask DST_OUT and capture/blur/gamma-LUT safety guards), and skipped-paint
+  underlay-only atomic flips.
+- Pace zero-damage wl_surface.frame-only commits on the stage view's
+  timerfd-backed FrameCallbackSource without waking ClutterFrameClock or VRR.
+
 * Mon Dec 28 2026 Cameron VanNatta <33290963+Noremacam@users.noreply.github.com> - 51.2-9.aurora
 - Stop locking Wayland SSD title width across relayouts so titles re-measure
   instead of staying ellipsized after a shorter title or narrower window.
